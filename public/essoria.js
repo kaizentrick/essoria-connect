@@ -465,20 +465,21 @@
       content.append(byId("agent-guide").content.cloneNode(true));
     } else {
       const { requests: used, monthlyLimit: limit } = me.usage;
-      const remaining = Math.max(0, limit - used),
+      const remaining = limit === null ? null : Math.max(0, limit - used),
         fmt = (n) => n.toLocaleString("es-MX");
       const bill = me.billing,
         canSubscribe = bill.enabled && !bill.subscribed,
         canManage = bill.manageable && bill.hasCustomer;
       content.innerHTML = `<h2>Mi cuenta</h2>
         <section class="account-block billing-overview" id="facturacion" aria-labelledby="billing-title">
-          <div class="billing-heading"><h3 id="billing-title">Facturación</h3><span class="plan-state">${escape(paymentStateText(bill.state, me.user.trialUntil))}</span></div>
+          <div class="billing-heading"><h3 id="billing-title">Facturación</h3><span class="plan-state">${bill.ownerAccess ? "Acceso de propietario" : escape(paymentStateText(bill.state, me.user.trialUntil))}</span></div>
+          ${bill.ownerAccess ? `<div class="billing-usage"><div class="usage-title"><h4>Solicitudes de envío este mes</h4><strong>${fmt(used)}</strong></div><p>Acceso sin vencimiento y sin límite de envíos.</p></div>` : `
           <div class="billing-usage"><div class="usage-title"><h4 id="usage-label">Envíos disponibles este mes</h4><strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong></div>
           <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} envíos disponibles de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
           <p>${fmt(used)} utilizados · Se renueva el primer día de cada mes (UTC).</p></div>
           <div class="plan-details"><div><strong>${bill.enabled || bill.subscribed ? "Plan mensual" : "Plan previsto"} · USD 10</strong><small>Por un número, hasta cinco conexiones de agente. El consumo de IA se paga por separado.</small></div>
           ${bill.state === "beta" ? `<div><strong>Fin de la prueba</strong><small>${escape(new Date(me.user.trialUntil).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" }))}</small></div>` : ""}
-          </div>${!bill.enabled && !bill.subscribed ? '<p class="billing-note">Los cobros todavía están desactivados.</p>' : ""}
+          </div>${!bill.enabled && !bill.subscribed ? '<p class="billing-note">Los cobros todavía están desactivados.</p>' : ""}`}
           ${canSubscribe || canManage ? `<div class="control-row">${canSubscribe ? '<button id="checkout">Activar suscripción</button>' : ""}${canManage ? '<button id="billing-portal" class="secondary">Gestionar suscripción</button>' : ""}</div>` : ""}</section>
         <section class="account-block account-security"><h3>Seguridad</h3><div class="settings-row"><div><strong>Contraseña</strong><small>${escape(me.user.email)}</small></div><button type="button" class="secondary" id="open-password">Cambiar contraseña</button></div>
         <div class="account-removal"><button type="button" id="open-delete" aria-haspopup="dialog">Eliminar mi cuenta</button></div></section>

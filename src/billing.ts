@@ -90,6 +90,8 @@ export class Billing {
     return this.stripe;
   }
   async checkout(user: any): Promise<string> {
+    if (user.owner_access === 1)
+      throw new Error("Tu acceso de propietario ya está activo.");
     const stripe = await this.verified();
     if (
       user.stripe_subscription &&

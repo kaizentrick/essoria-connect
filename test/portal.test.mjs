@@ -151,6 +151,79 @@ test("billing remains closed without dedicated merchant readiness; trial expiry 
   assert(result.isError);
   assert.equal(f.fake.sockets.length, 0);
 });
+test("owner access outlives billing and counts unique sends across owned numbers without cutting them off", async (t) => {
+  const f = await portalFixture(t);
+  const owner = await f.register("owner@example.test");
+  const other = await f.register("regular@example.test");
+  const me = async (user) => (await f.get("/api/app/me", user.cookie)).json();
+  const primary = await me(owner);
+  const standard = await me(other);
+  const second = await (
+    await f.post("/api/app/numbers", { label: "Second" }, owner.cookie)
+  ).json();
+  const { db } = f.service.store;
+  db.prepare(
+    "UPDATE customers SET trial_until=0,owner_access=1 WHERE id=?",
+  ).run(primary.user.id);
+  db.prepare("INSERT INTO billing_holds VALUES(?,?,?,?,?)").run(
+    "hold",
+    primary.user.id,
+    "",
+    "disputed",
+    Date.now(),
+  );
+  const portal = f.service.portal;
+  for (let i = 0; i < 1000; i++)
+    portal.checkSend(primary.account.id, "previous-" + i);
+  const sender = portal.authorizeNumbers(
+    { headers: { cookie: owner.cookie } },
+    [second.id],
+    "Owner agent",
+  );
+  await f.service.sessions.start(second.id);
+  const socket = f.fake.sockets.at(-1);
+  await socket.emit({ "connection.update": { connection: "open" } });
+  const send = (account, requestId) =>
+    f.service.tools.execute(
+      "whatsapp_message_send",
+      { account, requestId, to: "15550000099", text: "Test" },
+      sender,
+    );
+  for (let i = 0; i < 21; i++) {
+    const result = await send(second.id, "owner-send-request-" + i);
+    assert.ok(!result.isError, result.content[0].text);
+  }
+  assert.ok(!(await send(second.id, "owner-send-request-0")).isError);
+  assert.ok((await send(standard.account.id, "foreign-send-request")).isError);
+  assert.equal(socket.sends.length, 21);
+  const after = await me(owner);
+  assert.equal(after.billing.accessActive, true);
+  assert.equal(after.billing.ownerAccess, true);
+  assert.equal(after.billing.enabled, false);
+  assert.deepEqual(after.usage, { requests: 1021, monthlyLimit: null });
+  assert.match(
+    (await (await f.post("/api/app/checkout", {}, owner.cookie)).json()).error,
+    /propietario/,
+  );
+  assert.deepEqual((await me(other)).usage, {
+    requests: 0,
+    monthlyLimit: 1000,
+  });
+  const regularSender = portal.authorizeNumbers(
+    { headers: { cookie: other.cookie } }, [standard.account.id], "Regular agent",
+  );
+  for (let i = 0; i < 20; i++)
+    portal.guard("whatsapp_message_send", regularSender);
+  assert.throws(() => portal.guard("whatsapp_message_send", regularSender), /intentos/);
+  db.prepare("UPDATE customers SET trial_until=0 WHERE id=?").run(
+    standard.user.id,
+  );
+  assert.equal((await me(other)).billing.accessActive, false);
+  assert.throws(
+    () => portal.checkSend(standard.account.id, "expired"),
+    /activo/,
+  );
+});
 test("public pages preserve availability truth, support requests persist, and metadata excludes private areas", async (t) => {
   const f = await portalFixture(t);
   for (const path of [
