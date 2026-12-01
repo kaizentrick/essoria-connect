@@ -84,6 +84,16 @@ export class Portal {
   CREATE TABLE IF NOT EXISTS billing_checkouts(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT,created INTEGER);
   CREATE TABLE IF NOT EXISTS send_usage(account TEXT REFERENCES accounts(id) ON DELETE CASCADE,request_id TEXT,month TEXT,created INTEGER,PRIMARY KEY(account,request_id));
   CREATE TABLE IF NOT EXISTS support_requests(id TEXT PRIMARY KEY,email TEXT,message TEXT,created INTEGER);`);
+    if (
+      !store.db
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('customers') WHERE name='owner_access'",
+        )
+        .get()
+    )
+      store.db.exec(
+        "ALTER TABLE customers ADD COLUMN owner_access INTEGER NOT NULL DEFAULT 0 CHECK(owner_access IN (0,1))",
+      );
     this.wake = new Wake(store);
     this.events = new AgentEvents(store);
     sessions.onIncoming = (a, m, n) => {
@@ -326,7 +336,10 @@ export class Portal {
       res.status(201).json(account);
     });
     route("get", "/api/app/me", (req, res) => {
-      const u = this.user(req);
+      const u = this.user(req),
+        ownerAccess = u.owner_access === 1,
+        plan = this.billing.publicState(),
+        monthlyLimit = ownerAccess ? null : plan.monthlySendRequests;
       res.json({
         user: {
           id: u.id,
@@ -345,7 +358,13 @@ export class Portal {
           events: this.events.status(members),
         })),
         billing: {
-          ...this.billing.publicState(),
+          ...plan,
+          ...(ownerAccess && {
+            ownerAccess: true,
+            enabled: false,
+            reason: null,
+            monthlySendRequests: null,
+          }),
           state: u.billing_state,
           accessActive: this.entitled(u),
           paidUntil: u.paid_until,
@@ -354,7 +373,7 @@ export class Portal {
             !["canceled", "incomplete_expired"].includes(u.billing_state),
           hasCustomer: !!u.stripe_customer,
         },
-        usage: { requests: this.companyUsage(u), monthlyLimit: 1000 },
+        usage: { requests: this.companyUsage(u), monthlyLimit },
       });
     });
     route("post", "/api/app/tools", async (req, res) => {
@@ -704,10 +723,11 @@ export class Portal {
         throw new Error(
           "El acceso de prueba terminó. Revisa la facturación antes de continuar.",
         );
-      this.count(p.accountId + ":" + name, 20, 60000);
+      if (u.owner_access !== 1) this.count(p.accountId + ":" + name, 20, 60000);
     }
   }
   entitled(u: any): boolean {
+    if (u.owner_access === 1) return true;
     if (
       this.store.db
         .prepare(
@@ -752,7 +772,7 @@ export class Portal {
           .get(account, requestId)
       )
         return;
-      if (this.companyUsage(u) >= 1000)
+      if (u.owner_access !== 1 && this.companyUsage(u) >= 1000)
         throw new Error(
           "La cuenta alcanzó 1000 solicitudes de envío este mes.",
         );
