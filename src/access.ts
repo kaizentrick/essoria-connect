@@ -133,10 +133,24 @@ export class Access {
         )
       )
         return null;
-      if (account.epoch !== record.epoch || account.id !== principal.accountId)
+      const accountIds: string[] | undefined = record.numbers?.map(
+        (n: { id: string }) => n.id,
+      );
+      // An existing grant may lose a removed number, including its original primary.
+      // Never allow the stored grant to widen the original OAuth consent.
+      if (
+        account.epoch !== record.epoch ||
+        (principal.accountIds
+          ? !accountIds?.includes(account.id) ||
+            accountIds.some((id) => !principal.accountIds!.includes(id))
+          : account.id !== principal.accountId || accountIds !== undefined)
+      )
         return null;
       return {
         ...principal,
+        accountId: account.id,
+        accountIds,
+        epoch: account.epoch,
         profileId: account.profileId,
         name: account.label ?? account.name,
         permissions: record.permissions,
@@ -196,5 +210,51 @@ export class Access {
   revoke(id: string): void {
     this.store.remove("wake", "", id);
     this.store.remove("access-key", "", id);
+  }
+  removeNumber(accountId: string): void {
+    const epoch = this.store.db.prepare(
+      "SELECT 1 FROM accounts WHERE id=? AND epoch=?",
+    );
+    const validEpoch = (n: { id: string; epoch: number }) =>
+      !!epoch.get(n.id, n.epoch);
+    for (const row of this.store.db
+      .prepare(
+        "SELECT id,expires FROM slots WHERE kind='access-key' AND account='' AND (expires=0 OR expires>?)",
+      )
+      .all(Date.now())) {
+      const id = String(row.id);
+      const grant = this.store.get("access-key", "", id);
+      if (!grant) continue;
+      const numbers: { id: string; epoch: number }[] = grant.numbers ?? [];
+      if (
+        grant.accountId !== accountId &&
+        !numbers.some((n) => n.id === accountId)
+      )
+        continue;
+      const remaining = numbers.filter((n) => n.id !== accountId);
+      if (
+        !remaining.length ||
+        grant.pendingOAuth ||
+        !validEpoch({ id: grant.accountId, epoch: grant.epoch }) ||
+        !numbers.every(validEpoch)
+      ) {
+        this.revoke(id);
+        continue;
+      }
+      const anchor =
+        remaining.find((n) => n.id === grant.accountId) ?? remaining[0]!;
+      this.store.put(
+        "access-key",
+        "",
+        id,
+        {
+          ...grant,
+          accountId: anchor.id,
+          epoch: anchor.epoch,
+          numbers: remaining,
+        },
+        Number(row.expires),
+      );
+    }
   }
 }

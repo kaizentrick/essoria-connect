@@ -339,8 +339,16 @@
       if (!selected) {
         content.innerHTML = `<div class="section-bar"><h2>Instancias</h2><button id="toggle-number" aria-expanded="false" aria-controls="add-number">＋ Nueva instancia</button></div>
         <form id="add-number" class="number-form" hidden><label>Nombre de la instancia<input required maxlength="64" name="label" placeholder="Por ejemplo, Ventas"></label><button>Crear instancia</button></form>
-        <div class="instance-filters"><input type="search" id="find-instance" aria-label="Buscar instancia" placeholder="Buscar por nombre o teléfono"><select id="filter-instance" aria-label="Estado"><option value="">Todos los estados</option><option value="open">Conectadas</option><option value="other">Sin conexión</option></select></div>
-        <div class="instance-grid">${me.numbers.map((n, i) => `<a class="instance-card" href="/app/conexiones?instancia=${encodeURIComponent(n.id)}" data-state="${escape(n.state)}"><strong>${escape(name(n, i))}</strong><span>${escape(displayNumber(n) || "Sin teléfono vinculado")}</span><small class="wa-status">${escape(stateText(n.state))}</small></a>`).join("")}</div><p id="no-results" hidden>No hay instancias que coincidan.</p>`;
+        <div class="instance-filters" ${me.numbers.length ? "" : "hidden"}><input type="search" id="find-instance" aria-label="Buscar instancia" placeholder="Buscar por nombre o teléfono"><select id="filter-instance" aria-label="Estado"><option value="">Todos los estados</option><option value="open">Conectadas</option><option value="other">Sin conexión</option></select></div>
+        <div class="instance-grid">${me.numbers.map((n, i) => `<a class="instance-card" href="/app/conexiones?instancia=${encodeURIComponent(n.id)}" data-state="${escape(n.state)}"><strong>${escape(name(n, i))}</strong><span>${escape(displayNumber(n) || "Sin teléfono vinculado")}</span><small class="wa-status">${escape(stateText(n.state))}</small></a>`).join("")}</div><p id="no-results" ${me.numbers.length ? "hidden" : ""}>${me.numbers.length ? "No hay instancias que coincidan." : "Aún no tienes instancias. Crea una para vincular tu WhatsApp."}</p>`;
+        const removal = sessionStorage.getItem("essoriaRemoval");
+        if (removal) {
+          sessionStorage.removeItem("essoriaRemoval");
+          notice(removal === "check_phone"
+            ? "Instancia eliminada. En WhatsApp, abre Dispositivos vinculados y retira el dispositivo de Essoria si sigue en la lista."
+            : "Instancia eliminada.");
+          byId("toggle-number").focus();
+        }
         const filter = () => {
           let visible = 0;
           for (const card of content.querySelectorAll(".instance-card")) {
@@ -386,19 +394,56 @@
       }
       me.account = selected;
       sessionStorage.setItem("essoriaNumber", selected.id);
+      const instanceName = name(selected, me.numbers.indexOf(selected));
+      const phone = displayNumber(selected);
       content.innerHTML = `<a class="back-instances" href="/app/conexiones">← Instancias</a>
         <section class="wa-card">
-          <header class="wa-heading"><div class="wa-brand"><img src="/assets/platforms/whatsapp.svg" alt="" width="32" height="32"><h3>${escape(
-            name(
-              me.account,
-              me.numbers.findIndex((n) => n.id === me.account.id),
-            ),
-          )}</h3></div><span class="wa-status" id="phone-state">${escape(stateText(me.account.state))}</span></header>
+          <header class="wa-heading"><div class="wa-brand"><img src="/assets/platforms/whatsapp.svg" alt="" width="32" height="32"><h3>${escape(instanceName)}</h3></div><span class="wa-status" id="phone-state">${escape(stateText(me.account.state))}</span></header>
           <div class="pair-actions"><button id="pair-phone" type="button">${pairButtonText(me.account)}</button><button id="copy-continuation" class="text-action" type="button">Copiar enlace para otra pantalla</button></div>
           <section id="pairing-output" hidden aria-labelledby="scan-title"><div class="scan-copy"><h3 id="scan-title">Escanea el código</h3><p id="scan-instructions" hidden>En tu teléfono, abre WhatsApp y ve a <strong>Dispositivos vinculados → Vincular un dispositivo</strong>.</p><p id="pairing-state" role="status">Preparando el QR…</p><button id="close-qr" type="button" class="secondary">Ocultar QR</button></div><img id="pairing-qr" width="240" height="240" alt="Código QR para vincular el número seleccionado" hidden></section>
           <label class="receipt-setting"><span><strong>Confirmaciones de lectura</strong><small>Mostrar el visto en WhatsApp cuando un agente lea un mensaje.</small></span><input type="checkbox" role="switch" id="read-receipts" ${selected.readReceipts ? "checked" : ""}></label>
-          <details class="connection-details"><summary>Detalles y ajustes</summary><dl class="account-state"><dt>Teléfono</dt><dd id="phone-identity">${escape(displayNumber(me.account) || "Sin vincular")}</dd><dt>Historial</dt><dd id="history-state">${escape(syncText(me.account.syncStatus))}</dd></dl><div class="control-row"><button id="pause-phone" type="button" class="secondary">Pausar conexión</button><button id="unlink-phone" type="button" class="secondary">Desvincular teléfono</button></div></details>
+          <details class="connection-details"><summary>Detalles y ajustes</summary><dl class="account-state"><dt>Teléfono</dt><dd id="phone-identity">${escape(phone || "Sin vincular")}</dd><dt>Historial</dt><dd id="history-state">${escape(syncText(me.account.syncStatus))}</dd></dl><div class="control-row"><button id="pause-phone" type="button" class="secondary">Pausar conexión</button><button id="unlink-phone" type="button" class="secondary">Desvincular teléfono</button><button id="remove-instance" type="button" class="danger" aria-haspopup="dialog">Eliminar instancia</button></div></details>
+          <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
+            <h2 id="remove-title">¿Eliminar ${escape(instanceName)}?</h2>
+            <p id="remove-description">${phone && phone !== instanceName ? `Teléfono +${escape(phone)}. ` : ""}Se borrará de Essoria el historial de esta instancia y sus agentes perderán acceso a este número. Esta acción es permanente.</p>
+            <form id="remove-form" class="app-form"><p role="alert"></p><div class="dialog-actions"><button id="cancel-remove" type="button" class="secondary" autofocus>Cancelar</button><button type="submit" class="danger">Eliminar instancia</button></div></form>
+          </dialog>
         </section><a class="agent-next" href="/app/agentes"><span><strong>Conectar un agente</strong><small>Elige qué números podrá leer y responder.</small></span><span aria-hidden="true">→</span></a>`;
+      const dialog = byId("remove-dialog");
+      const removeForm = byId("remove-form");
+      const submitRemoval = removeForm.querySelector('[type="submit"]');
+      byId("remove-instance").onclick = () => dialog.showModal();
+      byId("cancel-remove").onclick = () => dialog.close();
+      dialog.oncancel = (e) => {
+        if (submitRemoval.disabled) e.preventDefault();
+      };
+      dialog.onclose = () => {
+        removeForm.querySelector('[role="alert"]').textContent = "";
+        byId("remove-instance").focus();
+      };
+      removeForm.onsubmit = async (e) => {
+        e.preventDefault();
+        if (submitRemoval.disabled) return;
+        submitRemoval.disabled = true;
+        byId("cancel-remove").disabled = true;
+        stopQR();
+        try {
+          const result = await request("/api/app/numbers/delete", {
+            account: selected.id,
+            confirm: true,
+          });
+          if (sessionStorage.getItem("essoriaNumber") === selected.id)
+            sessionStorage.removeItem("essoriaNumber");
+          sessionStorage.setItem("essoriaRemoval", result.unlink);
+          location.replace("/app/conexiones");
+        } catch (error) {
+          removeForm.querySelector('[role="alert"]').textContent =
+            error.message;
+          submitRemoval.disabled = false;
+          const cancel = byId("cancel-remove");
+          if (cancel) cancel.disabled = false;
+        }
+      };
       byId("read-receipts").onchange = async (e) => {
         const input = e.currentTarget,
           enabled = input.checked;
@@ -450,7 +495,7 @@
         byId("pairing-output").scrollIntoView({ block: "nearest" });
         try {
           await tool("whatsapp_pairing_start");
-          if (seq !== qrSequence || selected.id !== me.account.id) return;
+          if (seq !== qrSequence || selected.id !== me.account?.id) return;
           startQR();
           notice("");
         } catch (e) {
@@ -798,11 +843,15 @@
   }
   async function refreshState() {
     me = await request("/api/app/me");
-    me.account =
-      me.numbers?.find(
-        (a) => a.id === sessionStorage.getItem("essoriaNumber"),
-      ) ?? me.account;
     if (byId("phone-state")) {
+      const id = new URLSearchParams(location.search).get("instancia");
+      const selected = me.numbers.find((n) => n.id === id);
+      if (!selected) {
+        stopQR();
+        location.replace("/app/conexiones");
+        return;
+      }
+      me.account = selected;
       byId("phone-state").textContent = stateText(me.account.state);
       byId("phone-identity").textContent =
         me.account.selfJid?.split("@")[0].split(":")[0] || "Sin vincular";

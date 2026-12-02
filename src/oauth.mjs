@@ -676,12 +676,12 @@ function consentPage(res, id, client, pending, error, numbers, proof) {
       <img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
       <section aria-labelledby="title">
         <header><h1 id="title">Conectar ${clientName}</h1>
-        <p>${numbers ? "Elige los números de WhatsApp que podrá usar." : "Inicia sesión en Essoria para elegir qué números de WhatsApp quieres compartir."}</p></header>
+        <p>${numbers?.length === 0 ? "Crea una instancia en Essoria y vuelve a cargar esta página para compartirla." : numbers ? "Elige los números de WhatsApp que podrá usar." : "Inicia sesión en Essoria para elegir qué números de WhatsApp quieres compartir."}</p></header>
         <form method="post" action="/oauth/consent">
           <input type="hidden" name="request" value="${escape(id)}">
           ${proof ? `<input type="hidden" name="proof" value="${escape(proof)}">` : ""}
           ${
-            numbers
+            numbers?.length
               ? `<input type="hidden" name="company" value="yes">
             ${canSend ? '<input type="hidden" name="send" value="yes">' : ""}
             <fieldset><legend>Tus números</legend>${numbers.map((a, i) => numberOption(a, i, numbers.length)).join("")}</fieldset>
@@ -692,7 +692,7 @@ function consentPage(res, id, client, pending, error, numbers, proof) {
           ${error ? `<p role="alert">${escape(error)}</p>` : ""}
           <footer><div class="actions">
             <button class="cancel" type="submit" name="decision" value="cancel" formnovalidate>Cancelar</button>
-            ${numbers ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
+            ${numbers?.length ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : numbers ? '<a class="primary" href="/app/conexiones" target="_blank" rel="noopener">Crear una instancia</a>' : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
           </div><p class="destination">Volverás a <bdi>${escape(callback.host)}</bdi></p></footer>
         </form>
       </section></main></body></html>`);
