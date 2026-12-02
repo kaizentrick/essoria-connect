@@ -350,6 +350,7 @@ export class Portal {
         account: store.account(u.account),
         numbers: this.numbers(u).map((a) => ({
           ...a,
+          linked: sessions.hasLinkedSession(a.id),
           readReceipts:
             store.get("preferences", a.id, "read-receipts") === true,
         })),

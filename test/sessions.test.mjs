@@ -18,6 +18,15 @@ test("concurrent starts share one socket, persist Signal keys, expire QR, and ig
   );
   await old.emit({ "connection.update": { qr: "qr-one" } });
   const first = f.sessions.qr(a.id);
+  const result = await f.tools.execute(
+    "whatsapp_pairing_get",
+    { account: a.id },
+    f.access.owner(),
+  );
+  const metadata = JSON.parse(result.content[0].text);
+  assert.equal(result.content[1].mimeType, "image/png");
+  assert.ok(metadata.expiresInMs > 0 && metadata.expiresInMs <= 43000);
+  assert.equal(f.sessions.hasLinkedSession(a.id), false);
   await old.emit({ "connection.update": { qr: "qr-two" } });
   assert(f.sessions.qr(a.id).generation > first.generation);
   assert.equal(
@@ -77,6 +86,39 @@ test("restartRequired reconnects once; replaced connections stop; logged-out cre
   });
   assert.equal(f.store.get("auth", account.id, "session:test"), undefined);
   assert.equal(f.store.account(account.id).state, "logged_out");
+});
+test("a rejected connector stops reconnecting, clears the QR and retains the linked device for an update", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f);
+  await socket.emit({ "creds.update": { me: { id: socket.self } } });
+  await socket.emit({
+    "connection.update": {
+      connection: "close",
+      lastDisconnect: { error: { output: { statusCode: 405 } } },
+    },
+  });
+  await socket.emit({ "connection.update": { qr: "stale-after-close" } });
+  const status = f.store.account(account.id);
+  assert.equal(status.state, "connection_rejected");
+  assert.equal(status.autoStart, true);
+  assert.equal(status.epoch, account.epoch);
+  assert.equal(f.sessions.qr(account.id), null);
+  const result = await f.tools.execute(
+    "whatsapp_pairing_get",
+    { account: account.id },
+    f.access.owner(),
+  );
+  assert.deepEqual(JSON.parse(result.content[0].text), {
+    account: account.id,
+    state: "connection_rejected",
+    linked: true,
+    qr: null,
+  });
+  await delay(1550);
+  assert.equal(f.fake.sockets.length, 1);
+  await f.sessions.resume();
+  assert.equal(f.fake.sockets.length, 2);
+  assert.equal(f.fake.sockets[1].options.auth.creds.me.id, socket.self);
 });
 test("pairing another number cannot inherit a previous account history or credentials", async (t) => {
   const f = fixture(t),

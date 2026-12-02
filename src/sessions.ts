@@ -184,7 +184,7 @@ export class Sessions {
     rt: Runtime,
     events: EventBatch,
   ): Promise<void> {
-    if (this.active.get(id) !== rt || this.stopped) return;
+    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
     this.store.assertLease();
     if (events["creds.update"]) {
       Object.assign(rt.creds, events["creds.update"]);
@@ -331,6 +331,16 @@ export class Sessions {
       rt.closed = true;
       rt.qr = undefined;
       const code = connection.lastDisconnect?.error?.output?.statusCode;
+      if (code === 405) {
+        // A rejected client cannot recover by reopening the same socket.
+        // Keep the linked device and its startup preference for the next release.
+        this.store.updateAccount(id, {
+          state: "connection_rejected",
+          lastError:
+            "WhatsApp rejected this client (405). Check the connector version.",
+        });
+        return;
+      }
       if (
         code === DisconnectReason.loggedOut ||
         code === DisconnectReason.forbidden
@@ -416,6 +426,12 @@ export class Sessions {
         if (!seen) this.onIncoming!(account, stored, !prior);
       });
     } else this.store.saveMessage(account, stored);
+  }
+  hasLinkedSession(accountId: string): boolean {
+    const rt = this.active.get(accountId);
+    const creds =
+      rt && !rt.closed ? rt.creds : this.store.get("auth", accountId, "creds");
+    return !!creds?.me?.id;
   }
   qr(nameOrId: string) {
     const a = this.store.account(nameOrId),

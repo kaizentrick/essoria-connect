@@ -201,7 +201,10 @@ export const adminJs = `
   function stopPair() {
     sequence++;
     if (timer) clearInterval(timer);
+    timer = null;
+    expiry = 0;
     controller?.abort();
+    controller = null;
     selected = null;
     el("pairing").hidden = true;
     el("qr").hidden = true;
@@ -210,14 +213,17 @@ export const adminJs = `
   async function pairAccount(account) {
     stopPair();
     selected = account;
+    const seq = sequence;
     el("pairing").hidden = false;
     el("pairing-title").textContent = account.name;
     notice("");
     try {
       await call("whatsapp_pairing_start", { account: account.id });
+      if (seq !== sequence) return;
       await refresh();
+      if (seq !== sequence) return;
       timer = setInterval(() => {
-        if (expiry && Date.now() >= expiry) {
+        if (expiry && performance.now() >= expiry) {
           el("qr").hidden = true;
           el("qr").removeAttribute("src");
         }
@@ -229,11 +235,11 @@ export const adminJs = `
     }
   }
   async function poll() {
-    if (!selected) return;
+    if (!selected || controller) return;
     const local = selected,
-      seq = ++sequence;
-    controller?.abort();
-    controller = new AbortController();
+      seq = sequence, started = performance.now();
+    const request = new AbortController();
+    controller = request;
     try {
       const r = await fetch("/api/tools/call", {
         method: "POST",
@@ -245,7 +251,7 @@ export const adminJs = `
           name: "whatsapp_pairing_get",
           arguments: { account: local.id },
         }),
-        signal: controller.signal,
+        signal: request.signal,
       });
       if (!r.ok) throw new Error("QR request failed");
       const result = await r.json();
@@ -253,8 +259,10 @@ export const adminJs = `
       const d = data(result);
       if (seq !== sequence || selected?.id !== local.id) return;
       const image = result.content.find((c) => c.type === "image");
-      if (image && d.expiresAt > Date.now()) {
-        expiry = d.expiresAt;
+      const remaining = typeof d.expiresInMs === "number"
+        ? d.expiresInMs - (performance.now() - started) : d.expiresAt - Date.now();
+      if (image && remaining > 0) {
+        expiry = performance.now() + remaining;
         el("qr").src = "data:image/png;base64," + image.data;
         el("qr").hidden = false;
         el("pairing-state").textContent =
@@ -262,14 +270,19 @@ export const adminJs = `
       } else {
         el("qr").hidden = true;
         el("qr").removeAttribute("src");
-        el("pairing-state").textContent = d.state || "Waiting for a fresh QR";
-        if (d.state === "open") {
+        el("pairing-state").textContent = d.state === "connection_rejected"
+          ? "WhatsApp rejected the connector (405). Check for an update."
+          : d.linked && (d.state === "connecting" || d.state === "reconnecting")
+            ? "Reconnecting the linked device." : d.state || "Waiting for a fresh QR";
+        if (["open", "connection_rejected", "logged_out", "replaced", "identity_mismatch", "paused"].includes(d.state)) {
           clearInterval(timer);
           await refresh();
         }
       }
     } catch (e) {
       if (e.name !== "AbortError" && seq === sequence) notice(e.message);
+    } finally {
+      if (controller === request) controller = null;
     }
   }
   el("login").onsubmit = async (e) => {
