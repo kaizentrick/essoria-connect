@@ -34,7 +34,7 @@
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "@whiskeysockets/baileys": "7.0.0",
     "express": "5.2.1",
     "ipaddr.js": "2.2.0",
     "pino": "10.4.0",

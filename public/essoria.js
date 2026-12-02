@@ -276,6 +276,7 @@
     qr: "Pendiente de escaneo",
     open: "Conectado",
     reconnecting: "Reconectando",
+    connection_rejected: "WhatsApp rechazó la conexión",
     paused: "Pausado",
     logged_out: "Desvinculado",
     error: "Requiere atención",
@@ -283,6 +284,27 @@
     replaced: "Conexión reemplazada",
   };
   const stateText = (s) => states[s] || s;
+  const pairButtonText = (account) =>
+    account.state === "open"
+      ? "Comprobar conexión"
+      : account.linked
+        ? "Reconectar teléfono"
+        : "Vincular con QR";
+  function pairingStatusText(state, linked) {
+    switch (state) {
+      case "open":
+        return "WhatsApp conectado. Ya puedes configurar tus agentes.";
+      case "connection_rejected":
+        return "El equipo de Essoria debe revisar el conector de WhatsApp.";
+      case "connecting":
+      case "reconnecting":
+        return linked
+          ? "WhatsApp está reconectando el teléfono que ya vinculaste."
+          : "Esperando que WhatsApp emita un código para esta instancia.";
+      default:
+        return stateText(state || "connecting");
+    }
+  }
   async function load() {
     me = await request("/api/app/me");
     me.account =
@@ -372,8 +394,8 @@
               me.numbers.findIndex((n) => n.id === me.account.id),
             ),
           )}</h3></div><span class="wa-status" id="phone-state">${escape(stateText(me.account.state))}</span></header>
-          <div class="pair-actions"><button id="pair-phone" type="button">${me.account.state === "open" ? "Comprobar conexión" : "Vincular con QR"}</button><button id="copy-continuation" class="text-action" type="button">Copiar enlace para otra pantalla</button></div>
-          <section id="pairing-output" hidden aria-labelledby="scan-title"><div class="scan-copy"><h3 id="scan-title">Escanea el código</h3><p>En tu teléfono, abre WhatsApp y ve a <strong>Dispositivos vinculados → Vincular un dispositivo</strong>.</p><p id="pairing-state" role="status">Preparando el QR…</p><button id="close-qr" type="button" class="secondary">Ocultar QR</button></div><img id="pairing-qr" width="240" height="240" alt="Código QR para vincular el número seleccionado" hidden></section>
+          <div class="pair-actions"><button id="pair-phone" type="button">${pairButtonText(me.account)}</button><button id="copy-continuation" class="text-action" type="button">Copiar enlace para otra pantalla</button></div>
+          <section id="pairing-output" hidden aria-labelledby="scan-title"><div class="scan-copy"><h3 id="scan-title">Escanea el código</h3><p id="scan-instructions" hidden>En tu teléfono, abre WhatsApp y ve a <strong>Dispositivos vinculados → Vincular un dispositivo</strong>.</p><p id="pairing-state" role="status">Preparando el QR…</p><button id="close-qr" type="button" class="secondary">Ocultar QR</button></div><img id="pairing-qr" width="240" height="240" alt="Código QR para vincular el número seleccionado" hidden></section>
           <label class="receipt-setting"><span><strong>Confirmaciones de lectura</strong><small>Mostrar el visto en WhatsApp cuando un agente lea un mensaje.</small></span><input type="checkbox" role="switch" id="read-receipts" ${selected.readReceipts ? "checked" : ""}></label>
           <details class="connection-details"><summary>Detalles y ajustes</summary><dl class="account-state"><dt>Teléfono</dt><dd id="phone-identity">${escape(displayNumber(me.account) || "Sin vincular")}</dd><dt>Historial</dt><dd id="history-state">${escape(syncText(me.account.syncStatus))}</dd></dl><div class="control-row"><button id="pause-phone" type="button" class="secondary">Pausar conexión</button><button id="unlink-phone" type="button" class="secondary">Desvincular teléfono</button></div></details>
         </section><a class="agent-next" href="/app/agentes"><span><strong>Conectar un agente</strong><small>Elige qué números podrá leer y responder.</small></span><span aria-hidden="true">→</span></a>`;
@@ -400,7 +422,11 @@
         }
       };
       byId("copy-continuation").onclick = () =>
-        copy(location.origin + "/app/conexiones");
+        copy(
+          location.origin +
+            "/app/conexiones?" +
+            new URLSearchParams({ instancia: selected.id }),
+        );
       if (!me.billing.accessActive) {
         byId("pair-phone").disabled = true;
         notice(
@@ -409,21 +435,34 @@
             : "El acceso está pausado. Revisa tu pago o contacta al equipo desde Facturación; puedes consultar el estado y revocar permisos.",
         );
       }
-      byId("pair-phone").onclick = async () => {
+      byId("pair-phone").onclick = async (event) => {
+        const button = event.currentTarget;
+        stopQR();
+        const seq = qrSequence;
+        button.disabled = true;
+        byId("scan-title").textContent = selected.linked
+          ? "Conexión del teléfono"
+          : "Vincular con WhatsApp";
+        byId("pairing-state").textContent = selected.linked
+          ? "Consultando la conexión del teléfono…"
+          : "Solicitando el QR a WhatsApp…";
+        byId("pairing-output").hidden = false;
+        byId("pairing-output").scrollIntoView({ block: "nearest" });
         try {
-          const number = me.account.id;
-          notice("Iniciando la conexión…");
           await tool("whatsapp_pairing_start");
-          if (number !== me.account.id) return;
-          byId("scan-title").textContent = "Escanea el código";
-          byId("pairing-output").hidden = false;
+          if (seq !== qrSequence || selected.id !== me.account.id) return;
           startQR();
-          byId("pairing-output").scrollIntoView({ block: "nearest" });
           notice("");
         } catch (e) {
-          notice(e.message);
+          if (seq === qrSequence) byId("pairing-state").textContent = e.message;
+        } finally {
+          button.disabled = !me?.billing?.accessActive;
         }
       };
+      if (selected.state === "qr" && me.billing.accessActive) {
+        byId("pairing-output").hidden = false;
+        startQR();
+      }
       byId("pause-phone").onclick = async () => {
         try {
           stopQR();
@@ -767,8 +806,7 @@
       byId("phone-state").textContent = stateText(me.account.state);
       byId("phone-identity").textContent =
         me.account.selfJid?.split("@")[0].split(":")[0] || "Sin vincular";
-      byId("pair-phone").textContent =
-        me.account.state === "open" ? "Comprobar conexión" : "Vincular con QR";
+      byId("pair-phone").textContent = pairButtonText(me.account);
       byId("history-state").textContent = syncText(me.account.syncStatus);
     }
   }
@@ -783,6 +821,7 @@
     const area = byId("pairing-output"),
       img = byId("pairing-qr");
     if (area) area.hidden = true;
+    if (byId("scan-instructions")) byId("scan-instructions").hidden = true;
     if (img) {
       img.hidden = true;
       img.removeAttribute("src");
@@ -802,6 +841,7 @@
     )
       return;
     const seq = ++qrSequence;
+    const started = performance.now();
     const controller = new AbortController();
     qrController = controller;
     try {
@@ -829,45 +869,57 @@
       const d = JSON.parse(r.content.find((c) => c.type === "text").text),
         img = r.content.find((c) => c.type === "image"),
         target = byId("pairing-qr");
-      if (img && d.expiresAt > Date.now()) {
+      const remaining =
+        typeof d.expiresInMs === "number"
+          ? d.expiresInMs - (performance.now() - started)
+          : d.expiresAt - Date.now();
+      if (img && remaining > 0) {
         const identity = [d.generation, d.createdAt, d.expiresAt].join(":");
         if (currentQR !== identity) {
           currentQR = identity;
+          byId("scan-title").textContent = "Escanea el código";
+          byId("scan-instructions").hidden = false;
           target.src = "data:image/png;base64," + img.data;
           target.hidden = false;
           clearTimeout(expiryTimer);
-          expiryTimer = setTimeout(
-            () => {
-              if (
-                currentQR !== identity ||
-                byId("pairing-output")?.hidden !== false
-              )
-                return;
-              target.hidden = true;
-              target.removeAttribute("src");
-              byId("pairing-state").textContent =
-                "El código venció. Esperando uno nuevo…";
-            },
-            Math.max(0, d.expiresAt - Date.now()),
-          );
+          expiryTimer = setTimeout(() => {
+            if (
+              currentQR !== identity ||
+              byId("pairing-output")?.hidden !== false
+            )
+              return;
+            target.hidden = true;
+            byId("scan-instructions").hidden = true;
+            target.removeAttribute("src");
+            byId("pairing-state").textContent =
+              "El código venció. Esperando uno nuevo…";
+          }, remaining);
           byId("pairing-state").textContent =
             "El código se renueva automáticamente.";
         }
         byId("phone-state").textContent = "Esperando vinculación";
       } else {
         clearTimeout(expiryTimer);
+        byId("scan-instructions").hidden = true;
         target.hidden = true;
         target.removeAttribute("src");
         currentQR = null;
-        const text =
-          d.state === "open"
-            ? "WhatsApp conectado. Ya puedes configurar tus agentes."
-            : stateText(d.state || "connecting");
+        const text = pairingStatusText(d.state, d.linked);
         if (byId("pairing-state").textContent !== text)
           byId("pairing-state").textContent = text;
         byId("phone-state").textContent = stateText(d.state || "connecting");
-        if (d.state === "open") {
-          byId("scan-title").textContent = "Dispositivo vinculado";
+        if (
+          [
+            "open",
+            "connection_rejected",
+            "logged_out",
+            "replaced",
+            "identity_mismatch",
+            "paused",
+          ].includes(d.state)
+        ) {
+          byId("scan-title").textContent =
+            d.state === "open" ? "Dispositivo vinculado" : stateText(d.state);
           clearInterval(qrTimer);
           qrTimer = null;
           await refreshState();
@@ -876,6 +928,7 @@
     } catch (e) {
       if (e.name === "AbortError" || seq !== qrSequence) return;
       const img = byId("pairing-qr");
+      byId("scan-instructions").hidden = true;
       img.hidden = true;
       img.removeAttribute("src");
       currentQR = null;
@@ -890,6 +943,7 @@
     qrController?.abort();
     clearTimeout(expiryTimer);
     if (byId("pairing-qr")) {
+      byId("scan-instructions").hidden = true;
       byId("pairing-qr").hidden = true;
       byId("pairing-qr").removeAttribute("src");
       currentQR = null;

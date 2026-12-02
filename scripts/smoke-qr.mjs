@@ -14,7 +14,11 @@ const heartbeat = setInterval(() => store.heartbeat(), 5000);
 try {
   await sessions.start(a.id);
   const deadline = Date.now() + 45000;
-  while (!sessions.qr(a.id) && Date.now() < deadline)
+  while (
+    !sessions.qr(a.id) &&
+    store.account(a.id).state !== "connection_rejected" &&
+    Date.now() < deadline
+  )
     await new Promise((r) => setTimeout(r, 250));
   const qr = sessions.qr(a.id);
   if (!qr) throw new Error("No QR received: " + store.account(a.id).state);

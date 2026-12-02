@@ -137,12 +137,13 @@ export class Tools {
           if (!qr)
             return {
               account: ac.id,
-              state: this.store.account(ac.id).state,
+              state: ac.state,
+              linked: this.sessions.hasLinkedSession(ac.id),
               qr: null,
             };
           const url = await QRCode.toDataURL(qr.value, {
             errorCorrectionLevel: "L",
-            margin: 2,
+            margin: 4,
             width: 360,
           });
           return {
@@ -151,6 +152,7 @@ export class Tools {
             generation: qr.generation,
             createdAt: qr.createdAt,
             expiresAt: qr.expiresAt,
+            expiresInMs: Math.max(0, qr.expiresAt - Date.now()),
           };
         },
       ),
