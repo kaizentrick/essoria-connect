@@ -131,6 +131,221 @@ test("retired recovery endpoint rejects requests and deletion removes own local 
   assert.equal((await f.get("/api/app/me", cookie)).status, 401);
   assert.equal((await f.get("/api/app/me", b.cookie)).status, 200);
 });
+test("removing an instance preserves the company, usage and grants on surviving numbers", async (t) => {
+  const f = await portalFixture(t);
+  const owner = await f.register("instances@example.test");
+  const other = await f.register("another-tenant@example.test");
+  const { portal, access, store, sessions } = f.service;
+  const me = async (user) => (await f.get("/api/app/me", user.cookie)).json();
+  const create = async (label) => {
+    const response = await f.post("/api/app/numbers", { label }, owner.cookie);
+    assert.equal(response.status, 201);
+    return (await response.json()).id;
+  };
+  const remove = (account, cookie = owner.cookie, confirm = true) =>
+    f.post("/api/app/numbers/delete", { account, confirm }, cookie);
+  const company = await me(owner);
+  const first = company.account.id;
+  const second = await create("Sales");
+  const third = await create("Support");
+  const foreign = (await me(other)).account.id;
+  const authorize = (numbers, pending = false) =>
+    portal.authorizeNumbers(
+      { headers: { cookie: owner.cookie } },
+      numbers,
+      "Test agent",
+      30,
+      pending,
+    );
+  const anchoredFirst = authorize([first, second]);
+  const anchoredSecond = authorize([second, first]);
+  const single = authorize([first]);
+  const independent = authorize([second]);
+  const pending = authorize([first, second], true);
+  store.db
+    .prepare(
+      "INSERT INTO agent_subscriptions(id,owner,account,expires) VALUES(?,?,?,?)",
+    )
+    .run(
+      "surviving-sub",
+      anchoredFirst.tokenHash,
+      second,
+      Date.now() + 86400000,
+    );
+  store.db
+    .prepare(
+      "INSERT INTO agent_subscriptions(id,owner,account,expires) VALUES(?,?,?,?)",
+    )
+    .run("removed-sub", anchoredFirst.tokenHash, first, Date.now() + 86400000);
+  portal.checkSend(first, "primary-use");
+  portal.checkSend(first, "primary-use");
+  portal.checkSend(third, "additional-use");
+  store.put("preferences", first, "read-receipts", true);
+  store.put("preferences", second, "read-receipts", true);
+  store.saveContact(first, "local-contact", "fixture", null, null);
+  assert.equal((await remove(first, other.cookie)).status, 404);
+  assert.equal((await remove(foreign)).status, 404);
+  assert.equal((await remove(first, owner.cookie, false)).status, 400);
+  assert.equal((await remove(first, "")).status, 401);
+  assert.equal((await me(owner)).numbers.length, 3);
+
+  await sessions.start(third);
+  const qrSocket = f.fake.sockets.at(-1);
+  await qrSocket.emit({ "connection.update": { qr: "test-only" } });
+  assert.deepEqual(await (await remove(third)).json(), {
+    deleted: true,
+    unlink: "not_linked",
+  });
+  assert.equal(qrSocket.closed, true);
+  assert.equal(qrSocket.loggedOut, false);
+  await qrSocket.emit({ "creds.update": { ignored: true } });
+  assert.equal(store.get("auth", third, "creds"), undefined);
+  assert.equal((await remove(third)).status, 404);
+  assert.equal((await me(owner)).account.id, first);
+  store.put("auth", first, "creds", { me: { id: "linked-fixture" } });
+  assert.equal((await (await remove(first)).json()).unlink, "check_phone");
+  const remaining = await me(owner);
+  assert.equal(remaining.account.id, second);
+  assert.deepEqual(
+    remaining.numbers.map((n) => n.id),
+    [second],
+  );
+  assert.equal(remaining.numbers[0].readReceipts, true);
+  assert.equal(remaining.usage.requests, 2);
+  for (const kind of ["contacts", "slots", "send_usage", "agent_subscriptions"])
+    assert.equal(
+      store.db
+        .prepare(`SELECT count(*) AS n FROM ${kind} WHERE account=?`)
+        .get(first).n,
+      0,
+    );
+  assert.equal(
+    store.db
+      .prepare(
+        "SELECT count(*) AS n FROM agent_subscriptions WHERE owner=? AND account=?",
+      )
+      .get(anchoredFirst.tokenHash, second).n,
+    1,
+  );
+  for (const original of [anchoredFirst, anchoredSecond, independent]) {
+    const resolved = access.resolve(original);
+    assert.equal(resolved.accountId, second);
+    assert.deepEqual(resolved.accountIds, [second]);
+    const list = await f.service.tools.execute(
+      "whatsapp_account_list",
+      {},
+      resolved,
+    );
+    assert.deepEqual(
+      JSON.parse(list.content[0].text).accounts.map((n) => n.id),
+      [second],
+    );
+  }
+  assert.equal(access.resolve(single), null);
+  assert.equal(access.resolve(pending), null);
+  assert.equal((await me(other)).account.id, foreign);
+  await remove(second);
+  const empty = await me(owner);
+  assert.equal(empty.account, null);
+  assert.deepEqual(empty.numbers, []);
+  assert.deepEqual(empty.agents, []);
+  assert.equal(empty.usage.requests, 2);
+  assert.equal(empty.billing.accessActive, true);
+  const replacement = await create("Replacement");
+  assert.equal((await me(owner)).account.id, replacement);
+  assert.equal(access.resolve(anchoredFirst), null);
+  for (let i = 0; i < 998; i++) portal.checkSend(replacement, "quota-" + i);
+  assert.throws(() => portal.checkSend(replacement, "over-quota"), /1000/);
+  await remove(replacement);
+  assert.equal(
+    (
+      await f.post(
+        "/api/app/delete",
+        {
+          password: "long-fictional-password-123",
+          confirm: "ELIMINAR",
+        },
+        owner.cookie,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    store.db
+      .prepare(
+        "SELECT count(*) AS n FROM removed_number_usage WHERE customer=?",
+      )
+      .get(company.user.id).n,
+    0,
+  );
+});
+
+test("deletion drains an in-flight send and closes only the selected socket", async (t) => {
+  const f = await portalFixture(t);
+  const owner = await f.register("active-instance@example.test");
+  const first = (await (await f.get("/api/app/me", owner.cookie)).json())
+    .account.id;
+  const other = (
+    await (
+      await f.post("/api/app/numbers", { label: "Keep" }, owner.cookie)
+    ).json()
+  ).id;
+  const { sessions, store } = f.service;
+  await sessions.start(first);
+  const selected = f.fake.sockets.at(-1);
+  await selected.emit({ "connection.update": { connection: "open" } });
+  await sessions.start(other);
+  const keep = f.fake.sockets.at(-1);
+  await keep.emit({ "connection.update": { connection: "open" } });
+  let release, began;
+  const sending = new Promise((resolve) => {
+    began = resolve;
+  });
+  const pause = new Promise((resolve) => {
+    release = resolve;
+  });
+  const send = selected.socket.send;
+  selected.socket.send = async (...args) => {
+    began();
+    await pause;
+    return send(...args);
+  };
+  const delivery = sessions.send(first, "15550000001", "in-flight", {
+    text: "fixture",
+  });
+  await sending;
+  const remove = () =>
+    f.post(
+      "/api/app/numbers/delete",
+      { account: first, confirm: true },
+      owner.cookie,
+    );
+  const removal = remove();
+  try {
+    for (let i = 0; i < 100 && store.account(first).state !== "paused"; i++)
+      await new Promise((r) => setTimeout(r, 5));
+    assert.equal(store.account(first).state, "paused");
+    assert.equal((await remove()).status, 409);
+    assert.throws(() => sessions.start(first), /eliminando/);
+  } finally {
+    release();
+  }
+  await delivery;
+  assert.deepEqual(await (await removal).json(), {
+    deleted: true,
+    unlink: "requested",
+  });
+  assert.equal(selected.loggedOut, true);
+  assert.equal(selected.closed, true);
+  assert.equal(keep.closed, false);
+  assert.equal(store.account(other).state, "open");
+  assert.equal(store.get("outbox", first, "in-flight"), undefined);
+  assert.equal(
+    (await (await f.get("/api/app/me", owner.cookie)).json()).usage.requests,
+    1,
+  );
+});
+
 test("billing remains closed without dedicated merchant readiness; trial expiry blocks mutating tools", async (t) => {
   const f = await portalFixture(t),
     a = await f.register("billing@example.test");

@@ -39,6 +39,7 @@ export class Sessions {
   private starting = new Map<string, Promise<Account>>();
   private sending = new Map<string, Promise<unknown>>();
   private sendQueues = new Map<string, Promise<unknown>>();
+  private removing = new Set<string>();
   private stopped = false;
   constructor(
     readonly store: Store,
@@ -58,6 +59,7 @@ export class Sessions {
   start(nameOrId: string): Promise<Account> {
     const account = this.store.account(nameOrId),
       pending = this.starting.get(account.id);
+    this.checkRemoval(account.id);
     if (pending) return pending;
     const work = this.connect(account).finally(() =>
       this.starting.delete(account.id),
@@ -73,6 +75,8 @@ export class Sessions {
     if (old) {
       if (old.retry) clearTimeout(old.retry);
       await old.socket?.close();
+      if (this.active.get(account.id) !== old || this.stopped)
+        throw new Error("Pairing was cancelled");
     }
     const rt: Runtime = {
       creds: this.store.get("auth", account.id, "creds") ?? initAuthCreds(),
@@ -292,6 +296,7 @@ export class Sessions {
         this.store.assertLease();
       }
     }
+    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
     for (const update of events["messages.update"] ?? []) {
       if (update.update?.status !== undefined)
         this.store.receipt(
@@ -464,6 +469,49 @@ export class Sessions {
     this.store.updateAccount(a.id, { state: "logged_out", epoch: a.epoch + 1 });
     return this.store.account(a.id);
   }
+  private checkRemoval(id: string): void {
+    if (this.removing.has(id))
+      throw Object.assign(new Error("Ya se está eliminando esta instancia."), {
+        status: 409,
+      });
+  }
+  async remove(
+    id: string,
+    erase: () => void,
+  ): Promise<"not_linked" | "requested" | "check_phone"> {
+    this.checkRemoval(id);
+    this.store.assertLease();
+    const account = this.store.account(id);
+    const rt = this.active.get(id);
+    const linked = this.hasLinkedSession(id) || account.state === "open";
+    const open =
+      account.state === "open" && !rt?.closed ? rt?.socket : undefined;
+    this.removing.add(id);
+    try {
+      this.store.updateAccount(id, { state: "paused", autoStart: false });
+      this.active.delete(id);
+      if (rt?.retry) clearTimeout(rt.retry);
+      // Drain operations already writing this number before purging its local data.
+      await Promise.allSettled([
+        this.starting.get(id),
+        rt?.queue,
+        this.sendQueues.get(id),
+      ]);
+      this.store.assertLease();
+      erase();
+      if (!linked) return "not_linked";
+      if (!open) return "check_phone";
+      try {
+        await open.logout();
+        return "requested";
+      } catch {
+        return "check_phone";
+      }
+    } finally {
+      await rt?.socket?.close().catch(() => {});
+      this.removing.delete(id);
+    }
+  }
   async check(id: string, numbers: string[]) {
     if (numbers.some((n) => !/^\d{7,16}$/.test(n)))
       throw new Error("Use digits with country code");
@@ -500,6 +548,7 @@ export class Sessions {
     },
   ): Promise<any> {
     const a = this.store.account(id);
+    this.checkRemoval(a.id);
     const fingerprint = hash(JSON.stringify({ target, content }));
     const opKey = a.id + ":" + requestId;
     const previous = this.store.get<any>("outbox", a.id, requestId);
@@ -553,6 +602,7 @@ export class Sessions {
             jpegThumbnail: Buffer.alloc(0),
           };
         }
+        this.checkRemoval(a.id);
         this.beforeSend?.(a.id, requestId);
         this.store.put("outbox", a.id, requestId, {
           fingerprint,
@@ -626,8 +676,10 @@ export class Sessions {
     const a = this.store.account(id);
     let value = this.store.get<any>("group", a.id, jid);
     if (!value) {
-      value = await this.socket(a.id).group(jid);
-      this.store.put("group", a.id, jid, value, Date.now() + 60000);
+      const socket = this.socket(a.id);
+      value = await socket.group(jid);
+      if (this.active.get(a.id)?.socket === socket)
+        this.store.put("group", a.id, jid, value, Date.now() + 60000);
     }
     return value;
   }

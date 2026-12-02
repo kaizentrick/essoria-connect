@@ -83,6 +83,7 @@ export class Portal {
   CREATE TABLE IF NOT EXISTS billing_holds(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,subscription TEXT,reason TEXT,created INTEGER);
   CREATE TABLE IF NOT EXISTS billing_checkouts(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT,created INTEGER);
   CREATE TABLE IF NOT EXISTS send_usage(account TEXT REFERENCES accounts(id) ON DELETE CASCADE,request_id TEXT,month TEXT,created INTEGER,PRIMARY KEY(account,request_id));
+  CREATE TABLE IF NOT EXISTS removed_number_usage(customer TEXT REFERENCES customers(id) ON DELETE CASCADE,month TEXT,requests INTEGER NOT NULL,PRIMARY KEY(customer,month));
   CREATE TABLE IF NOT EXISTS support_requests(id TEXT PRIMARY KEY,email TEXT,message TEXT,created INTEGER);`);
     if (
       !store.db
@@ -328,12 +329,26 @@ export class Portal {
       const account = store.transaction(() => {
         const a = store.createAccount("WA-" + randomUUID());
         store.updateAccount(a.id, { label });
-        store.db
-          .prepare("INSERT INTO company_numbers VALUES(?,?)")
-          .run(u.id, a.id);
+        if (u.account)
+          store.db
+            .prepare("INSERT INTO company_numbers VALUES(?,?)")
+            .run(u.id, a.id);
+        else
+          store.db
+            .prepare("UPDATE customers SET account=? WHERE id=?")
+            .run(a.id, u.id);
         return store.account(a.id);
       });
       res.status(201).json(account);
+    });
+    route("post", "/api/app/numbers/delete", async (req, res) => {
+      const u = this.user(req);
+      const { account } = z
+        .object({ account: z.uuid(), confirm: z.literal(true) })
+        .strict()
+        .parse(req.body);
+      const unlink = await this.removeNumber(u.id, account);
+      res.json({ deleted: true, unlink });
     });
     route("get", "/api/app/me", (req, res) => {
       const u = this.user(req),
@@ -347,7 +362,7 @@ export class Portal {
           name: u.name,
           trialUntil: u.trial_until,
         },
-        account: store.account(u.account),
+        account: u.account ? store.account(u.account) : null,
         numbers: this.numbers(u).map((a) => ({
           ...a,
           linked: sessions.hasLinkedSession(a.id),
@@ -463,27 +478,16 @@ export class Portal {
       )
         throw new Error("Contraseña incorrecta.");
       await this.billing.cancelForDeletion(u);
-      let remoteUnlinked = true;
-      for (const a of this.numbers(u)) {
-        try {
-          await sessions.logout(a.id);
-        } catch {
-          remoteUnlinked = false;
-          await sessions.disconnect(a.id).catch(() => {});
-        }
-        for (const k of access.tokens(a.id)) access.revoke(k.id);
-        store.transaction(() => {
-          for (const table of [
-            "aliases",
-            "contacts",
-            "chats",
-            "messages",
-            "receipts",
-          ])
-            store.db.prepare(`DELETE FROM ${table} WHERE account=?`).run(a.id);
-          store.db.prepare("DELETE FROM slots WHERE account=?").run(a.id);
-          store.db.prepare("DELETE FROM accounts WHERE id=?").run(a.id);
-        });
+      let checkPhone = false;
+      let unlinkRequested = false;
+      for (;;) {
+        const current = store.db
+          .prepare("SELECT account FROM customers WHERE id=?")
+          .get(u.id);
+        if (!current?.account) break;
+        const unlink = await this.removeNumber(u.id, String(current.account));
+        if (unlink === "check_phone") checkPhone = true;
+        if (unlink === "requested") unlinkRequested = true;
       }
       store.transaction(() => {
         store.db.prepare("DELETE FROM customers WHERE id=?").run(u.id);
@@ -491,10 +495,12 @@ export class Portal {
       res.clearCookie("essoria_session", { path: "/" });
       res.json({
         deleted: true,
-        remoteUnlinked,
-        message: remoteUnlinked
-          ? "Cuenta local eliminada y dispositivo desvinculado."
-          : "Cuenta local eliminada. Revisa WhatsApp → Dispositivos vinculados y elimina manualmente el dispositivo de Essoria si sigue visible.",
+        remoteUnlinked: unlinkRequested && !checkPhone,
+        message: checkPhone
+          ? "Cuenta eliminada. Revisa los dispositivos vinculados en WhatsApp y retira los de Essoria que sigan en la lista."
+          : unlinkRequested
+            ? "Cuenta eliminada. Se solicitó la desvinculación a WhatsApp."
+            : "Cuenta eliminada.",
       });
     });
   }
@@ -538,7 +544,7 @@ export class Portal {
   }
   numbers(u: any) {
     return [
-      this.store.account(u.account),
+      ...(u.account ? [this.store.account(u.account)] : []),
       ...this.store.db
         .prepare(
           "SELECT account FROM company_numbers WHERE customer=? ORDER BY rowid",
@@ -546,6 +552,44 @@ export class Portal {
         .all(u.id)
         .map((r) => this.store.account(String(r.account))),
     ];
+  }
+  private removeNumber(customer: string, account: string) {
+    if (this.customerForAccount(account)?.id !== customer)
+      throw Object.assign(new Error("Instancia no disponible."), {
+        status: 404,
+      });
+    return this.sessions.remove(account, () =>
+      this.store.transaction(() => {
+        const db = this.store.db;
+        db.prepare(
+          `INSERT INTO removed_number_usage(customer,month,requests)
+           SELECT ?,month,count(*) FROM send_usage WHERE account=? GROUP BY month
+           ON CONFLICT(customer,month) DO UPDATE SET requests=requests+excluded.requests`,
+        ).run(customer, account);
+        this.access.removeNumber(account);
+        const promoted = db
+          .prepare(
+            `UPDATE customers SET account=(
+               SELECT account FROM company_numbers WHERE customer=? ORDER BY rowid LIMIT 1
+             ) WHERE id=? AND account=?`,
+          )
+          .run(customer, customer, account);
+        if (promoted.changes)
+          db.prepare(
+            "DELETE FROM company_numbers WHERE customer=? AND account=(SELECT account FROM customers WHERE id=?)",
+          ).run(customer, customer);
+        for (const table of [
+          "aliases",
+          "contacts",
+          "chats",
+          "messages",
+          "receipts",
+          "slots",
+        ])
+          db.prepare(`DELETE FROM ${table} WHERE account=?`).run(account);
+        db.prepare("DELETE FROM accounts WHERE id=?").run(account);
+      }),
+    );
   }
   private agentGroups(u: any) {
     const tokens = this.numbers(u)
@@ -757,7 +801,15 @@ export class Portal {
     );
   }
   companyUsage(u: any): number {
-    return this.numbers(u).reduce((sum, a) => sum + this.usage(a.id), 0);
+    const archived = this.store.db
+      .prepare(
+        "SELECT requests FROM removed_number_usage WHERE customer=? AND month=?",
+      )
+      .get(u.id, new Date().toISOString().slice(0, 7));
+    return this.numbers(u).reduce(
+      (sum, a) => sum + this.usage(a.id),
+      Number(archived?.requests ?? 0),
+    );
   }
   checkSend(account: string, requestId: string): void {
     const u = this.customerForAccount(account);
