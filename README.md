@@ -1,6 +1,6 @@
 # Essoria
 
-Conecta tu WhatsApp con tu propio agente de IA. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Aplicación y web multipágina en español, tema oscuro, logos reales y una composición HyperFrames editable.
+Conecta tu WhatsApp con tu propio agente de IA. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web pública responsive en español, panel privado oscuro, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
 
 El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentrick/whatsapp-mcp); **no depende de Evolution API**.
 
@@ -16,6 +16,12 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 - Docker sin root, SQLite persistente, credenciales y registros originales cifrados, pruebas y CI.
 
 WhatsApp QR usa Baileys y un dispositivo vinculado. **No es la API oficial de Meta ni coexistencia oficial de WhatsApp Business Platform.** El historial depende de lo que WhatsApp sincronice. Instagram y Facebook están previstas; no tienen conectores implementados. No se incluye un modelo de IA.
+
+## Web pública
+
+La portada se genera en `src/home.ts` y las páginas en `src/website.ts`. El CSS y el movimiento de la web pública se cargan por separado del panel. Los archivos de marca están en `public/brand/essoria/v2`. Los originales se conservan en la carpeta superior.
+
+Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en `support_requests`. No crea cuentas ni envía correos. Con el registro abierto, la llamada dirige a la prueba de siete días. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
 
 ## Ejecutar en tu servidor
 
@@ -66,7 +72,7 @@ npm run smoke:qr
 
 `smoke:qr` abre una sesión temporal, confirma que recibe un QR y la elimina sin enviar mensajes ni imprimir el QR. Las pruebas automáticas de envío usan un transporte sintético. La aceptación real exige vincular teléfonos, comprobar recepción en ambos sentidos, recibos y persistencia tras reiniciar; no debe confundirse con esas pruebas.
 
-La animación está en `public/motion`: HTML, CSS, GSAP, recursos y contrato de movimiento. La web la reproduce una sola vez y permite pausa/repetición; respeta movimiento reducido. Los logos no se animan ni se recolorean. Su procedencia está en `public/platforms/provenance.json`.
+La animación está en `public/motion`: HTML, CSS, GSAP, recursos y contrato de movimiento. La web la reproduce una sola vez y permite pausa/repetición; respeta movimiento reducido. El sitio utiliza los logotipos de las plataformas sin modificar. Su procedencia está en `public/platforms/provenance.json`.
 
 ## Documentación
 

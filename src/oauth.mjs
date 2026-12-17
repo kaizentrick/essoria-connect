@@ -518,7 +518,7 @@ export function createOAuth({
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="refresh" content="0;url=${href}">
       <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css"></head>
-      <body><main><img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
+      <body><main><img class="brand" src="/assets/brand/essoria/v2/essoria-dark.svg" width="130" alt="Essoria">
       <section><h1>${title}</h1><p>Volviendo a <bdi>${escape(redirect.host)}</bdi>…</p>
       <footer><a class="primary" rel="noreferrer" href="${href}">Volver al agente</a></footer></section></main></body></html>`);
   }
@@ -638,7 +638,7 @@ function consentProblem(res, retryId) {
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Essoria</title>
     <link rel="stylesheet" href="/assets/consent.css"></head><body><main>
-    <img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
+    <img class="brand" src="/assets/brand/essoria/v2/essoria-dark.svg" width="130" alt="Essoria">
     <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">Revisar permisos</a></footer>` : ""}</section></main></body></html>`);
 }
 
@@ -670,10 +670,10 @@ function consentPage(res, id, client, pending, error, numbers, proof) {
   res.type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a1b1d">
-    <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/favicon-32.png">
+    <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
     <link rel="stylesheet" href="/assets/consent.css"><script defer src="/assets/consent.js"></script></head>
     <body><main>
-      <img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
+      <img class="brand" src="/assets/brand/essoria/v2/essoria-dark.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">
         <header><h1 id="title">Conectar ${clientName}</h1>
         <p>${numbers?.length === 0 ? "Crea una instancia en Essoria y vuelve a cargar esta página para compartirla." : numbers ? "Elige los números de WhatsApp que podrá usar." : "Inicia sesión en Essoria para elegir qué números de WhatsApp quieres compartir."}</p></header>

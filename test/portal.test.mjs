@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
 import { initialize, loadConfig } from "../dist/config.js";
 import { fakeDriver } from "./helpers.mjs";
-export async function portalFixture(t) {
+export async function portalFixture(t, { signupOpen = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
   initialize(dir);
   const config = loadConfig({
@@ -16,7 +17,7 @@ export async function portalFixture(t) {
     }),
     fake = fakeDriver(),
     service = new Service(config, fake.factory, {
-      signupOpen: true,
+      signupOpen,
       commercialReady: false,
     });
   await service.start();
@@ -439,6 +440,83 @@ test("owner access outlives billing and counts unique sends across owned numbers
     /activo/,
   );
 });
+test("closed registration offers a consent-based access request without creating an account", async (t) => {
+  const f = await portalFixture(t, { signupOpen: false });
+  for (const path of ["/", "/precios", "/producto", "/entrar"]) {
+    const page = await (await f.get(path)).text();
+    assert.match(page, /href="\/solicitar-acceso"/);
+    assert.doesNotMatch(page, /href="\/registro"|\/api\/app\/checkout/);
+  }
+  const form = await (await f.get("/solicitar-acceso")).text();
+  assert.match(form, /name="consent" type="checkbox" required/);
+  const message = form.match(/name="message" value="([^"]+)"/)?.[1];
+  assert.match(message, /acceso anticipado/);
+  const email = "interest@example.test";
+  const denied = await f.post("/api/app/contact", {
+    email,
+    message,
+    consent: false,
+  });
+  assert.equal(denied.status, 400);
+  const response = await f.post("/api/app/contact", {
+    email,
+    message,
+    consent: true,
+  });
+  assert.equal(response.status, 201);
+  const { id } = await response.json();
+  const db = f.service.store.db;
+  const requests = db
+    .prepare("SELECT * FROM support_requests WHERE email=?")
+    .all(email);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].id, id);
+  assert.equal(requests[0].message, message);
+  assert.equal(
+    db.prepare("SELECT count(*) AS total FROM customers").get().total,
+    0,
+  );
+  assert.doesNotMatch(
+    await (await f.get("/registro")).text(),
+    /id="auth-form"/,
+  );
+});
+test("open registration leads to the trial and keeps commercial billing separate", async (t) => {
+  const f = await portalFixture(t);
+  const home = await (await f.get("/")).text();
+  assert.match(home, /href="\/registro">Empezar gratis/);
+  assert.match(home, /Aún no se realizan cobros/);
+  assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
+  const agents = await (await f.get("/agentes")).text();
+  for (const [, id] of home.matchAll(/href="\/agentes#([^"]+)"/g))
+    assert(agents.includes('id="' + id + '"'));
+  for (const [, asset] of home.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
+    assert.equal((await f.get(asset)).status, 200, asset);
+  const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
+  assert.equal((await f.get(new URL(card).pathname)).status, 200);
+});
+test("both motion layouts allow only the pinned timeline declaration inline", async (t) => {
+  const f = await portalFixture(t);
+  for (const path of [
+    "/assets/motion/index.html",
+    "/assets/motion/mobile/index.html",
+  ]) {
+    const response = await f.get(path);
+    const policy = response.headers.get("content-security-policy");
+    const scripts = [
+      ...(await response.text()).matchAll(/<script>([\s\S]+?)<\/script>/g),
+    ];
+    assert.equal(scripts.length, 1);
+    const digest = createHash("sha256").update(scripts[0][1]).digest("base64");
+    assert(policy.includes(`'sha256-${digest}'`));
+    assert(!policy.includes("unsafe-inline"));
+    assert(
+      !(await f.get("/")).headers
+        .get("content-security-policy")
+        .includes(digest),
+    );
+  }
+});
 test("public pages preserve availability truth, support requests persist, and metadata excludes private areas", async (t) => {
   const f = await portalFixture(t);
   for (const path of [
@@ -450,6 +528,7 @@ test("public pages preserve availability truth, support requests persist, and me
     "/docs",
     "/seguridad",
     "/contacto",
+    "/solicitar-acceso",
     "/privacidad",
     "/terminos",
     "/entrar",

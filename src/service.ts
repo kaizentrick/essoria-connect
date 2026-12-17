@@ -139,7 +139,11 @@ export class Service {
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
     this.app.use(this.portal.router);
-    this.app.use(siteRouter(config));
+    const plan = this.portal.billing.publicState();
+    this.app.use(siteRouter(config, {
+      signupOpen: options.signupOpen,
+      paidPlan: plan.enabled && plan.mode === "live",
+    }));
     const body = express.json({
       limit: Math.ceil((config.maxMediaBytes * 4) / 3) + 1024 * 1024,
     });

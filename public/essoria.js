@@ -104,8 +104,17 @@
       button.textContent = "Selecciona y copia el texto de arriba";
     }
   });
+  if (route === "/agentes") {
+    const openLinkedGuide = () => {
+      const guide = document.getElementById(location.hash.slice(1));
+      if (guide instanceof HTMLDetailsElement) guide.open = true;
+    };
+    openLinkedGuide();
+    window.addEventListener("hashchange", openLinkedGuide);
+  }
   const auth = byId("auth-form");
   if (auth) {
+    auth.querySelector("button[type=submit]").disabled = false;
     const pending = new URLSearchParams(location.search).get("oauth");
     if (pending)
       document
@@ -154,23 +163,44 @@
         );
   }
   const contact = byId("contact-form");
-  if (contact)
+  if (contact) {
+    const b = contact.querySelector("button");
+    const status = byId("form-status");
+    b.disabled = false;
     contact.onsubmit = async (e) => {
       e.preventDefault();
-      const b = contact.querySelector("button");
+      if (b.disabled) return;
       b.disabled = true;
+      notice("Enviando…");
       try {
         const v = Object.fromEntries(new FormData(contact));
         v.consent = contact.elements.consent.checked;
         const r = await request("/api/app/contact", v);
-        notice(r.message + " Referencia: " + r.id);
+        const title = document.createElement("strong");
+        title.textContent =
+          contact.dataset.purpose === "access"
+            ? "Recibimos tu solicitud de acceso."
+            : "Recibimos tu consulta.";
+        status.replaceChildren(
+          title,
+          document.createElement("br"),
+          "El equipo la revisará. Conserva esta referencia.",
+          document.createElement("br"),
+          r.id,
+        );
+        status.dataset.saved = "";
         contact.reset();
+        for (const field of contact.querySelectorAll(
+          "label, input, textarea, small, button",
+        ))
+          field.hidden = true;
+        status.focus();
       } catch (error) {
         notice(error.message);
-      } finally {
         b.disabled = false;
       }
     };
+  }
   if (route === "/estado")
     fetch("/health", { cache: "no-store" })
       .then((r) => {
@@ -192,73 +222,82 @@
   const motionFrame = byId("connection-motion"),
     motionButton = byId("motion-play");
   if (motionFrame && motionButton) {
-    let playing = false;
-    const narrowMotion = matchMedia("(max-width:650px)");
-    const motionSource = () => {
-      motionFrame.src = narrowMotion.matches
-        ? "/assets/motion/mobile/index.html"
-        : "/assets/motion/index.html";
-    };
-    if (narrowMotion.matches) motionSource();
-    narrowMotion.addEventListener("change", motionSource);
-
+    motionFrame.parentElement.hidden = false;
+    const mobile = matchMedia("(max-width:650px)");
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const caption = byId("motion-state");
+    let state = "loading";
     const send = (action) =>
       motionFrame.contentWindow?.postMessage(
         { type: "essoria-motion", action },
         location.origin,
       );
-    const setReduced = () => {
-      playing = false;
+    function display(next) {
+      state = next;
+      motionButton.disabled = next === "static" || next === "loading";
+      motionButton.textContent = {
+        loading: "Cargando…",
+        static: "Movimiento reducido",
+        ready: "Reproducir recorrido",
+        playing: "Pausar recorrido",
+        paused: "Continuar recorrido",
+        complete: "Repetir recorrido",
+      }[next];
+      caption.textContent =
+        next === "static"
+          ? "Vista estática según tu preferencia de movimiento."
+          : "Demostración · 8 segundos";
+    }
+    function play() {
+      if (reduced.matches || state === "loading") return;
+      send(state === "paused" ? "resume" : "play");
+      display("playing");
+    }
+    const observer =
+      "IntersectionObserver" in window &&
+      new IntersectionObserver(
+        ([entry]) => {
+          if (entry.isIntersecting && state === "ready") play();
+        },
+        { threshold: 0.48 },
+      );
+    function setMotion() {
+      if (observer) observer.disconnect();
       if (reduced.matches) {
         send("static");
-        motionButton.disabled = true;
-        motionButton.textContent = "Movimiento reducido";
-        byId("motion-state").textContent =
-          "Esquema estático según tu preferencia de movimiento.";
+        display("static");
       } else {
-        motionButton.disabled = false;
-        motionButton.textContent = "Reproducir recorrido";
-        byId("motion-state").textContent =
-          "Animación explicativa; sin datos reales.";
+        display("ready");
+        if (observer) observer.observe(motionFrame);
       }
-    };
-    motionFrame.addEventListener("load", () => {
-      setReduced();
-      if (!reduced.matches) {
-        send("play");
-        playing = true;
-        motionButton.textContent = "Pausar recorrido";
-      }
-    });
-    setReduced();
-    motionButton.onclick = () => {
-      if (playing) {
+    }
+    function loadMotion() {
+      if (observer) observer.disconnect();
+      display("loading");
+      motionFrame.src = mobile.matches
+        ? "/assets/motion/mobile/index.html?v=2.1"
+        : "/assets/motion/index.html?v=2.1";
+    }
+    motionFrame.addEventListener("load", setMotion);
+    motionButton.addEventListener("click", () => {
+      if (state === "playing") {
         send("pause");
-        playing = false;
-        motionButton.textContent = "Continuar recorrido";
-      } else {
-        send(
-          motionButton.textContent === "Continuar recorrido"
-            ? "resume"
-            : "play",
-        );
-        playing = true;
-        motionButton.textContent = "Pausar recorrido";
-      }
-    };
+        display("paused");
+      } else play();
+    });
     window.addEventListener("message", (e) => {
       if (
+        state === "playing" &&
         e.origin === location.origin &&
         e.source === motionFrame.contentWindow &&
         e.data?.type === "essoria-motion" &&
         e.data.state === "complete"
-      ) {
-        playing = false;
-        motionButton.textContent = "Repetir recorrido";
-      }
+      )
+        display("complete");
     });
-    reduced.addEventListener("change", setReduced);
+    mobile.addEventListener("change", loadMotion);
+    reduced.addEventListener("change", setMotion);
+    loadMotion();
   }
   if (!route.startsWith("/app")) return;
   byId("sign-out").onclick = async () => {
