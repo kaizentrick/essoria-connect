@@ -263,12 +263,22 @@ export function siteRouter(
     express.static(fileURLToPath(new URL("../public/", import.meta.url)), {
       index: false,
       dotfiles: "deny",
-      maxAge: "1h",
+      // Only files served from public/ can be shared. HTML must keep its CSP
+      // and content intact, including both embedded motion compositions.
+      setHeaders(res, file) {
+        res.setHeader(
+          "Cache-Control",
+          file.endsWith(".html")
+            ? "no-store, no-transform"
+            : "public, max-age=3600",
+        );
+      },
     }),
   );
   for (const [path, p] of Object.entries(pages))
     router.get(path, (_req, res) =>
       res
+        .set("Cache-Control", "no-store, no-transform")
         .type("html")
         .send(
           shell(p.title, p.description, p.body, path, config.publicUrl, state),
@@ -281,6 +291,7 @@ export function siteRouter(
   for (const mode of ["entrar", "registro"])
     router.get("/" + mode, (_req, res) =>
       res
+        .set("Cache-Control", "no-store, no-transform")
         .type("html")
         .send(
           shell(
@@ -301,7 +312,7 @@ export function siteRouter(
     router.get(path, (_req, res) =>
       res
         .set("X-Robots-Tag", "noindex")
-        .set("Cache-Control", "no-store")
+        .set("Cache-Control", "no-store, no-transform")
         .type("html")
         .send(
           shell(
