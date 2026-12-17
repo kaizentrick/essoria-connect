@@ -132,7 +132,7 @@ export class Service {
     this.app.get(["/operator", "/admin"], (_req, res) => {
       res.set(
         "Content-Security-Policy",
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       );
       res.type("html").send(adminHtml);
     });
@@ -140,10 +140,12 @@ export class Service {
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
     this.app.use(this.portal.router);
     const plan = this.portal.billing.publicState();
-    this.app.use(siteRouter(config, {
-      signupOpen: options.signupOpen,
-      paidPlan: plan.enabled && plan.mode === "live",
-    }));
+    this.app.use(
+      siteRouter(config, {
+        signupOpen: options.signupOpen,
+        paidPlan: plan.enabled && plan.mode === "live",
+      }),
+    );
     const body = express.json({
       limit: Math.ceil((config.maxMediaBytes * 4) / 3) + 1024 * 1024,
     });

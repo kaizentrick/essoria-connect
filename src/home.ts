@@ -3,6 +3,11 @@ export type Availability = { signupOpen: boolean; paidPlan: boolean };
 export const brand = "/assets/brand/essoria/v2";
 const platforms = "/assets/platforms";
 const symbols = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/>',
+  agent:
+    '<path d="M10.5 3q.7 8.4 8.5 9.5-7.8 1-8.5 9.5Q9.4 13.5 2 12.5 9.4 11.4 10.5 3ZM19 2v6m-3-3h6"/>',
+  user: '<circle cx="12" cy="8" r="4.3"/><path d="M4 21a8 6 0 0 1 16 0"/>',
+  exit: '<path d="M11 4H5q-2 0-2 2v12q0 2 2 2h6m-1-8h11m-5-5 5 5-5 5"/>',
   next: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
   up: '<path d="M5 19 19 5M6 5h13v13"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -239,7 +244,7 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
     ],
     [
       "¿Mi agente puede enviar mensajes?",
-      'Al autorizar una conexión por OAuth permites que el agente lea y envíe mensajes desde los números que selecciones. Puedes revocar la conexión en cualquier momento. <a href="/seguridad">Ver permisos</a>.',
+      'Solo si lo autorizas. El acceso empieza en solo lectura. Si el agente solicita enviar mensajes, puedes activar ese permiso al conectarlo. Puedes revocar la conexión desde tu cuenta. <a href="/seguridad">Ver permisos</a>.',
     ],
     [
       "¿Se puede consultar todo el historial?",

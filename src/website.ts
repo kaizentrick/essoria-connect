@@ -4,11 +4,16 @@ import {
   header,
   home,
   icon,
-  logo,
   pricing,
   startLink,
   type Availability,
 } from "./home.js";
+import {
+  workspaceBody,
+  workspaceHeader,
+  workspaceFooter,
+  sectionName,
+} from "./workspace.js";
 import express from "express";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config.js";
@@ -39,7 +44,6 @@ const guideList = `<div class="agent-guides">${[
       `<details id="cliente-${["muse", "openai", "claude", "grok"][index]}"><summary><img class="agent-logo" src="/assets/platforms/${["muse.svg", "openai.svg", "claude.svg", "grok.png"][index]}" width="32" height="32" alt="">${name}</summary><p>${help}</p><p class="guide-value">${value}</p><button type="button" class="secondary" data-guide-copy>${name === "Muse" ? "Copiar mensaje" : "Copiar URL"}</button></details>`,
   )
   .join("")}</div>`;
-const agentGuide = `<h2>Conecta tu agente</h2><p>Elige tu agente. Al entrar en Essoria podrás seleccionar las instancias que le autorizas.</p>${guideList}`;
 function publicPages(state: Availability) {
   const pages: Record<
     string,
@@ -58,7 +62,7 @@ function publicPages(state: Availability) {
       body: `<div class="document-opening"><p class="eyebrow">Producto</p><h1>De WhatsApp a tu agente.</h1><p class="lead">Essoria conecta tus conversaciones con la IA que tú elijas. Puedes seguir usando WhatsApp desde tu teléfono.</p>${startLink(state)}</div>
     <div class="document-columns"><aside><h2>El recorrido de una consulta</h2><p>El agente hace una petición. Essoria comprueba sus permisos antes de devolverle el resultado.</p><a href="/#demo">Probar los ejemplos ${icon("next")}</a></aside>
     <div class="motion" hidden><iframe id="connection-motion" title="Cómo viaja una consulta entre tu agente y WhatsApp"></iframe><div><button type="button" class="secondary" id="motion-play" disabled>Reproducir recorrido</button><span id="motion-state"></span></div></div></div>
-    <article class="reading-copy"><h2>Elige qué número compartir</h2><p>Cada instancia corresponde a un número de WhatsApp. Al conectar un agente con OAuth, le das acceso para leer y responder en las instancias que elijas. Puedes revocarlo desde tu cuenta.</p><h2>Tu teléfono sigue contigo</h2><p>La vinculación por QR utiliza WhatsApp Web mediante Baileys. Es un método no oficial y puede requerir volver a escanear el código si WhatsApp cierra la sesión.</p><h2>Historial y recibos</h2><p>Tu agente puede consultar los mensajes y archivos que WhatsApp haya sincronizado. Es posible que no vea todo el historial del teléfono. Para comprobar la entrega o lectura de un mensaje, consulta los recibos.</p><h2>Tu propio agente</h2><p>Elige un cliente que admita MCP remoto con OAuth. Tu proveedor de IA gestiona el modelo y su consumo.</p><a href="/agentes">Ver agentes ${icon("next")}</a></article>`,
+    <article class="reading-copy"><h2>Elige qué número compartir</h2><p>Cada instancia corresponde a un número de WhatsApp. Al conectar un agente con OAuth, elige las instancias que podrá leer. Si solicita acceso para enviar mensajes, puedes habilitarlo por separado. Revoca el acceso desde tu cuenta.</p><h2>Tu teléfono sigue contigo</h2><p>La vinculación por QR utiliza WhatsApp Web mediante Baileys. Es un método no oficial y puede requerir volver a escanear el código si WhatsApp cierra la sesión.</p><h2>Historial y recibos</h2><p>Tu agente puede consultar los mensajes y archivos que WhatsApp haya sincronizado. Es posible que no vea todo el historial del teléfono. Para comprobar la entrega o lectura de un mensaje, consulta los recibos.</p><h2>Tu propio agente</h2><p>Elige un cliente que admita MCP remoto con OAuth. Tu proveedor de IA gestiona el modelo y su consumo.</p><a href="/agentes">Ver agentes ${icon("next")}</a></article>`,
     },
     "/integraciones": {
       title: "Integraciones y conexiones",
@@ -106,7 +110,7 @@ function publicPages(state: Availability) {
       title: "Conecta tu agente",
       description:
         "Guías de conexión para ChatGPT, Claude, Grok y Muse con Essoria y WhatsApp.",
-      body: `<div class="document-opening"><p class="eyebrow">Agentes</p><h1>Elige tu agente.</h1><p class="lead">Necesitas un cliente con MCP remoto y OAuth. La disponibilidad de conectores depende de tu plan y proveedor.</p></div>${guideList}<p class="guide-note">Cuando autorices la conexión, elige los números a los que podrá acceder el agente para leer y responder. <a href="/docs">Abrir la guía de conexión</a></p>`,
+      body: `<div class="document-opening"><p class="eyebrow">Agentes</p><h1>Elige tu agente.</h1><p class="lead">Necesitas un cliente con MCP remoto y OAuth. La disponibilidad de conectores depende de tu plan y proveedor.</p></div>${guideList}<p class="guide-note">Elige los números que podrá leer el agente. Si también necesita enviar mensajes, marca esa opción al autorizarlo. <a href="/docs">Abrir la guía de conexión</a></p>`,
     },
     "/precios": {
       title: "Precios y plan de Essoria",
@@ -124,14 +128,14 @@ function publicPages(state: Availability) {
         "Aprende a vincular tu número por QR, conectar un agente y hacer tu primera consulta en Essoria.",
       body: `<div class="document-opening"><p class="eyebrow">Guía de conexión</p><h1>Vincula WhatsApp.</h1><p class="lead">Ten a mano tu teléfono y abre Essoria en otra pantalla para escanear el código.</p></div>
     <div class="document-columns"><aside><h2>Accede a Essoria</h2><p>¿Ya tienes cuenta? <a href="/entrar">Inicia sesión</a> para abrir tu espacio.</p>${startLink(state)}</aside>
-    <article><h2>1. Crea una instancia</h2><p>Abre <a href="/app/conexiones">Instancias</a>, pulsa Nueva instancia, escribe un nombre y muestra el QR. Cada instancia representa un número.</p><h2>2. Escanea el QR</h2><p>En WhatsApp abre Dispositivos vinculados, elige Vincular un dispositivo y apunta al código. Si caduca, solicita uno nuevo. No lo compartas con nadie.</p><h2>3. Autoriza a tu agente</h2><p>Abre <a href="/agentes">Agentes</a> y sigue la guía de tu cliente. En la pantalla de autorización, selecciona los números que podrá consultar y usar para enviar mensajes.</p><h2>4. Prueba una consulta</h2><p>Pide a tu agente que resuma el último chat sincronizado. La cantidad de historial disponible depende de WhatsApp.</p><a href="/contacto">Necesito ayuda ${icon("next")}</a></article></div>`,
+    <article><h2>1. Abre tu instancia</h2><p>En <a href="/app/conexiones">Instancias</a>, abre tu número principal y pulsa <strong>Vincular con QR</strong>. Para añadir otro número, pulsa <strong>Nueva instancia</strong>. Puedes cambiar el nombre con el lápiz junto al título.</p><h2>2. Escanea el QR</h2><p>En WhatsApp abre Dispositivos vinculados, elige Vincular un dispositivo y apunta al código. Si caduca, espera a que aparezca el siguiente. No lo compartas con nadie.</p><h2>3. Autoriza a tu agente</h2><p>Abre <a href="/agentes">Agentes</a> y sigue la guía de tu cliente. Selecciona los números que podrá consultar y la duración del permiso. Para responder desde el agente, marca <strong>Permitir también el envío</strong> si está disponible.</p><h2>4. Prueba una consulta</h2><p>Pide a tu agente que resuma el último chat sincronizado. La cantidad de historial disponible depende de WhatsApp.</p><a href="/contacto">Necesito ayuda ${icon("next")}</a></article></div>`,
     },
 
     "/seguridad": {
       title: "Permisos claros. Datos bajo control.",
       description:
         "Cómo Essoria separa cuentas, protege credenciales y permite revocar accesos y eliminar datos.",
-      body: `<div class="document-opening"><h1>El acceso se concede.<br>Y también se retira.</h1><p class="lead">Cada agente recibe acceso a las instancias que autorizas. Tú decides qué puede consultar, enviar o administrar.</p></div><article class="reading-copy"><h2>Separación en el servidor</h2><p>Los permisos se verifican en cada operación, tanto en MCP estándar como dentro de Code Mode. Cambiar el nombre de una cuenta en una petición no concede acceso a otra.</p><h2>Qué se cifra</h2><p>Las credenciales de WhatsApp, las claves Signal, los registros originales de mensajes y las autorizaciones OAuth se guardan con cifrado autenticado. El texto consultable y los índices de contactos, chats y recibos no están cifrados dentro de SQLite. El servidor y las copias deben estar protegidos.</p><h2>Code Mode aislado</h2><p>El código del agente se ejecuta en WebAssembly con límites de memoria, tiempo y llamadas. No recibe acceso al sistema de archivos, a la red general ni a las credenciales. Las acciones pasan por la misma validación y permisos que MCP.</p><h2>Pausar, revocar y eliminar</h2><p>Puedes revocar una conexión sin detener WhatsApp; pausar la conexión conservando la sesión; o desvincular el dispositivo. Eliminar tu cuenta retira su acceso y borra sus registros locales. Si WhatsApp no responde al cierre, la app te indicará cómo retirar el dispositivo desde tu teléfono.</p><h2>Una conexión no oficial</h2><p>La vinculación QR usa Baileys y WhatsApp Web. Essoria no está afiliada a Meta, no ofrece un sello oficial ni garantiza que WhatsApp mantenga una sesión abierta indefinidamente.</p><a href="/privacidad">Consultar privacidad y retención →</a></article>`,
+      body: `<div class="document-opening"><h1>El acceso se concede.<br>Y también se retira.</h1><p class="lead">Cada agente recibe acceso a las instancias que autorizas. Tú eliges los números y decides si puede enviar mensajes.</p></div><article class="reading-copy"><h2>Separación en el servidor</h2><p>Los permisos se verifican en cada operación, tanto en MCP estándar como dentro de Code Mode. Cambiar el nombre de una cuenta en una petición no concede acceso a otra.</p><h2>Qué se cifra</h2><p>Las credenciales de WhatsApp, las claves Signal, los registros originales de mensajes y las autorizaciones OAuth se guardan con cifrado autenticado. El texto consultable y los índices de contactos, chats y recibos no están cifrados dentro de SQLite. El servidor y las copias deben estar protegidos.</p><h2>Code Mode aislado</h2><p>El código del agente se ejecuta en WebAssembly con límites de memoria, tiempo y llamadas. No recibe acceso al sistema de archivos, a la red general ni a las credenciales. Las acciones pasan por la misma validación y permisos que MCP.</p><h2>Pausar, revocar y eliminar</h2><p>Puedes revocar una conexión sin detener WhatsApp; pausar la conexión conservando la sesión; o desvincular el dispositivo. Eliminar tu cuenta retira su acceso y borra sus registros locales. Si WhatsApp no responde al cierre, la app te indicará cómo retirar el dispositivo desde tu teléfono.</p><h2>Una conexión no oficial</h2><p>La vinculación QR usa Baileys y WhatsApp Web. Essoria no está afiliada a Meta, no ofrece un sello oficial ni garantiza que WhatsApp mantenga una sesión abierta indefinidamente.</p><a href="/privacidad">Consultar privacidad y retención →</a></article>`,
     },
     "/contacto": {
       title: "Contacto y ayuda",
@@ -195,15 +199,20 @@ function shell(
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${esc(title)} · Essoria</title><meta name="description" content="${esc(description)}">
     <link rel="canonical" href="${url}">${metadata}
-    <meta name="theme-color" content="${app ? "#0c3836" : "#ffffff"}">
+    <meta name="theme-color" content="#ffffff">
     <link rel="icon" href="${brand}/favicon-32.png"><link rel="icon" type="image/svg+xml" href="${brand}/mark-light.svg">
     <link rel="apple-touch-icon" href="${brand}/apple-touch-icon.png">
-    ${app ? '<link rel="stylesheet" href="/assets/essoria.css?v=0.3.0-avisos-dot">' : '<link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/assets/home.css?v=2.1"><script src="/assets/home.js?v=2.1" defer></script>'}
-    ${app || ["/producto", "/estado", "/agentes", "/contacto", "/solicitar-acceso", "/registro", "/entrar"].includes(path) ? '<script src="/assets/essoria.js?v=2.1" defer></script>' : ""}
+    <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+    ${
+      app
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=2.2"><script src="/assets/workspace.js?v=2.2" type="module"></script>'
+        : '<link rel="stylesheet" href="/assets/home.css?v=2.1"><script src="/assets/home.js?v=2.1" defer></script>'
+    }
+    ${["/producto", "/estado", "/agentes", "/contacto", "/solicitar-acceso", "/registro", "/entrar"].includes(path) ? '<script src="/assets/essoria.js?v=2.2" type="module"></script>' : ""}
   </head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
-  ${app ? `<header class="site-header"><a href="/" aria-label="Essoria, inicio">${logo("dark")}</a></header>` : header(path, state)}
+  ${app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${path === "/" || app ? "" : ' class="page wrap"'}>${body}</main>
-  ${app ? `<footer class="site-footer"><div>${logo("dark")}<p>Un producto de KaizenTrick.</p></div><nav aria-label="Información"><a href="/seguridad">Seguridad</a><a href="/estado">Estado</a><a href="/contacto">Contacto</a><a href="/privacidad">Privacidad</a><a href="/terminos">Términos</a></nav><p class="footer-disclosure">WhatsApp QR utiliza un dispositivo vinculado mediante un transporte no oficial. Essoria no está afiliada a WhatsApp ni a Meta.</p></footer>` : footer}
+  ${app ? workspaceFooter : footer}
   </body></html>`;
 }
 function contactBody(access: boolean) {
@@ -227,7 +236,7 @@ function authBody(mode: string, state: Availability) {
   const register = mode === "registro";
   return `<div class="auth-layout"><div><h1>${register ? "Crea tu cuenta." : "Inicia sesión."}</h1><p class="lead">${register ? "Prueba Essoria durante siete días sin tarjeta." : "Gestiona tus números de WhatsApp y los permisos de tus agentes."}</p><p>Para vincular WhatsApp por QR necesitarás otra pantalla además de tu teléfono.</p><a href="/docs">Leer la guía antes de empezar →</a></div><form method="post" id="auth-form" class="account-form" data-mode="${mode}">${register ? '<label for="name">Tu nombre o negocio</label><input id="name" name="name" autocomplete="organization" minlength="2" maxlength="80" required>' : ""}<label for="email">Correo</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="200"><label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" required minlength="8" maxlength="200" aria-describedby="password-help"><p id="password-help">Usa al menos 8 caracteres. Puedes usar un gestor de contraseñas.</p>${register ? '<label class="check-row"><input type="checkbox" name="acceptedTerms" required><span> Acepto los <a href="/terminos">términos</a> y la <a href="/privacidad">privacidad</a> de la beta.</span></label>' : ""}<button class="button primary" type="submit" disabled>${register ? "Crear mi cuenta" : "Entrar"}</button><p id="form-status" role="status"></p><noscript>Activa JavaScript para continuar.</noscript><div class="auth-links"><a href="${register ? "/entrar" : state.signupOpen ? "/registro" : "/solicitar-acceso"}">${register ? "Ya tengo cuenta" : state.signupOpen ? "Crear una cuenta" : "Solicitar acceso"}</a><a href="/contacto">Necesito ayuda</a></div></form></div>`;
 }
-const appBody = `<template id="agent-guide">${agentGuide}</template><div class="workspace-heading"><h1>Mi espacio</h1><p id="account-identity">Cargando tu cuenta…</p><button id="sign-out" type="button">Cerrar sesión</button></div><div class="workspace-layout"><nav class="workspace-nav" aria-label="Mi cuenta"><a href="/app/conexiones">Instancias</a><a href="/app/agentes">Agentes</a><a href="/app/cuenta">Mi cuenta</a></nav><div class="workspace-panel"><p id="app-notice" role="status" class="app-notice"></p><div id="workspace-content"><p role="status">Consultando el estado actual…</p></div></div></div>`;
+const appBody = workspaceBody(guideList);
 export function siteRouter(
   config: Config,
   state: Availability = { signupOpen: false, paidPlan: false },
@@ -292,10 +301,11 @@ export function siteRouter(
     router.get(path, (_req, res) =>
       res
         .set("X-Robots-Tag", "noindex")
+        .set("Cache-Control", "no-store")
         .type("html")
         .send(
           shell(
-            "Mi espacio",
+            sectionName(path),
             "Tu cuenta privada de Essoria.",
             appBody,
             path,

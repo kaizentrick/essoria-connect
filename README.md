@@ -23,6 +23,8 @@ La portada se genera en `src/home.ts` y las páginas en `src/website.ts`. El CSS
 
 Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en `support_requests`. No crea cuentas ni envía correos. Con el registro abierto, la llamada dirige a la prueba de siete días. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
 
+El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. En **Mi cuenta** se ven las solicitudes de envío, el estado del acceso y los ajustes de seguridad. La consola del operador en `/operator` sigue usando su propia autenticación.
+
 ## Ejecutar en tu servidor
 
 Requiere Node 24 o posterior, disco local persistente y un solo proceso propietario de las sesiones.
@@ -48,7 +50,7 @@ El puerto se publica solo en loopback. Configura tu túnel o proxy para la total
 
 ## Conectar un agente
 
-Para conectar un agente usa la guía de **Agentes**. En OAuth, inicia sesión y selecciona las instancias que podrá leer y responder.
+Para conectar un agente usa la guía de **Agentes**. En OAuth, inicia sesión y selecciona las instancias que podrá consultar y la duración del acceso. Si el cliente solicita el permiso de envío, la opción para concederlo se muestra desmarcada. Los accesos ya concedidos se conservan.
 
 Un cliente exclusivamente stdio puede ejecutar:
 
