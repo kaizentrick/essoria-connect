@@ -1108,6 +1108,7 @@ test("agent consent survives parallel tabs and login in a second browser, with o
     "/oauth/choose?request=" + initialMuse.id,
     user.cookie,
   );
+  assert.equal(consent.headers.get("cache-control"), "no-store, no-transform");
   const formHtml = await consent.clone().text();
   const option = formHtml.match(/<input [^>]*name="send"[^>]*>/)?.[0] ?? "";
   assert.match(option, /type="checkbox"/);
@@ -1351,7 +1352,7 @@ test("each workspace opens the correct section without embedding private account
   ]) {
     const page = await get(url, owner.cookie);
     assert.equal(page.status, 200);
-    assert.equal(page.headers.get("cache-control"), "no-store");
+    assert.equal(page.headers.get("cache-control"), "no-store, no-transform");
     assert.equal(page.headers.get("x-robots-tag"), "noindex");
     const html = await page.text();
     assert(!html.includes("private-workspace@example.test"));
@@ -1367,5 +1368,32 @@ test("each workspace opens the correct section without embedding private account
     const res = await get("/assets/" + asset);
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type"), /css|javascript/);
+  }
+});
+
+test("HTML stays unmodified and only public files opt in to shared caching", async (t) => {
+  const { get } = await portalFixture(t);
+  for (const path of [
+    "/", "/producto", "/registro", "/entrar", "/operator", "/app/agentes",
+    "/assets/motion/index.html", "/assets/motion/mobile/index.html",
+    "/oauth/choose",
+  ]) {
+    const page = await get(path);
+    assert.equal(page.status, path === "/oauth/choose" ? 400 : 200);
+    assert.match(page.headers.get("content-type"), /text\/html/);
+    assert.equal(page.headers.get("cache-control"), "no-store, no-transform");
+    assert.doesNotMatch(page.headers.get("content-security-policy"), /cloudflareinsights|unsafe-inline/);
+  }
+  for (const path of [
+    "/assets/home.css?v=2.1", "/assets/workspace.js?v=2.2",
+    "/assets/fonts/geist-latin.woff2", "/assets/brand/essoria/v2/mark-light.svg",
+  ]) {
+    const file = await get(path);
+    assert.equal(file.status,200);
+    assert.equal(file.headers.get("cache-control"),"public, max-age=3600");
+    assert.equal(file.headers.get("set-cookie"),null);
+  }
+  for (const path of ["/api/app/me","/api/app/config","/assets/missing-file.js","/health"]) {
+    assert.equal((await get(path)).headers.get("cache-control"),"no-store");
   }
 });

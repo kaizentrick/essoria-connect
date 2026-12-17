@@ -406,7 +406,7 @@ export function createOAuth({
   app.set("trust proxy", 1);
   app.use((req, res, next) => {
     res.set({
-      "Cache-Control": "no-store",
+      "Cache-Control": "no-store, no-transform",
       "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
     });

@@ -134,7 +134,10 @@ export class Service {
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       );
-      res.type("html").send(adminHtml);
+      res
+        .set("Cache-Control", "no-store, no-transform")
+        .type("html")
+        .send(adminHtml);
     });
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
