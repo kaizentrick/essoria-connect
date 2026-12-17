@@ -157,5 +157,17 @@
   {
     "entity": "grok",
     "source": "https://grok.com/images/apple-touch-icon.png"
+  },
+  {
+    "source": "https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0",
+    "license": "MIT",
+    "path": "marks/",
+    "files": [
+      "claude-text.svg",
+      "grok-text.svg",
+      "grok.svg",
+      "mcp.svg",
+      "openai.svg"
+    ]
   }
 ]

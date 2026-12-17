@@ -341,6 +341,17 @@ export class Portal {
       });
       res.status(201).json(account);
     });
+    route("post", "/api/app/numbers/rename", (req, res) => {
+      const u = this.user(req);
+      const { account, label } = z
+        .object({ account: z.uuid(), label: z.string().trim().min(1).max(64) })
+        .strict()
+        .parse(req.body);
+      if (!this.numbers(u).some((a) => a.id === account))
+        throw new Error("Número no disponible.");
+      store.updateAccount(account, { label });
+      res.json({ label });
+    });
     route("post", "/api/app/numbers/delete", async (req, res) => {
       const u = this.user(req);
       const { account } = z

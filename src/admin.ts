@@ -1,134 +1,74 @@
-export const adminHtml = `
-<!doctype html>
-<html lang="en">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>Essoria · Operador</title
-  ><link rel="stylesheet" href="/admin.css" />
-  <main>
-    <header>
-      <h1>Essoria · Operador</h1>
-      <p>Connect accounts. Let your agents do the rest.</p>
-    </header>
-    <form id="login">
-      <label
-        >Access key<input
-          id="access-key"
-          type="password"
-          autocomplete="off"
-          required /></label
-      ><button>Connect</button>
-    </form>
-    <section id="workspace" hidden>
-      <form id="create">
-        <label
-          >New account name<input
-            id="account-name"
-            maxlength="64"
-            required /></label
-        ><button>Create account</button>
+import { brand, logo } from "./home.js";
+
+export const adminHtml = `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Consola del operador · Essoria</title>
+    <link rel="icon" href="${brand}/mark-light.svg">
+    <link rel="stylesheet" href="/assets/essoria.css?v=2.2">
+    <link rel="stylesheet" href="/admin.css?v=2.2">
+    <script src="/admin.js?v=2.2" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="/" aria-label="Essoria, inicio">${logo()}</a>
+        <button id="operator-exit" class="secondary" hidden>Cerrar sesión</button>
+      </header>
+      <h1>Consola del operador</h1>
+      <p id="notice" role="status" class="app-notice"></p>
+      <form id="login" class="app-form block" method="post">
+        <p>Usa tu clave de operador para gestionar las instancias autorizadas.</p>
+        <label>Clave de acceso<input id="access-key" type="password" autocomplete="off" required></label>
+        <button>Entrar</button>
+        <a href="/entrar">Iniciar sesión como cliente</a>
       </form>
-      <div id="accounts"></div>
-      <section id="pairing" hidden>
-        <h2 id="pairing-title"></h2>
-        <p id="pairing-state"></p>
-        <img id="qr" alt="WhatsApp pairing QR" hidden />
-        <p>On your phone: WhatsApp → Linked devices → Link a device.</p>
-        <button id="close-pairing">Close</button>
+      <section id="workspace" hidden>
+        <form id="create" class="block" method="post">
+          <label>Nombre de la instancia<input id="account-name" maxlength="64" required></label>
+          <button>Crear instancia</button>
+        </form>
+        <div class="section-bar"><h2>Instancias</h2><button id="refresh" class="secondary">Actualizar estados</button></div>
+        <section id="pairing" class="block" hidden>
+          <h2 id="pairing-title"></h2>
+          <p id="pairing-state" role="status"></p>
+          <img id="qr" alt="Código QR de vinculación" hidden>
+          <p>En WhatsApp, abre Dispositivos vinculados y pulsa Vincular un dispositivo. Mantén el código en privado.</p>
+          <button id="close-pairing" class="secondary">Cerrar</button>
+        </section>
+        <div id="accounts"></div>
       </section>
-    </section>
-    <p id="notice" role="status"></p>
-    <footer>Self-hosted · Standard MCP · <a href="/health">Health</a></footer>
-  </main>
-  <script src="/admin.js" defer></script>
-</html>
-`;
+      <footer>Essoria en tu servidor · <a href="/estado">Estado del servicio</a></footer>
+    </main>
+  </body>
+</html>`;
+
 export const adminCss = `
-:root {
-  color-scheme: light dark;
-  font: 16px system-ui;
-}
-body {
-  margin: 0;
-  background: #10201c;
-  color: #e5eee9;
-}
-main {
-  max-width: 780px;
-  margin: 6vh auto;
-  padding: 24px;
-}
-h1 {
-  font-size: 36px;
-  margin-bottom: 6px;
-}
-header p,
-footer {
-  color: #afc2b8;
-}
-form,
-.account,
-#pairing {
-  background: #1b3029;
-  padding: 20px;
-  margin: 18px 0;
-  border-radius: 12px;
-}
-label {
-  display: block;
-}
-input {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  padding: 12px;
-  margin: 8px 0 14px;
-  font: inherit;
-  border: 1px solid #6b8e7c;
-  border-radius: 6px;
-}
-button {
-  background: #c4f3ce;
-  color: #0e2920;
-  border: 0;
-  padding: 10px 16px;
-  border-radius: 6px;
-  font: inherit;
-  cursor: pointer;
-  margin: 4px;
-}
-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.account h2 {
-  font-size: 20px;
-  margin: 0 0 6px;
-}
-.account p {
-  color: #afc2b8;
-}
-#qr {
-  display: block;
-  width: 300px;
-  max-width: 100%;
-  background: white;
-  padding: 10px;
-}
-#qr[hidden] {
-  display: none;
-}
-#notice {
-  white-space: pre-wrap;
-}
-a {
-  color: #c4f3ce;
-}
-[hidden] {
-  display: none !important;
+body{padding:0;background:#f6f9f9}
+main{width:min(100% - 40px,850px)}
+main:has(#login:not([hidden])){max-width:480px}
+header,.account-title{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1{font-size:clamp(1.9rem,5vw,2.35rem);margin:40px 0 24px}
+.app-form.block{display:grid;gap:20px}
+#login>a,footer a{color:var(--teal);font-weight:550}
+#login>a{text-align:center;font-size:.92rem}
+#create{display:flex;align-items:flex-end;gap:18px;margin-bottom:28px}
+#create label{flex:1;font-weight:550}
+#create input{margin-top:6px}
+.section-bar{margin-bottom:16px;gap:12px;align-items:center}
+.account p,#pairing p{font-size:.94rem;margin-top:10px}
+.account button,#pairing button{margin:18px 12px 0 0}
+#qr{display:block;width:min(290px,100%);margin:20px auto}
+footer{color:#516068;font-size:.86rem;margin-top:28px}
+@media(max-width:550px){
+ #create{flex-direction:column;align-items:stretch}
+ .brand{width:115px}
+ header button{padding-inline:12px}
 }
 `;
+
 export const adminJs = `
 (() => {
   let key = "",
@@ -151,7 +91,7 @@ export const adminJs = `
     });
     if (!r.ok)
       throw new Error(
-        "Access denied or service unavailable (" + r.status + ")",
+        "Acceso denegado o servicio no disponible (" + r.status + ")",
       );
     const value = await r.json();
     if (value.isError) throw new Error(value.content[0].text);
@@ -160,30 +100,45 @@ export const adminJs = `
   function data(value) {
     return JSON.parse(value.content.find((c) => c.type === "text").text);
   }
+  const states = {
+    disconnected:"Sin vincular",connecting:"Conectando",open:"Conectado",qr:"Pendiente de escaneo",
+    reconnecting:"Reconectando",connection_rejected:"Conexión rechazada",paused:"Pausado",logged_out:"Desvinculado",
+    error:"Requiere atención",identity_mismatch:"Número diferente",replaced:"Conexión reemplazada"
+  };
   async function refresh() {
     const rows = data(await call("whatsapp_account_list")).accounts;
+    if (!key) return;
     el("accounts").replaceChildren();
+    if(!rows.length) el("accounts").textContent="No hay instancias disponibles para esta clave.";
     for (const a of rows) {
       const row = document.createElement("article");
-      row.className = "account";
-      const title = document.createElement("h2");
-      title.textContent = a.name;
+      row.className = "account block";
+      const heading = document.createElement("div");
+      heading.className="account-title";
+      const title = document.createElement("h3");
+      title.textContent = a.label || a.name;
+      const badge = document.createElement("span");
+      badge.className="wa-status";
+      badge.dataset.state=a.state;
+      badge.textContent=states[a.state] || a.state;
+      heading.append(title,badge);
       const state = document.createElement("p");
       state.textContent = [
-        a.state,
-        a.selfJid || "Not paired",
-        "History: " + a.syncStatus,
-      ].join(" · ");
-      row.append(title, state);
+        a.label ? a.name : "",
+        a.selfJid ? "+"+a.selfJid.split("@")[0].split(":")[0] : "Sin teléfono vinculado",
+        ({latest_batch_received:"Último lote de historial recibido",syncing:"Sincronizando mensajes",partial:"Sincronización parcial"})[a.syncStatus] || "Historial sin sincronizar"
+      ].filter(Boolean).join(" · ");
+      row.append(heading, state);
       if (allowed.has("whatsapp_pairing_start")) {
         const pair = document.createElement("button");
-        pair.textContent = a.state === "open" ? "Connection" : "Pair with QR";
+        pair.textContent = a.state === "open" ? "Comprobar conexión" : "Vincular con QR";
         pair.onclick = () => pairAccount(a);
         row.append(pair);
       }
       if (allowed.has("whatsapp_account_disconnect")) {
         const pause = document.createElement("button");
-        pause.textContent = "Pause";
+        pause.textContent = "Pausar";
+        pause.className="secondary";
         pause.onclick = async () => {
           try {
             if (selected?.id === a.id) stopPair();
@@ -215,7 +170,9 @@ export const adminJs = `
     selected = account;
     const seq = sequence;
     el("pairing").hidden = false;
-    el("pairing-title").textContent = account.name;
+    el("pairing-title").textContent = account.label || account.name;
+    el("pairing-state").textContent="Consultando la conexión…";
+    el("pairing").scrollIntoView({block:"nearest"});
     notice("");
     try {
       await call("whatsapp_pairing_start", { account: account.id });
@@ -253,7 +210,7 @@ export const adminJs = `
         }),
         signal: request.signal,
       });
-      if (!r.ok) throw new Error("QR request failed");
+      if (!r.ok) throw new Error("No se pudo consultar el código QR.");
       const result = await r.json();
       if (result.isError) throw new Error(result.content[0].text);
       const d = data(result);
@@ -266,14 +223,14 @@ export const adminJs = `
         el("qr").src = "data:image/png;base64," + image.data;
         el("qr").hidden = false;
         el("pairing-state").textContent =
-          "Scan this QR. It refreshes automatically.";
+          "Escanea el código. Se renueva automáticamente.";
       } else {
         el("qr").hidden = true;
         el("qr").removeAttribute("src");
         el("pairing-state").textContent = d.state === "connection_rejected"
-          ? "WhatsApp rejected the connector (405). Check for an update."
+          ? "WhatsApp rechazó la conexión (405). Comprueba si hay actualizaciones."
           : d.linked && (d.state === "connecting" || d.state === "reconnecting")
-            ? "Reconnecting the linked device." : d.state || "Waiting for a fresh QR";
+            ? "Reconectando el dispositivo vinculado." : states[d.state] || "Esperando el código QR…";
         if (["open", "connection_rejected", "logged_out", "replaced", "identity_mismatch", "paused"].includes(d.state)) {
           clearInterval(timer);
           await refresh();
@@ -287,34 +244,64 @@ export const adminJs = `
   }
   el("login").onsubmit = async (e) => {
     e.preventDefault();
+    const submit=el("login").querySelector("button");
+    if (submit.disabled) return;
+    submit.disabled=true;
     key = el("access-key").value;
     try {
       const r = await fetch("/api/tools/list", {
         headers: { Authorization: "Bearer " + key },
       });
-      if (!r.ok) throw new Error("Invalid access key");
+      if (!r.ok) throw new Error("La clave de acceso no es válida.");
       allowed = new Set((await r.json()).tools);
       await refresh();
       el("workspace").hidden = false;
+      el("operator-exit").hidden = false;
       el("login").hidden = true;
       el("access-key").value = "";
       el("create").hidden = !allowed.has("whatsapp_account_create");
       notice("");
     } catch (e) {
       key = "";
+      allowed.clear();
       notice(e.message);
-    }
+    } finally { submit.disabled=false; }
   };
   el("create").onsubmit = async (e) => {
     e.preventDefault();
+    const submit=el("create").querySelector("button");
+    if (submit.disabled) return;
+    submit.disabled=true;
     try {
       await call("whatsapp_account_create", { name: el("account-name").value });
       el("account-name").value = "";
       await refresh();
     } catch (e) {
       notice(e.message);
-    }
+    } finally { submit.disabled=false; }
   };
+  function clearSession(){
+    key = "";
+    allowed.clear();
+    stopPair();
+    el("login").reset();
+    el("create").reset();
+    el("accounts").replaceChildren();
+    el("pairing-title").textContent="";
+    el("pairing-state").textContent="";
+    el("workspace").hidden=true;
+    el("operator-exit").hidden=true;
+    el("login").hidden=false;
+    notice("");
+  }
+  el("operator-exit").onclick=()=>{clearSession(); location.reload()};
+  el("refresh").onclick=async()=>{
+    el("refresh").disabled=true;
+    try {await refresh();notice("Estados actualizados.")}
+    catch(e){notice(e.message)}
+    finally{el("refresh").disabled=false}
+  };
+  window.addEventListener("pagehide",clearSession);
   el("close-pairing").onclick = stopPair;
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && selected) void poll();

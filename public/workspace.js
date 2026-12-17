@@ -1,0 +1,1136 @@
+import { byId, route, request, notice } from "./essoria.js?v=2.2";
+let me = null,
+  currentQR = null,
+  qrTimer = null,
+  expiryTimer = null,
+  qrSequence = 0,
+  qrController = null;
+const escape = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[c],
+  );
+const date = (t) =>
+  t ? new Date(t).toLocaleString("es-MX") : "Sin uso observado";
+const paymentStateText = (state, trialUntil) =>
+  state === "beta"
+    ? trialUntil > Date.now()
+      ? "Prueba beta"
+      : "Prueba finalizada"
+    : {
+        active: "Suscripción activa",
+        trialing: "Período de prueba",
+        past_due: "Pago pendiente",
+        unpaid: "Pago pendiente",
+        awaiting_payment: "Pago pendiente",
+        incomplete: "Suscripción sin completar",
+        incomplete_expired: "Suscripción sin completar",
+        canceled: "Suscripción cancelada",
+        disputed: "Pago en revisión",
+        refunded: "Pago reembolsado",
+        fraud_warning: "Pago en revisión",
+      }[state] || "Estado pendiente de comprobar";
+const states = {
+  disconnected: "Sin vincular",
+  connecting: "Conectando",
+  qr: "Pendiente de escaneo",
+  open: "Conectado",
+  reconnecting: "Reconectando",
+  connection_rejected: "WhatsApp rechazó la conexión",
+  paused: "Pausado",
+  logged_out: "Desvinculado",
+  error: "Requiere atención",
+  identity_mismatch: "Número diferente",
+  replaced: "Conexión reemplazada",
+};
+const stateText = (s) => states[s] || s;
+const pairButtonText = (account) =>
+  account.state === "open"
+    ? "Comprobar conexión"
+    : account.linked
+      ? "Reconectar teléfono"
+      : "Vincular con QR";
+function pairingStatusText(state, linked) {
+  switch (state) {
+    case "open":
+      return "WhatsApp conectado. Ya puedes configurar tus agentes.";
+    case "connection_rejected":
+      return "El equipo de Essoria debe revisar el conector de WhatsApp.";
+    case "connecting":
+    case "reconnecting":
+      return linked
+        ? "WhatsApp está reconectando el teléfono que ya vinculaste."
+        : "Esperando que WhatsApp emita un código para esta instancia.";
+    default:
+      return stateText(state || "connecting");
+  }
+}
+const glyphs = {
+  next: "M4 12h16m-7-7 7 7-7 7",
+  back: "M20 12H4m7-7-7 7 7 7",
+  plus: "M5 12h14M12 5v14",
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5",
+  chevron: "m9 5 7 7-7 7",
+  more: "m6 9 6 6 6-6",
+  refresh:
+    "M20.5 10.5A8.5 8.5 0 0 0 5.2 7.3L3 10m0-5v5h5M3.5 13.5A8.5 8.5 0 0 0 18.8 16.7L21 14m0 5v-5h-5",
+  phone: "M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM11 18h2",
+  qr: "M3 8V4q0-1 1-1h4m8 0h4q1 0 1 1v4m0 8v4q0 1-1 1h-4M8 21H4q-1 0-1-1v-4M3 12h18",
+  edit: "m16 4 4 4M4 16 17 3c2-2 6 2 4 4L8 20l-5 1 1-5Z",
+  agent:
+    "M10.5 3q.7 8.4 8.5 9.5-7.8 1-8.5 9.5Q9.4 13.5 2 12.5 9.4 11.4 10.5 3ZM19 2v6m-3-3h6",
+  shield: "m12 2 8 3v7q0 6-8 10-8-4-8-10V5l8-3ZM8 12l3 3 5-6",
+  copy: "M7 16H5q-2 0-2-2V5q0-2 2-2h9q2 0 2 2v2M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2Z",
+  lock: "M4 13q0-3 3-3h10q3 0 3 3v6q0 3-3 3H7q-3 0-3-3ZM7 10V7a5 5 0 1 1 10 0v3m-5 5v2",
+  chart: "M3 3v16q0 2 2 2h16M8 15v-3m5 3V6m5 9V9",
+};
+const icon = (key) =>
+  `<svg aria-hidden="true" class="icon" width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" fill="none"><path d="${glyphs[key]}"/></svg>`;
+const waLogo =
+  '<img src="/assets/platforms/whatsapp.svg" width="30" height="30" alt="">';
+const displayNumber = (account) => {
+  const digits = /^(\d{6,15})(?::\d+)?@s\.whatsapp\.net$/.exec(
+    account.selfJid ?? "",
+  )?.[1];
+  return digits ? "+" + digits : "";
+};
+const numberName = (n) => {
+  const i = me.numbers.indexOf(n);
+  return (
+    n.label ||
+    displayNumber(n) ||
+    (i > 0 ? "Número " + (i + 1) : "Número principal")
+  );
+};
+const instanceUrl = (account) =>
+  "/app/conexiones?instancia=" + encodeURIComponent(account.id);
+const selectedId = new URLSearchParams(location.search).get("instancia");
+const connections = (account) =>
+  me.agents.filter((a) => a.numberIds.includes(account.id));
+const countLabel = (count, singular, plural) =>
+  count + " " + (count === 1 ? singular : plural);
+const heading = (title, info, actions = "") =>
+  `<div class="section-bar"><div><h1>${title}</h1><p>${info}</p></div>${actions}</div>`;
+const inactive = () =>
+  me.billing.accessActive
+    ? ""
+    : `<div class="access-info">${me.billing.state === "beta" ? "Tu prueba terminó." : "El acceso está pausado."} Puedes consultar el estado y revocar permisos. <a href="/contacto">Contactar al equipo</a></div>`;
+const agentLogo = (agent) => {
+  const image = {
+    openai: "openai.svg",
+    claude: "claude.svg",
+    grok: "grok.png",
+    muse: "muse.svg",
+  }[agent.provider];
+  return image
+    ? `<img class="agent-logo" width="30" height="30" src="/assets/platforms/${image}" alt="">`
+    : `<span class="agent-initial" aria-hidden="true">${escape(agent.name.slice(0, 1).toUpperCase())}</span>`;
+};
+const credentials = byId("profile");
+const content = byId("workspace-content");
+
+function showIdentity(user) {
+  credentials.hidden = !user;
+  byId("account-identity").textContent = user?.name ?? "";
+  byId("account-email").textContent = user?.email ?? "";
+  byId("initials").textContent =
+    user?.name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => Array.from(w)[0])
+      .join("")
+      .toUpperCase() ?? "";
+}
+function clearPrivateView() {
+  stopQR();
+  me = null;
+  showIdentity(null);
+  notice("");
+  document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+  content.replaceChildren();
+}
+function expireSession() {
+  clearPrivateView();
+  const query = new URLSearchParams({
+    volver: route.split("/")[2] || "conexiones",
+  });
+  if (selectedId && /^[a-f0-9-]{36}$/i.test(selectedId))
+    query.set("instancia", selectedId);
+  location.replace("/entrar?" + query.toString());
+}
+document.addEventListener("sessionexpired", expireSession);
+byId("sign-out").onclick = async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await request("/api/app/logout", {});
+    clearPrivateView();
+    location.replace("/entrar");
+  } catch (e) {
+    button.disabled = false;
+    notice(e.message);
+  }
+};
+
+function confirmAction(title, detail, action) {
+  const dialog = byId("confirm-action");
+  byId("confirm-title").textContent = title;
+  byId("confirm-detail").textContent = detail;
+  byId("confirm-button").textContent = action;
+  dialog.returnValue = "cancel";
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve(dialog.returnValue === "ok" && !!me);
+    dialog.showModal();
+  });
+}
+async function load() {
+  me = await request("/api/app/me");
+  showIdentity(me.user);
+  if (route === "/app" || route === "/app/conexiones") {
+    const selected = me.numbers.find((n) => n.id === selectedId);
+    if (selected) renderDetail(selected);
+    else {
+      renderDirectory();
+      if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
+    }
+  } else if (route === "/app/agentes") renderAgentPage();
+  else renderAccount();
+}
+function showLoadError(error) {
+  if (!me && error.message) {
+    content.innerHTML = `<section class="empty"><h1>No pudimos abrir tu espacio</h1><p>${escape(error.message)}</p><button id="retry">Volver a intentar</button></section>`;
+    byId("retry").onclick = () => location.reload();
+  } else notice(error.message);
+}
+
+function numberForm(account) {
+  const rename = !!account;
+  return `<dialog id="number-dialog" aria-labelledby="number-title">
+    <h2 id="number-title">${rename ? "Cambiar nombre" : "Nueva instancia"}</h2>
+    <p>${rename ? "El nuevo nombre aparecerá al elegir este número para tus agentes." : "Cada instancia conecta un número de WhatsApp. Ponle un nombre para reconocerlo."}</p>
+    <form id="add-number" class="app-form">
+      <label>Nombre de la instancia<input required maxlength="64" name="label" autofocus placeholder="Por ejemplo, Ventas" value="${escape(account?.label)}"></label>
+      <p role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">${rename ? "Guardar nombre" : "Crear instancia"}</button></div>
+    </form>
+  </dialog>`;
+}
+
+function bindNumberForm(account) {
+  const trigger = byId("toggle-number"),
+    dialog = byId("number-dialog"),
+    form = byId("add-number");
+  setupDialog(trigger, dialog);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    const label = form.elements.label.value.trim();
+    const error = form.querySelector('[role="alert"]');
+    if (!label) {
+      error.textContent = "Escribe un nombre para esta instancia.";
+      form.elements.label.focus();
+      return;
+    }
+    if (submit.disabled) return;
+    busy(form, true);
+    try {
+      if (!account) {
+        const created = await request("/api/app/numbers", { label });
+        location.assign(instanceUrl(created));
+        return;
+      }
+      const updated = await request("/api/app/numbers/rename", {
+        account: account.id,
+        label,
+      });
+      account.label = updated.label;
+      form.elements.label.defaultValue = updated.label;
+      byId("instance-name").textContent = updated.label;
+      byId("remove-title").textContent = "¿Eliminar " + updated.label + "?";
+      dialog.close();
+      notice("Nombre actualizado.");
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      busy(form, false);
+    }
+  };
+}
+function busy(form, active) {
+  form
+    .querySelectorAll("button")
+    .forEach((button) => (button.disabled = active));
+}
+function setupDialog(trigger, dialog) {
+  const form = dialog.querySelector("form");
+  trigger.onclick = () => dialog.showModal();
+  dialog.querySelector("[data-close]").onclick = () => dialog.close();
+  dialog.oncancel = (event) => {
+    if (form.querySelector('[type="submit"]').disabled) event.preventDefault();
+  };
+  dialog.onclose = () => {
+    form.reset();
+    form.querySelector('[role="alert"]').textContent = "";
+    trigger.focus({ preventScroll: true });
+  };
+}
+function status(state) {
+  return `<span class="wa-status" data-state="${escape(state)}">${escape(stateText(state))}</span>`;
+}
+function directoryCard(account) {
+  const agents = connections(account);
+  return `<a class="instance-card" href="${instanceUrl(account)}" data-state="${escape(account.state)}">
+    <span class="card-head"><span class="wa-logo">${waLogo}</span>${status(account.state)}</span>
+    <strong>${escape(numberName(account))}</strong>
+    <span class="instance-phone">${escape(displayNumber(account) || "Sin teléfono vinculado")}</span>
+    <span class="card-foot">
+      <span class="agent-stack" aria-hidden="true">${agents.length ? agents.slice(0, 3).map(agentLogo).join("") : icon("agent")}</span>
+      ${agents.length ? countLabel(agents.length, "agente", "agentes") : "Sin agentes"}
+      <span class="open-card">${!account.linked && ["disconnected", "logged_out", "qr"].includes(account.state) && me.billing.accessActive ? "Vincular" : "Ver detalles"} ${icon("next")}</span>
+    </span>
+  </a>`;
+}
+function welcome() {
+  if (!me.billing.accessActive || me.numbers.length !== 1 || me.agents.length)
+    return "";
+  const account = me.numbers[0];
+  const ready = account.state === "open";
+  if (!ready && (account.linked || account.state !== "disconnected")) return "";
+  return `<section class="start-card"><div>
+    <span class="step">Paso ${ready ? "2" : "1"} de 2</span>
+    <h2>${ready ? "Conecta tu primer agente" : "Vincula tu WhatsApp"}</h2>
+    <p>${ready ? "Elige la IA que usas y decide qué podrá hacer con tus mensajes." : "Tu primera instancia ya está creada. Ábrela y escanea el código QR con tu teléfono."}</p>
+    <a class="button" href="${ready ? "/app/agentes" : instanceUrl(account)}">${ready ? "Elegir agente" : "Abrir instancia"} ${icon("next")}</a>
+    </div><img class="stack-art" width="1280" height="1203" alt="" src="/assets/art/essoria-3d.webp"></section>`;
+}
+function renderDirectory() {
+  const count = me.numbers.length;
+  const open = me.numbers.filter((n) => n.state === "open").length;
+  const overview = count
+    ? countLabel(count, "instancia", "instancias") +
+      " · " +
+      countLabel(open, "conectada", "conectadas")
+    : "Conecta tus números de WhatsApp.";
+  const intro = welcome();
+  const addButton = `<button class="${intro ? "secondary" : ""}" id="toggle-number" aria-haspopup="dialog">${icon("plus")} Nueva instancia</button>`;
+  const showSearch = count > 1;
+  content.innerHTML =
+    heading("Instancias", overview, count ? addButton : "") +
+    inactive() +
+    intro +
+    numberForm() +
+    (count
+      ? `<div class="instance-filters" ${showSearch ? "" : "hidden"}>
+      <label class="search">${icon("search")}<input type="search" id="find-instance" aria-label="Buscar instancia" placeholder="Buscar por nombre o teléfono"></label>
+      <label class="filter"><select id="filter-instance" aria-label="Estado"><option value="">Todos los estados</option><option value="open">Conectadas</option><option value="other">Sin conexión</option></select>${icon("more")}</label>
+      <button type="button" class="secondary" id="refresh-instances" title="Actualizar estados" aria-label="Actualizar estados">${icon("refresh")}</button>
+    </div>
+    <div class="instance-grid${count === 1 ? " single" : ""}">${me.numbers.map(directoryCard).join("")}</div>
+    <div id="no-results" class="empty" hidden><h2>Sin resultados</h2><p>Prueba con otro nombre o cambia el filtro de estado.</p><button type="button" id="clear-filter" class="secondary">Borrar filtros</button></div>`
+      : `<section class="empty"><span class="wa-logo">${waLogo}</span><h2>Crea tu primera instancia</h2><p>Asigna un nombre a tu número y vincúlalo con un código QR.</p>${addButton}</section>`);
+  bindNumberForm();
+  const removal = sessionStorage.getItem("essoriaRemoval");
+  if (removal) {
+    sessionStorage.removeItem("essoriaRemoval");
+    notice(
+      removal === "check_phone"
+        ? "Instancia eliminada. En WhatsApp, abre Dispositivos vinculados y retira el dispositivo de Essoria si sigue en la lista."
+        : "Instancia eliminada.",
+    );
+    byId("toggle-number").focus();
+  }
+  if (!count) return;
+  const search = byId("find-instance"),
+    state = byId("filter-instance");
+  const tidy = (s) =>
+    s
+      .trim()
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLowerCase();
+  const filter = () => {
+    let visible = 0;
+    const query = tidy(search.value);
+    const phone = /^[+\d .()-]+$/.test(query) ? query.replace(/\D/g, "") : "";
+    content.querySelectorAll(".instance-card").forEach((card, i) => {
+      const a = me.numbers[i];
+      const matches =
+        tidy(numberName(a)).includes(query) ||
+        (phone && displayNumber(a).includes(phone));
+      const isOpen = a.state === "open";
+      card.hidden =
+        !matches ||
+        (state.value === "open" && !isOpen) ||
+        (state.value === "other" && isOpen);
+      if (!card.hidden) visible++;
+    });
+    byId("no-results").hidden = visible > 0;
+  };
+  search.oninput = filter;
+  state.onchange = filter;
+  byId("clear-filter").onclick = () => {
+    search.value = state.value = "";
+    filter();
+    search.focus();
+  };
+  byId("refresh-instances").onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    try {
+      const latest = await request("/api/app/me");
+      if (!me || latest.user.id !== me.user.id) {
+        location.reload();
+        return;
+      }
+      if (byId("number-dialog").open) return;
+      me = latest;
+      renderDirectory();
+      if (latest.numbers.length > 1) {
+        byId("find-instance").value = search.value;
+        byId("filter-instance").value = state.value;
+        byId("find-instance").dispatchEvent(new Event("input"));
+        byId("refresh-instances").focus({ preventScroll: true });
+      }
+      notice("Estados actualizados.");
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  };
+}
+function renderDetail(selected) {
+  me.account = selected;
+  const instanceName = numberName(selected),
+    phone = displayNumber(selected);
+  const agents = connections(selected);
+  content.innerHTML = `<a class="back-instances" href="/app/conexiones">${icon("back")} Instancias</a>
+    <div class="detail-header">
+      <span class="wa-logo">${waLogo}</span>
+      <div class="detail-name"><h1 id="instance-name">${escape(instanceName)}</h1><button class="icon-btn" id="toggle-number" aria-haspopup="dialog" aria-label="Cambiar nombre" title="Cambiar nombre">${icon("edit")}</button></div>
+      <span class="wa-status" id="phone-state" data-state="${escape(selected.state)}">${escape(stateText(selected.state))}</span>
+    </div>
+    ${inactive()}
+    <section class="block phone-block">
+      <div class="phone-heading">
+        <h2>${icon("phone")} Conexión de WhatsApp</h2>
+        <dl class="account-state">
+          <div><dt>Teléfono</dt><dd id="phone-identity">${escape(phone || "Sin vincular")}</dd></div>
+          <div><dt>Historial</dt><dd id="history-state">${escape(syncText(selected.syncStatus))}</dd></div>
+        </dl>
+      </div>
+      <div class="pair-actions">
+        <button id="pair-phone" type="button" aria-controls="pairing-output">${icon(selected.linked ? "refresh" : "qr")}<span>${pairButtonText(selected)}</span></button>
+        <button id="copy-continuation" class="secondary" type="button">${icon("copy")} Copiar enlace para otra pantalla</button>
+      </div>
+      <section id="pairing-output" hidden aria-labelledby="scan-title">
+        <div class="scan-copy">
+          <h3 id="scan-title">Escanea el código</h3>
+          <ol id="scan-instructions" hidden>
+            <li>Abre WhatsApp en tu teléfono.</li>
+            <li>En el menú o en Configuración, abre <strong>Dispositivos vinculados</strong>.</li>
+            <li>Pulsa <strong>Vincular un dispositivo</strong> y apunta la cámara al código.</li>
+          </ol>
+          <p id="pairing-state" role="status">Preparando el QR…</p>
+          <button id="close-qr" type="button" class="secondary">Cerrar</button>
+        </div>
+        <img id="pairing-qr" width="240" height="240" alt="Código QR para vincular el número seleccionado" hidden>
+      </section>
+    </section>
+    <a class="agent-next block" href="/app/agentes"><span><strong>${icon("agent")} ${agents.length ? countLabel(agents.length, "agente con acceso", "agentes con acceso") : "Conectar un agente"}</strong><small id="instance-agents">${agents.length ? escape(agents.map((a) => a.name).join(" · ")) : "Elige qué números puede leer y desde cuáles puede responder."}</small></span>${icon("chevron")}</a>
+    <section class="block preferences">
+      <h2>${icon("shield")} Privacidad y ajustes</h2>
+      <label class="receipt-setting"><span><strong>Confirmaciones de lectura</strong><small>Mostrar el visto en WhatsApp cuando un agente lea un mensaje.</small></span><input type="checkbox" role="switch" id="read-receipts" ${selected.readReceipts ? "checked" : ""}></label>
+      <details class="connection-details"><summary>Gestionar conexión</summary>
+        <div class="control-row">
+          <button id="pause-phone" type="button" class="secondary">Pausar conexión</button>
+          <button id="unlink-phone" type="button" class="secondary" aria-haspopup="dialog">Desvincular teléfono</button>
+          <button id="remove-instance" type="button" class="danger-outline" aria-haspopup="dialog">Eliminar instancia</button>
+        </div>
+      </details>
+    </section>
+    ${numberForm(selected)}
+    <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
+      <h2 id="remove-title">¿Eliminar ${escape(instanceName)}?</h2>
+      <p id="remove-description"><span id="remove-phone">${phone ? "Teléfono " + escape(phone) + ". " : ""}</span>Se borrará de Essoria el historial de esta instancia y sus agentes perderán acceso a este número. Esta acción es permanente.</p>
+      <form id="remove-form" class="app-form"><p role="alert"></p><div class="dialog-actions"><button id="cancel-remove" type="button" class="secondary" data-close autofocus>Cancelar</button><button type="submit" class="danger">Eliminar instancia</button></div></form>
+    </dialog>`;
+  bindNumberForm(selected);
+  const dialog = byId("remove-dialog");
+  const removeForm = byId("remove-form");
+  const submitRemoval = removeForm.querySelector('[type="submit"]');
+  setupDialog(byId("remove-instance"), dialog);
+  removeForm.onsubmit = async (e) => {
+    e.preventDefault();
+    if (submitRemoval.disabled) return;
+    submitRemoval.disabled = true;
+    byId("cancel-remove").disabled = true;
+    stopQR();
+    try {
+      const result = await request("/api/app/numbers/delete", {
+        account: selected.id,
+        confirm: true,
+      });
+      sessionStorage.setItem("essoriaRemoval", result.unlink);
+      location.replace("/app/conexiones");
+    } catch (error) {
+      removeForm.querySelector('[role="alert"]').textContent = error.message;
+      submitRemoval.disabled = false;
+      const cancel = byId("cancel-remove");
+      if (cancel) cancel.disabled = false;
+    }
+  };
+  byId("read-receipts").onchange = async (e) => {
+    const input = e.currentTarget,
+      enabled = input.checked;
+    input.disabled = true;
+    try {
+      await request("/api/app/numbers/read-receipts", {
+        account: selected.id,
+        enabled,
+      });
+      selected.readReceipts = enabled;
+      notice(
+        enabled
+          ? "Visto activado para esta instancia."
+          : "Visto desactivado para esta instancia.",
+      );
+    } catch (err) {
+      input.checked = !enabled;
+      notice(err.message);
+    } finally {
+      input.disabled = false;
+    }
+  };
+  byId("copy-continuation").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        location.origin + instanceUrl(selected),
+      );
+      notice(
+        "Enlace copiado. Inicia sesión en la otra pantalla para abrir la instancia.",
+      );
+    } catch {
+      notice("Copia la dirección de esta página desde tu navegador.");
+    }
+  };
+  byId("pair-phone").disabled = !me.billing.accessActive;
+  byId("pair-phone").onclick = async (event) => {
+    const button = event.currentTarget;
+    stopQR();
+    const seq = qrSequence;
+    button.disabled = true;
+    byId("scan-title").textContent = selected.linked
+      ? "Conexión del teléfono"
+      : "Vincular con WhatsApp";
+    byId("pairing-state").textContent = selected.linked
+      ? "Consultando la conexión del teléfono…"
+      : "Solicitando el QR a WhatsApp…";
+    byId("pairing-output").hidden = false;
+    byId("pairing-output").scrollIntoView({ block: "nearest" });
+    try {
+      await tool("whatsapp_pairing_start");
+      if (seq !== qrSequence || selected.id !== me.account?.id) return;
+      startQR();
+      notice("");
+    } catch (e) {
+      if (seq === qrSequence) byId("pairing-state").textContent = e.message;
+    } finally {
+      button.disabled = !me?.billing?.accessActive;
+    }
+  };
+  if (selected.state === "qr" && me.billing.accessActive) {
+    byId("pairing-output").hidden = false;
+    startQR();
+  }
+  byId("pause-phone").onclick = async () => {
+    byId("pause-phone").disabled = true;
+    try {
+      stopQR();
+      await tool("whatsapp_account_disconnect");
+      await refreshState();
+      notice("Conexión pausada. Podrás reconectar el teléfono desde aquí.");
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      if (byId("pause-phone")) byId("pause-phone").disabled = false;
+    }
+  };
+  byId("unlink-phone").onclick = async () => {
+    if (
+      !(await confirmAction(
+        "¿Desvincular tu teléfono?",
+        "Necesitarás un QR nuevo y se retirarán los permisos anteriores.",
+        "Desvincular",
+      ))
+    )
+      return;
+    byId("unlink-phone").disabled = true;
+    try {
+      stopQR();
+      await tool("whatsapp_account_logout", true);
+      await load();
+      notice(
+        "Dispositivo desvinculado. Vuelve a autorizar tus agentes cuando lo vincules.",
+      );
+    } catch (e) {
+      notice(
+        e.message +
+          " Si el dispositivo sigue visible, retíralo desde WhatsApp → Dispositivos vinculados.",
+      );
+    } finally {
+      if (byId("unlink-phone")) byId("unlink-phone").disabled = false;
+    }
+  };
+  byId("close-qr").onclick = () => {
+    stopQR();
+    byId("pair-phone").focus();
+  };
+}
+function renderAccount() {
+  const { requests: used, monthlyLimit: limit } = me.usage;
+  const remaining = limit === null ? null : Math.max(0, limit - used);
+  const fmt = (n) => n.toLocaleString("es-MX");
+  const bill = me.billing,
+    canSubscribe = bill.enabled && !bill.subscribed,
+    canManage = bill.manageable && bill.hasCustomer;
+  const trial = !bill.ownerAccess && bill.state === "beta";
+  const trialEnd = new Date(me.user.trialUntil).toLocaleDateString("es-MX", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+  const plan = bill.ownerAccess
+    ? "Acceso de propietario"
+    : escape(paymentStateText(bill.state, me.user.trialUntil));
+  content.innerHTML =
+    heading(
+      "Mi cuenta",
+      "Consulta tu consumo y gestiona la seguridad de tu cuenta.",
+    ) +
+    inactive() +
+    `<section class="block billing-overview" id="facturacion" aria-labelledby="billing-title">
+      <div class="billing-heading"><h2 id="billing-title">${icon("chart")} Uso y facturación</h2><span class="plan-state">${plan}</span></div>
+      <div class="billing-usage">
+        ${
+          bill.ownerAccess
+            ? `<h3>Solicitudes de envío este mes</h3>
+          <strong>${fmt(used)}</strong><p>Acceso sin vencimiento y sin límite de envíos.</p>`
+            : `<h3 id="usage-label">Envíos disponibles este mes</h3>
+          <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
+          <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} envíos disponibles de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
+          <p>${fmt(used)} utilizados · El saldo se renueva el primer día de cada mes (UTC).</p>`
+        }
+      </div>
+      ${trial ? `<div class="plan-details"><strong>Fin de la prueba</strong><span>${escape(trialEnd)}</span></div>` : ""}
+      ${
+        !bill.enabled && !bill.subscribed
+          ? `<p class="billing-note">${icon("shield")} Los cobros están desactivados.</p>`
+          : `<p class="plan-info">Plan mensual · USD 10 por número. Incluye hasta cinco conexiones de agente. El consumo de IA se paga por separado.</p>`
+      }
+      ${canSubscribe || canManage ? `<div class="control-row">${canSubscribe ? '<button id="checkout">Activar suscripción</button>' : ""}${canManage ? '<button id="billing-portal" class="secondary">Gestionar suscripción</button>' : ""}</div>` : ""}
+    </section>
+    <section class="block account-security"><h2>${icon("lock")} Perfil y seguridad</h2>
+      <div class="settings-row"><div><strong>${escape(me.user.name)}</strong><small>${escape(me.user.email)}</small></div><button type="button" class="secondary" id="open-password" aria-haspopup="dialog">Cambiar contraseña</button></div>
+      <div class="account-removal"><button type="button" class="danger-link" id="open-delete" aria-haspopup="dialog">Eliminar mi cuenta</button></div>
+    </section>
+        <dialog id="password-dialog" aria-labelledby="password-title"><h2 id="password-title">Cambiar contraseña</h2><form class="app-form" id="password-form"><label>Contraseña actual<input type="password" name="current" required autocomplete="current-password"></label><label>Nueva contraseña<input type="password" name="password" required minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="min-length"></label><small id="min-length">Mínimo 8 caracteres.</small><p role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Guardar contraseña</button></div></form></dialog>
+        <dialog id="delete-dialog" aria-labelledby="delete-title"><h2 id="delete-title">Eliminar mi cuenta</h2><p>Esta acción cierra sesiones, revoca agentes y elimina la conexión y los registros locales. Si existe una suscripción, se cancelará. Si WhatsApp no responde, tendrás que retirar el dispositivo desde el teléfono. Las copias de recuperación cifradas pueden conservar datos previos hasta 30 días.</p><form id="delete-form" class="app-form"><label for="delete-password">Confirma tu contraseña</label><input id="delete-password" name="password" type="password" minlength="8" required autocomplete="current-password"><label for="delete-word">Escribe ELIMINAR</label><input id="delete-word" name="confirm" required pattern="ELIMINAR" autocomplete="off"><p role="alert"></p><div class="dialog-actions"><button type="button" data-close class="secondary">Cancelar</button><button class="danger" type="submit">Eliminar mi cuenta y sus datos</button></div></form></dialog>`;
+  byId("checkout")?.addEventListener("click", () =>
+    goBilling("/api/app/checkout"),
+  );
+  byId("billing-portal")?.addEventListener("click", () =>
+    goBilling("/api/app/billing/portal"),
+  );
+  if (location.hash === "#facturacion")
+    byId("facturacion").scrollIntoView({ block: "nearest" });
+  for (const action of ["password", "delete"])
+    setupDialog(byId("open-" + action), byId(action + "-dialog"));
+  byId("password-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget,
+      submit = form.querySelector("[type=submit]");
+    if (submit.disabled) return;
+    busy(form, true);
+    try {
+      await request(
+        "/api/app/password",
+        Object.fromEntries(new FormData(form)),
+      );
+      byId("password-dialog").close();
+      notice("Contraseña actualizada. Tus otras sesiones web se cerraron.");
+    } catch (err) {
+      form.querySelector('[role="alert"]').textContent = err.message;
+    } finally {
+      busy(form, false);
+    }
+  };
+  byId("delete-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const b = form.querySelector("button[type=submit]");
+    if (b.disabled) return;
+    busy(form, true);
+    try {
+      const r = await request(
+        "/api/app/delete",
+        Object.fromEntries(new FormData(e.currentTarget)),
+      );
+      clearPrivateView();
+      content.innerHTML =
+        '<h1 id="deleted-title" tabindex="-1">Cuenta eliminada</h1><p>' +
+        escape(r.message) +
+        '</p><a href="/">Volver a Essoria →</a>';
+      byId("deleted-title").focus();
+    } catch (error) {
+      form.querySelector('[role="alert"]').textContent = error.message;
+      busy(form, false);
+    }
+  };
+}
+
+function renderAgentPage() {
+  content.innerHTML =
+    heading(
+      "Agentes",
+      "Consulta qué números puede usar cada agente y gestiona sus permisos.",
+      me.agents.length
+        ? `<a class="button" href="#conectar">${icon("plus")} Conectar agente</a>`
+        : "",
+    ) +
+    `<div id="agent-list"></div>
+      <section class="connect-section" id="conectar" tabindex="-1">
+        <h2>${me.agents.length ? "Conectar otro agente" : "Elige tu primer agente"}</h2>
+        <p>Abre la guía de tu agente. Al volver a Essoria podrás elegir los números y la duración del permiso.</p>
+      </section>`;
+  renderAgents();
+  byId("conectar").append(byId("agent-guide").content.cloneNode(true));
+  if (!me.numbers.length) {
+    byId("conectar").insertAdjacentHTML(
+      "afterbegin",
+      '<div class="access-info">Necesitas una instancia para autorizar un agente. <a href="/app/conexiones">Crear instancia</a></div>',
+    );
+  }
+  const linkedGuide = document.getElementById(location.hash.slice(1));
+  if (linkedGuide?.matches(".agent-guides details")) {
+    linkedGuide.open = true;
+    linkedGuide.scrollIntoView({ block: "nearest" });
+  } else if (location.hash === "#conectar") byId("conectar").scrollIntoView();
+}
+function renderAgents() {
+  const list = byId("agent-list");
+  list.innerHTML = me.agents
+    .map((a) => {
+      const numbers = me.numbers.filter((n) => a.numberIds.includes(n.id));
+      const permission = a.permissions.includes("send")
+        ? "Leer y responder"
+        : "Solo lectura";
+      const duration = a.expiresAt
+        ? "Hasta el " +
+          escape(
+            new Date(a.expiresAt).toLocaleDateString("es-MX", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            }),
+          )
+        : "Hasta que lo revoques";
+      return `<article class="connected-agent block">
+      <div class="agent-heading">
+        <div class="agent-identity"><span class="agent-tile">${agentLogo(a)}</span><div><h2>${escape(a.name)}</h2>
+          <p>${a.lastUsedAt ? "Último uso · " + escape(date(a.lastUsedAt)) : "Sin uso registrado"}</p></div></div>
+        <button class="secondary" data-revoke="${escape(a.id)}" type="button" aria-haspopup="dialog" aria-label="Revocar acceso de ${escape(a.name)}">Revocar</button>
+      </div>
+      <dl class="grants">
+        <div><dt>Instancias</dt><dd>${numbers.map((n) => `<a href="${instanceUrl(n)}">${escape(numberName(n))}</a>`).join(" · ")}</dd></div>
+        <div><dt>Permiso</dt><dd>${permission}</dd></div>
+        <div><dt>Vigencia</dt><dd>${duration}</dd></div>
+      </dl>
+      ${a.provider === "openai" ? dotAlerts(a) : ""}
+    </article>`;
+    })
+    .join("");
+  const cards = list.querySelectorAll(".connected-agent");
+  me.agents.forEach((agent, index) => {
+    if (agent.provider !== "openai" || agent.wake)
+      manualWake(cards[index], agent);
+  });
+  for (const button of list.querySelectorAll("[data-revoke]")) {
+    button.onclick = async () => {
+      const agent = me.agents.find((v) => v.id === button.dataset.revoke);
+      if (
+        !(await confirmAction(
+          "¿Revocar el acceso de " + agent.name + "?",
+          "Perderá el acceso a los números que compartes con este agente. WhatsApp seguirá conectado.",
+          "Revocar acceso",
+        ))
+      )
+        return;
+      button.disabled = true;
+      try {
+        await request("/api/app/agents/revoke", { id: agent.id });
+        me.agents = me.agents.filter((a) => a.id !== agent.id);
+        renderAgentPage();
+        notice("Acceso revocado. WhatsApp sigue conectado.");
+        content.querySelector("h1").tabIndex = -1;
+        content.querySelector("h1").focus();
+      } catch (e) {
+        button.disabled = false;
+        notice(e.message);
+      }
+    };
+  }
+}
+function dotAlerts(agent) {
+  const count = agent.events?.count ?? 0;
+  if (count) {
+    const last = agent.events.lastAccepted;
+    return `<details class="dot-alerts"><summary>Avisos activos en Dot (${count})</summary><p>${last ? "Último aviso recibido por ChatGPT el " + escape(date(last)) + "." : "Esperando el primer aviso."} Para pausar los avisos, pídeselo a tu Dot en el mismo chat.</p></details>`;
+  }
+  return `<details class="dot-alerts"><summary>Activar avisos en Dot</summary>
+      <p>En el chat de tu Dot, pulsa <strong>+</strong>, elige <strong>Essoria</strong> y envía este mensaje.</p>
+      <blockquote>Crea una tarea en ChatGPT Work con el evento de Essoria para mensajes entrantes de WhatsApp. Pregúntame qué número quiero vigilar y si quiero todos los mensajes, solo chats nuevos o solo ciertos contactos. Cuando llegue uno que coincida, avísame en este chat.</blockquote>
+      <button type="button" class="secondary" data-guide-copy>Copiar mensaje</button></details>`;
+}
+function manualWake(card, agent) {
+  const saved = agent.wake;
+  const panel = document.createElement("details");
+  panel.className = "agent-wake";
+  const summary = !saved
+    ? "Activar avisos de WhatsApp"
+    : saved.hasCursorKey === false
+      ? "Completar avisos de Cursor"
+      : "Avisos de WhatsApp configurados";
+  panel.innerHTML = `<summary>${summary}</summary>
+      <form class="wake-config">
+        <label>Avisar por <select name="mode">
+          <option value="off">Desactivado</option><option value="all">Cada mensaje entrante</option>
+          <option value="new">Primer mensaje de un chat</option><option value="contacts">Contactos específicos</option>
+        </select></label>
+        <label>Contactos con código de país, separados por comas <input name="contacts"></label>
+        <label>URL del webhook <input name="url" type="url" autocomplete="off" spellcheck="false" placeholder="https://">
+          <small>Pega el enlace que te dio tu agente o Cursor Automations.</small></label>
+        <label>Clave del webhook de Cursor <input name="cursorKey" type="password" autocomplete="off" spellcheck="false">
+          <small>En el disparador Webhook de Cursor, pulsa <b>Generate auth header</b> y luego <b>Copy auth header</b>. Pega aquí la cabecera completa.</small></label>
+        <label>Firma del receptor (opcional) <input name="signingKey" type="password" autocomplete="off"></label>
+        <label hidden><input type="checkbox" name="clearSignature"> Quitar la firma guardada</label>
+        <p role="alert" hidden></p><button type="submit">Guardar avisos</button>
+      </form>`;
+  card.append(panel);
+  const form = panel.querySelector("form");
+  const { mode, url, contacts, cursorKey, signingKey, clearSignature } =
+    form.elements;
+  mode.value = saved?.mode ?? "off";
+  contacts.value = saved?.contacts.join(", ") ?? "";
+  if (saved) url.placeholder = "Guardado en " + saved.host;
+  function cursorDestination() {
+    if (!url.value.trim()) return saved?.host === "api2.cursor.sh";
+    try {
+      return new URL(url.value).hostname === "api2.cursor.sh";
+    } catch {
+      return false;
+    }
+  }
+  function showFields() {
+    const active = mode.value !== "off";
+    const cursor = cursorDestination();
+    for (const [field, visible] of [
+      [url, active],
+      [contacts, active && mode.value === "contacts"],
+      [cursorKey, active && cursor],
+      [clearSignature, active && !cursor && saved?.hasSigningKey],
+      [signingKey, active && !cursor && !clearSignature.checked],
+    ]) {
+      field.disabled = !visible;
+      field.closest("label").hidden = !visible;
+    }
+    signingKey.placeholder =
+      saved?.hasSigningKey && !url.value.trim() ? "Firma guardada" : "";
+    url.required = active && !saved;
+    contacts.required = !contacts.disabled;
+    cursorKey.required =
+      active && cursor && (!saved?.hasCursorKey || !!url.value.trim());
+    cursorKey.placeholder =
+      saved?.hasCursorKey && !url.value.trim() ? "Clave guardada" : "";
+  }
+  mode.onchange = showFields;
+  clearSignature.onchange = showFields;
+  url.oninput = showFields;
+  showFields();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const button = form.querySelector("button"),
+      error = form.querySelector('[role="alert"]');
+    button.disabled = true;
+    error.hidden = true;
+    try {
+      await request("/api/app/agents/wake", {
+        id: agent.id,
+        settings:
+          mode.value === "off"
+            ? null
+            : {
+                mode: mode.value,
+                url: url.value.trim() || undefined,
+                contacts:
+                  mode.value === "contacts"
+                    ? contacts.value
+                        .split(",")
+                        .map((n) => n.trim())
+                        .filter(Boolean)
+                    : [],
+                cursorKey: cursorDestination()
+                  ? cursorKey.value || undefined
+                  : undefined,
+                signingKey: cursorDestination()
+                  ? undefined
+                  : clearSignature.checked
+                    ? ""
+                    : signingKey.value || undefined,
+              },
+      });
+      await load();
+      notice(
+        mode.value === "off"
+          ? "Avisos desactivados."
+          : "Avisos guardados para " + agent.name + ".",
+      );
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+async function goBilling(endpoint) {
+  try {
+    notice("Abriendo Stripe…");
+    const r = await request(endpoint, {}),
+      u = new URL(r.url);
+    if (
+      !["checkout.stripe.com", "billing.stripe.com"].includes(u.hostname) ||
+      u.protocol !== "https:"
+    )
+      throw new Error("URL de pago no válida.");
+    location.assign(u.href);
+  } catch (e) {
+    notice(e.message);
+  }
+}
+async function tool(name, confirm) {
+  const r = await request("/api/app/tools", {
+    name,
+    account: me.account.id,
+    ...(confirm === undefined ? {} : { confirm }),
+  });
+  if (r.isError) throw new Error(r.content[0].text);
+  return r;
+}
+function syncText(state) {
+  if (state === "syncing") return "Sincronizando mensajes";
+  return state === "latest_batch_received"
+    ? "Último lote recibido. El historial puede estar incompleto."
+    : state === "partial"
+      ? "Sincronización parcial. Pueden llegar más datos."
+      : "Aún no sincronizado";
+}
+function updateStatus(state) {
+  const target = byId("phone-state");
+  target.dataset.state = state;
+  target.textContent = stateText(state);
+}
+async function refreshState() {
+  me = await request("/api/app/me");
+  if (byId("phone-state")) {
+    const id = new URLSearchParams(location.search).get("instancia");
+    const selected = me.numbers.find((n) => n.id === id);
+    if (!selected) {
+      stopQR();
+      location.replace("/app/conexiones");
+      return;
+    }
+    me.account = selected;
+    updateStatus(selected.state);
+    byId("phone-identity").textContent =
+      displayNumber(selected) || "Sin vincular";
+    byId("remove-phone").textContent = displayNumber(selected)
+      ? "Teléfono " + displayNumber(selected) + ". "
+      : "";
+    byId("pair-phone").innerHTML =
+      icon(selected.linked ? "refresh" : "qr") +
+      "<span>" +
+      pairButtonText(selected) +
+      "</span>";
+    byId("pair-phone").disabled = !me.billing.accessActive;
+    byId("history-state").textContent = syncText(me.account.syncStatus);
+  }
+}
+function stopQR() {
+  qrSequence++;
+  clearInterval(qrTimer);
+  qrTimer = null;
+  clearTimeout(expiryTimer);
+  qrController?.abort();
+  qrController = null;
+  currentQR = null;
+  const area = byId("pairing-output"),
+    img = byId("pairing-qr");
+  if (area) area.hidden = true;
+  if (byId("scan-instructions")) byId("scan-instructions").hidden = true;
+  if (img) {
+    img.hidden = true;
+    img.removeAttribute("src");
+  }
+}
+function startQR() {
+  clearInterval(qrTimer);
+  void pollQR();
+  qrTimer = setInterval(() => void pollQR(), 2000);
+}
+async function pollQR() {
+  if (
+    !byId("pairing-output") ||
+    byId("pairing-output").hidden ||
+    navigator.onLine === false ||
+    (qrController && !qrController.signal.aborted)
+  )
+    return;
+  const seq = ++qrSequence;
+  const started = performance.now();
+  const controller = new AbortController();
+  qrController = controller;
+  try {
+    const res = await fetch("/api/app/tools", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "whatsapp_pairing_get",
+        account: me.account.id,
+      }),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (res.status === 401) return expireSession();
+    if (!res.ok)
+      throw new Error(
+        "No se pudo consultar el QR. Intenta reanudar la conexión.",
+      );
+    const r = await res.json();
+    if (r.isError) throw new Error(r.content[0].text);
+    if (seq !== qrSequence) return;
+    const d = JSON.parse(r.content.find((c) => c.type === "text").text),
+      img = r.content.find((c) => c.type === "image"),
+      target = byId("pairing-qr");
+    const remaining =
+      typeof d.expiresInMs === "number"
+        ? d.expiresInMs - (performance.now() - started)
+        : d.expiresAt - Date.now();
+    if (img && remaining > 0) {
+      const identity = [d.generation, d.createdAt, d.expiresAt].join(":");
+      if (currentQR !== identity) {
+        currentQR = identity;
+        byId("scan-title").textContent = "Escanea el código";
+        byId("scan-instructions").hidden = false;
+        target.src = "data:image/png;base64," + img.data;
+        target.hidden = false;
+        clearTimeout(expiryTimer);
+        expiryTimer = setTimeout(() => {
+          if (
+            currentQR !== identity ||
+            byId("pairing-output")?.hidden !== false
+          )
+            return;
+          target.hidden = true;
+          byId("scan-instructions").hidden = true;
+          target.removeAttribute("src");
+          byId("pairing-state").textContent =
+            "El código venció. Esperando uno nuevo…";
+        }, remaining);
+        byId("pairing-state").textContent =
+          "El código se renueva automáticamente. No lo compartas.";
+        byId("pairing-output").scrollIntoView({ block: "nearest" });
+      }
+      updateStatus("qr");
+    } else {
+      clearTimeout(expiryTimer);
+      byId("scan-instructions").hidden = true;
+      target.hidden = true;
+      target.removeAttribute("src");
+      currentQR = null;
+      const text = pairingStatusText(d.state, d.linked);
+      if (byId("pairing-state").textContent !== text)
+        byId("pairing-state").textContent = text;
+      updateStatus(d.state || "connecting");
+      if (
+        [
+          "open",
+          "connection_rejected",
+          "logged_out",
+          "replaced",
+          "identity_mismatch",
+          "paused",
+        ].includes(d.state)
+      ) {
+        byId("scan-title").textContent =
+          d.state === "open" ? "Dispositivo vinculado" : stateText(d.state);
+        clearInterval(qrTimer);
+        qrTimer = null;
+        await refreshState();
+      }
+    }
+  } catch (e) {
+    if (e.name === "AbortError" || seq !== qrSequence) return;
+    const img = byId("pairing-qr");
+    byId("scan-instructions").hidden = true;
+    img.hidden = true;
+    img.removeAttribute("src");
+    currentQR = null;
+    clearTimeout(expiryTimer);
+    if (byId("pairing-state")) byId("pairing-state").textContent = e.message;
+  } finally {
+    if (qrController === controller) qrController = null;
+  }
+}
+window.addEventListener("offline", () => {
+  qrSequence++;
+  qrController?.abort();
+  clearTimeout(expiryTimer);
+  if (byId("pairing-qr")) {
+    byId("scan-instructions").hidden = true;
+    byId("pairing-qr").hidden = true;
+    byId("pairing-qr").removeAttribute("src");
+    currentQR = null;
+  }
+  notice(
+    "Sin conexión. El estado mostrado puede estar desactualizado. No repetimos acciones automáticamente.",
+  );
+});
+window.addEventListener("online", () => {
+  notice(
+    "Conexión de red recuperada. Consulta el estado antes de repetir una acción.",
+  );
+  if (qrTimer) void pollQR();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && qrTimer) void pollQR();
+});
+window.addEventListener("pagehide", (event) => {
+  stopQR();
+  if (event.persisted) clearPrivateView();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) load().catch(showLoadError);
+});
+
+load().catch(showLoadError);

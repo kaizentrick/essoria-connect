@@ -1,0 +1,114 @@
+(() => {
+  const menus = document.querySelectorAll(".topbar details");
+  function closeMenus(event) {
+    for (const menu of menus) {
+      if (!menu.open) continue;
+      if (event.key === "Escape") menu.querySelector("summary").focus();
+      else if (
+        menu.contains(event.target) &&
+        (event.type !== "click" || !event.target.closest("a"))
+      )
+        continue;
+      menu.open = false;
+    }
+  }
+  document.addEventListener("click", closeMenus);
+  document.addEventListener("focusin", closeMenus);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenus(e);
+  });
+  const choices = document.querySelector(".scenarios");
+  if (choices) {
+    const scenes = document.querySelectorAll(".scene");
+    const buttons = choices.querySelectorAll("button");
+    choices.hidden = false;
+    for (const [i, button] of buttons.entries()) {
+      button.addEventListener("click", () => {
+        for (const [j, scene] of scenes.entries()) {
+          scene.hidden = i !== j;
+          buttons[j].setAttribute("aria-pressed", String(i === j));
+        }
+      });
+    }
+  }
+
+  // Content is visible by default. Only elements entering the viewport animate.
+  const preference = matchMedia("(prefers-reduced-motion: reduce)");
+  const art = document.querySelector(".art");
+  const steps = [...document.querySelectorAll(".steps li:not(:last-child)")];
+  const active = new Set();
+  const reveal =
+    "IntersectionObserver" in window &&
+    new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue;
+          reveal.unobserve(target);
+          target.classList.add("visible");
+          if (preference.matches || !target.animate) continue;
+          const animation = target.animate(
+            [
+              { opacity: 0.18, transform: "translateY(30px)" },
+              { opacity: 1, transform: "none" },
+            ],
+            { duration: 660, easing: "cubic-bezier(.2,.75,.25,1)" },
+          );
+          active.add(animation);
+          animation.onfinish = () => active.delete(animation);
+        }
+      },
+      { rootMargin: "0px 0px -3% 0px" },
+    );
+  if (reveal)
+    document
+      .querySelectorAll("[data-enter]")
+      .forEach((el) => reveal.observe(el));
+
+  if (!art) return;
+  // Keep the drawing and its ports aligned. The lighter tiles drift further
+  // than the stack as it leaves the viewport.
+  const layers = [
+    [".core", 18],
+    [".wa", -32],
+    [".gm", 38],
+    [".cl", -21],
+    [".gpt", 28],
+  ].map(([key, distance]) => [art.querySelector(key), distance]);
+  const clamp = (n) => Math.min(1, Math.max(0, n));
+  let frame;
+  function draw() {
+    frame = 0;
+    const box = art.getBoundingClientRect();
+    const distance = clamp((90 - box.top) / box.height);
+    const progress = steps.map((el) => {
+      const bounds = el.getBoundingClientRect();
+      return clamp((innerHeight * 0.63 - bounds.top - 22) / bounds.height);
+    });
+    if (box.bottom > 0) {
+      for (const [layer, offset] of layers)
+        layer.style.setProperty("--drift", distance * offset + "px");
+    }
+    steps.forEach((el, i) => el.style.setProperty("--progress", progress[i]));
+  }
+  function queueDraw() {
+    if (!frame) frame = requestAnimationFrame(draw);
+  }
+  function updateMotion() {
+    if (preference.matches) {
+      removeEventListener("scroll", queueDraw);
+      removeEventListener("resize", queueDraw);
+      cancelAnimationFrame(frame);
+      frame = 0;
+      active.forEach((animation) => animation.cancel());
+      active.clear();
+      layers.forEach(([el]) => el.style.removeProperty("--drift"));
+      steps.forEach((el) => el.style.removeProperty("--progress"));
+    } else {
+      addEventListener("scroll", queueDraw, { passive: true });
+      addEventListener("resize", queueDraw);
+      queueDraw();
+    }
+  }
+  updateMotion();
+  preference.addEventListener("change", updateMotion);
+})();

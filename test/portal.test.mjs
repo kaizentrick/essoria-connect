@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
 import { initialize, loadConfig } from "../dist/config.js";
 import { fakeDriver } from "./helpers.mjs";
-export async function portalFixture(t) {
+export async function portalFixture(t, { signupOpen = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
   initialize(dir);
   const config = loadConfig({
@@ -16,7 +17,7 @@ export async function portalFixture(t) {
     }),
     fake = fakeDriver(),
     service = new Service(config, fake.factory, {
-      signupOpen: true,
+      signupOpen,
       commercialReady: false,
     });
   await service.start();
@@ -439,6 +440,83 @@ test("owner access outlives billing and counts unique sends across owned numbers
     /activo/,
   );
 });
+test("closed registration offers a consent-based access request without creating an account", async (t) => {
+  const f = await portalFixture(t, { signupOpen: false });
+  for (const path of ["/", "/precios", "/producto", "/entrar"]) {
+    const page = await (await f.get(path)).text();
+    assert.match(page, /href="\/solicitar-acceso"/);
+    assert.doesNotMatch(page, /href="\/registro"|\/api\/app\/checkout/);
+  }
+  const form = await (await f.get("/solicitar-acceso")).text();
+  assert.match(form, /name="consent" type="checkbox" required/);
+  const message = form.match(/name="message" value="([^"]+)"/)?.[1];
+  assert.match(message, /acceso anticipado/);
+  const email = "interest@example.test";
+  const denied = await f.post("/api/app/contact", {
+    email,
+    message,
+    consent: false,
+  });
+  assert.equal(denied.status, 400);
+  const response = await f.post("/api/app/contact", {
+    email,
+    message,
+    consent: true,
+  });
+  assert.equal(response.status, 201);
+  const { id } = await response.json();
+  const db = f.service.store.db;
+  const requests = db
+    .prepare("SELECT * FROM support_requests WHERE email=?")
+    .all(email);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].id, id);
+  assert.equal(requests[0].message, message);
+  assert.equal(
+    db.prepare("SELECT count(*) AS total FROM customers").get().total,
+    0,
+  );
+  assert.doesNotMatch(
+    await (await f.get("/registro")).text(),
+    /id="auth-form"/,
+  );
+});
+test("open registration leads to the trial and keeps commercial billing separate", async (t) => {
+  const f = await portalFixture(t);
+  const home = await (await f.get("/")).text();
+  assert.match(home, /href="\/registro">Empezar gratis/);
+  assert.match(home, /Aún no se realizan cobros/);
+  assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
+  const agents = await (await f.get("/agentes")).text();
+  for (const [, id] of home.matchAll(/href="\/agentes#([^"]+)"/g))
+    assert(agents.includes('id="' + id + '"'));
+  for (const [, asset] of home.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
+    assert.equal((await f.get(asset)).status, 200, asset);
+  const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
+  assert.equal((await f.get(new URL(card).pathname)).status, 200);
+});
+test("both motion layouts allow only the pinned timeline declaration inline", async (t) => {
+  const f = await portalFixture(t);
+  for (const path of [
+    "/assets/motion/index.html",
+    "/assets/motion/mobile/index.html",
+  ]) {
+    const response = await f.get(path);
+    const policy = response.headers.get("content-security-policy");
+    const scripts = [
+      ...(await response.text()).matchAll(/<script>([\s\S]+?)<\/script>/g),
+    ];
+    assert.equal(scripts.length, 1);
+    const digest = createHash("sha256").update(scripts[0][1]).digest("base64");
+    assert(policy.includes(`'sha256-${digest}'`));
+    assert(!policy.includes("unsafe-inline"));
+    assert(
+      !(await f.get("/")).headers
+        .get("content-security-policy")
+        .includes(digest),
+    );
+  }
+});
 test("public pages preserve availability truth, support requests persist, and metadata excludes private areas", async (t) => {
   const f = await portalFixture(t);
   for (const path of [
@@ -450,6 +528,7 @@ test("public pages preserve availability truth, support requests persist, and me
     "/docs",
     "/seguridad",
     "/contacto",
+    "/solicitar-acceso",
     "/privacidad",
     "/terminos",
     "/entrar",
@@ -1025,9 +1104,16 @@ test("agent consent survives parallel tabs and login in a second browser, with o
 
   const [grok, initialMuse] = await Promise.all([begin("Grok"), begin("Muse")]);
   assert.notEqual(grok.cookie.split("=")[0], initialMuse.cookie.split("=")[0]);
-  const muse = await review(
-    await f.get("/oauth/choose?request=" + initialMuse.id, user.cookie),
+  const consent = await f.get(
+    "/oauth/choose?request=" + initialMuse.id,
+    user.cookie,
   );
+  const formHtml = await consent.clone().text();
+  const option = formHtml.match(/<input [^>]*name="send"[^>]*>/)?.[0] ?? "";
+  assert.match(option, /type="checkbox"/);
+  assert.doesNotMatch(option, /checked|hidden/);
+  assert.match(formHtml, /Permitir también el envío/);
+  const muse = await review(consent);
   assert.equal(muse.id, initialMuse.id);
   assert.notEqual(muse.proof, initialMuse.proof);
   const browser = [grok.cookie, muse.cookie].join("; ");
@@ -1196,4 +1282,90 @@ test("Cursor automation wakes use the saved webhook key, preserve filters and is
   ingest(contact.slice(1), "off");
   await worker.drain();
   assert.equal(calls.length, 3);
+});
+
+test("instance names are private to the owner and editing one preserves its session and grants", async (t) => {
+  const { register, post, get, service, fake } = await portalFixture(t);
+  const a = await register("labels@example.test");
+  const b = await register("other-space@example.test");
+  const me = async () => (await get("/api/app/me", a.cookie)).json();
+  const first = (await me()).account.id;
+  const { id: second } = await (
+    await post("/api/app/numbers", { label: "Soporte" }, a.cookie)
+  ).json();
+  service.portal.authorizeNumbers(
+    { headers: { cookie: a.cookie } },
+    [first, second],
+    "Agente",
+  );
+  const before = await me();
+  const edit = (account, label, cookie = a.cookie, extra = {}) =>
+    post("/api/app/numbers/rename", { account, label, ...extra }, cookie);
+  assert.equal((await edit(first, "Ajeno", b.cookie)).status, 400);
+  assert.equal((await edit(first, "Anónimo", null)).status, 401);
+  assert.equal((await edit(first, "  ")).status, 400);
+  assert.equal((await edit(second, "x".repeat(65))).status, 400);
+  assert.equal(
+    (await edit(second, "Impostor", a.cookie, { state: "open" })).status,
+    400,
+  );
+  assert.deepEqual((await me()).numbers, before.numbers);
+  assert.deepEqual(await (await edit(second, "  Atención  ")).json(), {
+    label: "Atención",
+  });
+  assert.equal((await edit(first, "Ventas")).status, 200);
+  const after = await me();
+  assert.deepEqual(
+    after.numbers,
+    before.numbers.map((n) => ({
+      ...n,
+      label: n.id === first ? "Ventas" : "Atención",
+    })),
+  );
+  assert.deepEqual(after.agents, before.agents);
+  assert.deepEqual(after.usage, before.usage);
+  assert.equal(after.billing.enabled, false);
+  await service.sessions.start(first);
+  await fake.sockets
+    .at(-1)
+    .emit({ "connection.update": { connection: "open" } });
+  assert.equal((await me()).account.label, "Ventas");
+  assert.equal((await edit(first, "Comercial")).status, 200);
+  await fake.sockets
+    .at(-1)
+    .emit({ "connection.update": { connection: "open" } });
+  const reopened = await me();
+  assert.equal(reopened.account.label, "Comercial");
+  assert.equal(reopened.account.state, "open");
+  assert.deepEqual(reopened.agents, before.agents);
+});
+
+test("each workspace opens the correct section without embedding private account data", async (t) => {
+  const { get, register } = await portalFixture(t);
+  const owner = await register("private-workspace@example.test");
+  for (const [url, section] of [
+    ["/app", "conexiones"],
+    ["/app/conexiones", "conexiones"],
+    ["/app/agentes", "agentes"],
+    ["/app/cuenta", "cuenta"],
+  ]) {
+    const page = await get(url, owner.cookie);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("cache-control"), "no-store");
+    assert.equal(page.headers.get("x-robots-tag"), "noindex");
+    const html = await page.text();
+    assert(!html.includes("private-workspace@example.test"));
+    assert.equal(html, await (await get(url)).text());
+    assert(html.includes(`href="/app/${section}" aria-current="page"`));
+    assert.equal(html.match(/aria-current="page"/g)?.length, 1);
+    assert(html.includes("/assets/brand/essoria/v2/essoria-light.svg"));
+  }
+  const publicState = await (await get("/api/app/config")).json();
+  assert.equal(publicState.billing.enabled, false);
+  assert.equal((await get("/api/app/me")).status, 401);
+  for (const asset of ["essoria.css", "workspace.js", "essoria.js", "consent.css"]) {
+    const res = await get("/assets/" + asset);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /css|javascript/);
+  }
 });

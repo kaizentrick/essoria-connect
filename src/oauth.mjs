@@ -511,14 +511,14 @@ export function createOAuth({
     const title = result.error ? "Conexión cancelada" : "Permisos confirmados";
     res.set(
       "Content-Security-Policy",
-      "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
     );
     return res.type("html")
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="refresh" content="0;url=${href}">
-      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css"></head>
-      <body><main><img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
+      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=2.2"></head>
+      <body><main><img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section><h1>${title}</h1><p>Volviendo a <bdi>${escape(redirect.host)}</bdi>…</p>
       <footer><a class="primary" rel="noreferrer" href="${href}">Volver al agente</a></footer></section></main></body></html>`);
   }
@@ -632,13 +632,13 @@ function consentProblem(res, retryId) {
     : "Si tu agente sigue esperando, vuelve a él y elige conectar Essoria de nuevo.";
   res.set(
     "Content-Security-Policy",
-    "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   );
   return res.status(400).type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Essoria</title>
-    <link rel="stylesheet" href="/assets/consent.css"></head><body><main>
-    <img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
+    <link rel="stylesheet" href="/assets/consent.css?v=2.2"></head><body><main>
+    <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
     <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">Revisar permisos</a></footer>` : ""}</section></main></body></html>`);
 }
 
@@ -665,15 +665,15 @@ function consentPage(res, id, client, pending, error, numbers, proof) {
   const clientName = escape(client.client_name || "tu agente");
   res.set(
     "Content-Security-Policy",
-    "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
   res.type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a1b1d">
-    <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css"><script defer src="/assets/consent.js"></script></head>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
+    <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
+    <link rel="stylesheet" href="/assets/consent.css?v=2.2"><script defer src="/assets/consent.js"></script></head>
     <body><main>
-      <img class="brand" src="/assets/brand/essoria/logo-horizontal-dark.png" width="130" alt="Essoria">
+      <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">
         <header><h1 id="title">Conectar ${clientName}</h1>
         <p>${numbers?.length === 0 ? "Crea una instancia en Essoria y vuelve a cargar esta página para compartirla." : numbers ? "Elige los números de WhatsApp que podrá usar." : "Inicia sesión en Essoria para elegir qué números de WhatsApp quieres compartir."}</p></header>
@@ -683,10 +683,10 @@ function consentPage(res, id, client, pending, error, numbers, proof) {
           ${
             numbers?.length
               ? `<input type="hidden" name="company" value="yes">
-            ${canSend ? '<input type="hidden" name="send" value="yes">' : ""}
             <fieldset><legend>Tus números</legend>${numbers.map((a, i) => numberOption(a, i, numbers.length)).join("")}</fieldset>
             <label class="grant-duration">Duración del permiso<select name="duration"><option value="30">30 días</option><option value="60">60 días</option><option value="90">90 días</option><option value="indefinite">Indefinido · hasta que lo revoque</option></select></label>
-            <div class="permission"><img src="/assets/platforms/whatsapp.svg" width="21" height="21" alt=""><div><strong>Permiso del agente</strong><p>${canSend ? "Leer y responder mensajes" : "Leer mensajes"} en los números que selecciones.</p></div></div>`
+            <div class="permission"><img src="/assets/platforms/whatsapp.svg" width="21" height="21" alt=""><div><strong>Acceso de lectura</strong><p>El agente podrá leer los mensajes sincronizados de los números seleccionados.</p></div></div>
+            ${canSend ? '<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir también el envío</strong><span>El agente podrá enviar mensajes desde estos números.</span></span></label>' : ""}`
               : ""
           }
           ${error ? `<p role="alert">${escape(error)}</p>` : ""}

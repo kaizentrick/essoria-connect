@@ -232,7 +232,8 @@ export class Sessions {
       this.store.updateAccount(id, {
         state: "open",
         selfJid,
-        label: user?.name ?? account.label,
+        // A WhatsApp profile name is only a fallback for an unnamed instance.
+        label: account.label ?? user?.name ?? null,
         lastError: null,
         syncStatus:
           account.syncStatus === "unknown" ? "syncing" : account.syncStatus,
