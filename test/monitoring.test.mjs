@@ -215,12 +215,16 @@ test("both SDKs send the same incident without message, IP, request, customer, c
       assert.ok(frame.lineno > 0 && frame.colno > 0);
       assert.deepEqual(
         entry.properties.$exception_list[0].stacktrace.frames[0],
-        { ...frame, platform: "node" },
+        { ...frame, platform: "node:javascript" },
       );
     } else {
       assert.equal(other.tags.signal, "verification");
       assert.equal(other.exception.values[0].type, "EssoriaVerification");
       assert.equal(other.tags.source_file, "messages.js");
+      assert.equal(
+        entry.properties.$exception_list[0].stacktrace.frames[0].platform,
+        "web:javascript",
+      );
     }
   }
 });

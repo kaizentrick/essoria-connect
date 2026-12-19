@@ -6,6 +6,7 @@ import {
   defaultStackParser,
   makeNodeTransport,
 } from "@sentry/node";
+import type { ExceptionList } from "@posthog/core/error-tracking";
 import { PostHog, type PostHogOptions } from "posthog-node";
 import { z } from "zod";
 import { provider } from "./identity.js";
@@ -228,12 +229,14 @@ function posthog(
                   {
                     ...frame,
                     platform:
-                      r.data.fault.surface === "server" ? "node" : "javascript",
+                      r.data.fault.surface === "server"
+                        ? "node:javascript"
+                        : "web:javascript",
                   },
                 ],
               },
             },
-          ],
+          ] satisfies ExceptionList,
         },
       };
     },
