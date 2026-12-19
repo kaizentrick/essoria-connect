@@ -1,0 +1,284 @@
+import nodemailer from "nodemailer";
+import { randomUUID } from "node:crypto";
+import { hash, type Store } from "./store.js";
+
+export const actions = ["register", "login", "reset"] as const;
+export type Action = (typeof actions)[number];
+type Template =
+  Action | "welcome" | "access" | "changed" | "linked" | "unlinked";
+type Letter = {
+  to: string;
+  template: Template;
+  token?: string;
+  issued: number;
+};
+export type Message = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+};
+export type Mailer = (message: Message) => Promise<void>;
+
+export function purelymail(user: string, pass: string): Mailer {
+  const smtp = nodemailer.createTransport({
+    host: "smtp.purelymail.com",
+    port: 465,
+    secure: true,
+    auth: { user, pass },
+    tls: { minVersion: "TLSv1.2", rejectUnauthorized: true },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 15000,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+  return async (message) => {
+    const outcome = await smtp.sendMail({
+      ...message,
+      from: { name: "Essoria", address: user },
+    });
+    if (outcome.accepted.length !== 1 || outcome.rejected.length)
+      throw new Error("SMTP rejected");
+  };
+}
+
+const copy: Record<Template, [string, string, string, string, string]> = {
+  register: [
+    "Confirma tu correo para crear tu cuenta de Essoria",
+    "Confirma tu correo",
+    "Elige un nombre y una contraseña para activar tus siete días de prueba. No necesitas tarjeta.",
+    "Continuar el registro",
+    "/confirmar",
+  ],
+  login: [
+    "Tu enlace de acceso a Essoria",
+    "Entra a tu espacio",
+    "Solicitaste entrar sin contraseña. Abre el enlace y confirma el acceso en tu navegador.",
+    "Iniciar sesión",
+    "/acceso",
+  ],
+  reset: [
+    "Crea una nueva contraseña para Essoria",
+    "Recupera el acceso",
+    "Elige una nueva contraseña. Al guardarla cerraremos las sesiones abiertas de tu cuenta.",
+    "Restablecer contraseña",
+    "/restablecer",
+  ],
+  welcome: [
+    "Te damos la bienvenida a Essoria",
+    "Tu espacio está listo",
+    "Ya puedes vincular tu primer número desde Instancias. Después elige qué puede consultar cada agente. Tienes siete días de prueba sin tarjeta.",
+    "Abrir mi espacio",
+    "/app/conexiones",
+  ],
+  access: [
+    "Nuevo inicio de sesión en Essoria",
+    "Se inició una sesión",
+    "Si fuiste tú, puedes ignorar este aviso. Si no reconoces este acceso, cambia tu contraseña y revisa las conexiones de tu cuenta.",
+    "Revisar seguridad",
+    "/app/cuenta",
+  ],
+  changed: [
+    "Se actualizó tu contraseña de Essoria",
+    "Contraseña actualizada",
+    "Cerramos las otras sesiones de tu cuenta. Si no hiciste el cambio, recupera el acceso y revisa tus conexiones.",
+    "Recuperar acceso",
+    "/recuperar",
+  ],
+  linked: [
+    "Vinculaste Google a Essoria",
+    "Google está vinculado",
+    "Ahora puedes iniciar sesión en Essoria con tu cuenta de Google. Si no lo solicitaste, revisa los métodos de acceso de tu cuenta.",
+    "Revisar cuenta",
+    "/app/cuenta",
+  ],
+  unlinked: [
+    "Desvinculaste Google de Essoria",
+    "Google se ha desvinculado",
+    "Podrás seguir entrando con tu correo. Si no reconoces esta acción, revisa los métodos de acceso de tu cuenta.",
+    "Revisar cuenta",
+    "/app/cuenta",
+  ],
+};
+const htmlEsc = (s: string) =>
+  s
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+export function renderLetter(origin: string, letter: Letter): Message {
+  const { template, to, token, issued } = letter;
+  const [subject, heading, detail, label, path] = copy[template];
+  const url = origin + path + (token ? "#" + token : "");
+  const help = origin + "/contacto";
+  const timestamp =
+    new Intl.DateTimeFormat("es-MX", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "UTC",
+    }).format(issued) + " UTC";
+  const note = token
+    ? "Este enlace solo se puede usar una vez y vence en 15 minutos. Si no lo pediste, ignora este correo y no compartas el enlace."
+    : "Aviso de tu cuenta · " + timestamp;
+  const fallback = token
+    ? "Si el botón no funciona, copia la dirección completa en tu navegador."
+    : "";
+  const text = [
+    heading,
+    detail,
+    label + "\n" + url,
+    note,
+    "Ayuda · " + help,
+    "Essoria · KaizenTrick",
+  ].join("\n\n");
+  const html = `<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width"><meta charset="utf-8"><title>${subject}</title></head>
+  <body style="background:#f5f6f7;margin:0;padding:28px 12px;color:#131619;font-family:Arial,Helvetica,sans-serif">
+    <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" style="background:white;border:1px solid #e1e6e6;max-width:524px;border-radius:20px"><tr><td style="padding:32px 28px">
+    <img alt="Essoria" width="121" src="${htmlEsc(origin)}/assets/brand/essoria/v2/essoria-light.png" style="display:block;width:121px;max-width:100%;height:auto">
+    <h1 style="font-size:29px;letter-spacing:-1px;margin:32px 0 12px;line-height:1.14">${heading}</h1>
+    <p style="line-height:1.6;color:#454e53;margin:0 0 24px">${detail}</p>
+    <a href="${htmlEsc(url)}" style="display:inline-block;color:white;background:#121717;padding:15px 20px;border-radius:12px;font-weight:600;text-decoration:none;font-size:15px">${label} &nbsp;→</a>
+    <p style="font-size:14px;color:#525b61;line-height:1.55;margin:24px 0">${note}</p>
+    ${token ? `<p style="font-size:12px;color:#525b61;line-height:1.55">${fallback}<br><a style="word-break:break-all;color:#235755" href="${htmlEsc(url)}">${htmlEsc(url)}</a></p>` : ""}
+    <p style="font-size:13px;border-top:1px solid #e5e7ea;padding-top:21px;margin:0;color:#616970">Essoria · KaizenTrick &nbsp; · &nbsp; <a style="color:#333b40" href="${htmlEsc(help)}">Ayuda</a></p>
+    </td></tr></table></body></html>`;
+  return { to, subject, text, html };
+}
+
+// Confidential payloads live only in the encrypted queue until SMTP handoff.
+// A network interruption after DATA is ambiguous. Do not repeat that message.
+export class Outbox {
+  private timer?: NodeJS.Timeout;
+  private active?: Promise<void>;
+  private stopped = false;
+  constructor(
+    readonly store: Store,
+    readonly origin: string,
+    private send?: Mailer,
+  ) {
+    store.db.exec(`CREATE TABLE IF NOT EXISTS mail_outbox(
+      id TEXT PRIMARY KEY, template TEXT NOT NULL, created INTEGER NOT NULL,
+      due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL, code INTEGER);
+      CREATE INDEX IF NOT EXISTS mail_due ON mail_outbox(state,due);
+      UPDATE mail_outbox SET state='uncertain' WHERE state='sending';
+      DELETE FROM slots WHERE kind='auth-mail' AND id IN (SELECT id FROM mail_outbox WHERE state='uncertain');`);
+  }
+  get enabled() {
+    return !!this.send;
+  }
+  start() {
+    if (!this.send) return;
+    this.timer = setInterval(() => this.kick(), 15000);
+    this.timer.unref();
+    this.kick();
+  }
+  async stop() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    await this.active;
+  }
+  enqueue(to: string, template: Template, token?: string) {
+    if (!this.send) return;
+    const id = randomUUID(),
+      issued = Date.now();
+    this.store.put(
+      "auth-mail",
+      hash(to),
+      id,
+      { to, template, token, issued },
+      issued + (token ? 15 * 60000 : 86400000),
+    );
+    this.store.db
+      .prepare(
+        "INSERT INTO mail_outbox(id,template,created,due,state) VALUES(?,?,?,?,'queued')",
+      )
+      .run(id, template, issued, issued);
+    queueMicrotask(() => this.kick());
+  }
+  cancel(to: string, all = false) {
+    const a = hash(to);
+    const ids = this.store.db
+      .prepare(
+        `SELECT s.id FROM slots s JOIN mail_outbox m ON s.id=m.id
+    WHERE s.kind='auth-mail' AND s.account=? AND (?=1 OR m.template IN ('login','register','reset'))`,
+      )
+      .all(a, Number(all));
+    for (const { id } of ids) {
+      this.store.db
+        .prepare("DELETE FROM mail_outbox WHERE id=?")
+        .run(String(id));
+      this.store.remove("auth-mail", a, String(id));
+    }
+  }
+  private kick() {
+    if (this.stopped || this.active || !this.send) return;
+    this.active = this.drain()
+      .catch(() => console.error("Essoria mail queue unavailable"))
+      .finally(() => {
+        this.active = undefined;
+      });
+  }
+  private async drain() {
+    const { db } = this.store;
+    db.prepare("DELETE FROM slots WHERE kind='auth-mail' AND expires<=?").run(
+      Date.now(),
+    );
+    db.prepare("DELETE FROM mail_outbox WHERE created<?").run(
+      Date.now() - 7 * 86400000,
+    );
+    while (!this.stopped) {
+      const job = db
+        .prepare(
+          `SELECT m.id,m.attempts,s.account FROM mail_outbox m
+        LEFT JOIN slots s ON m.id=s.id AND s.kind='auth-mail'
+        WHERE m.state='queued' AND m.due<=? ORDER BY m.created LIMIT 1`,
+        )
+        .get(Date.now());
+      if (!job) return;
+      const id = String(job.id),
+        account = String(job.account);
+      const letter = this.store.get<Letter>("auth-mail", account, id);
+      let state = "expired",
+        code: number | null = null;
+      if (
+        letter &&
+        (!letter.token ||
+          this.store.get("auth-link", account, hash(letter.token)))
+      ) {
+        db.prepare(
+          "UPDATE mail_outbox SET state='sending', attempts=attempts+1 WHERE id=?",
+        ).run(id);
+        try {
+          await this.send!(renderLetter(this.origin, letter));
+          state = "accepted";
+        } catch (error: any) {
+          code =
+            typeof error?.responseCode === "number" ? error.responseCode : null;
+          const retryable =
+            (code !== null && code >= 400 && code < 500) ||
+            ["EDNS", "ECONNECTION"].includes(error?.code);
+          state =
+            retryable && Number(job.attempts) < 3
+              ? "queued"
+              : code || retryable
+                ? "rejected"
+                : "uncertain";
+          console.warn(
+            "Essoria SMTP",
+            state,
+            letter.template,
+            code ?? "network",
+          );
+        }
+      }
+      this.store.transaction(() => {
+        db.prepare(
+          "UPDATE mail_outbox SET state=?,code=?,due=? WHERE id=?",
+        ).run(state, code, Date.now() + 30000 * 3 ** Number(job.attempts), id);
+        if (state !== "queued") this.store.remove("auth-mail", account, id);
+      });
+    }
+  }
+}

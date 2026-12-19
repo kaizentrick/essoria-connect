@@ -1,4 +1,4 @@
-import { byId, route, request, notice } from "./essoria.js?v=2.2";
+import { byId, route, request, notice } from "./essoria.js?v=3.0";
 let me = null,
   currentQR = null,
   qrTimer = null,
@@ -201,6 +201,9 @@ async function load() {
       renderDirectory();
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
+  } else if (route === "/app/mensajes") {
+    const { messages } = await import("./messages.js?v=3.0");
+    await messages({ root: content, escape, icon, confirmAction, me });
   } else if (route === "/app/agentes") renderAgentPage();
   else renderAccount();
 }
@@ -642,6 +645,7 @@ function renderAccount() {
     </section>
     <section class="block account-security"><h2>${icon("lock")} Perfil y seguridad</h2>
       <div class="settings-row"><div><strong>${escape(me.user.name)}</strong><small>${escape(me.user.email)}</small></div><button type="button" class="secondary" id="open-password" aria-haspopup="dialog">Cambiar contraseña</button></div>
+      ${me.identity?.googleEnabled ? `<div class="settings-row google-account"><div><strong>Acceso con Google</strong><small>${me.identity.googleLinked ? "Vinculado a " + escape(me.user.email) : "Usa la misma dirección de correo que en Essoria."}</small></div><button type="button" class="secondary" id="google-link">${me.identity.googleLinked ? "Desvincular Google" : "Vincular Google"}</button></div>` : ""}
       <div class="account-removal"><button type="button" class="danger-link" id="open-delete" aria-haspopup="dialog">Eliminar mi cuenta</button></div>
     </section>
         <dialog id="password-dialog" aria-labelledby="password-title"><h2 id="password-title">Cambiar contraseña</h2><form class="app-form" id="password-form"><label>Contraseña actual<input type="password" name="current" required autocomplete="current-password"></label><label>Nueva contraseña<input type="password" name="password" required minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="min-length"></label><small id="min-length">Mínimo 8 caracteres.</small><p role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Guardar contraseña</button></div></form></dialog>
@@ -654,8 +658,75 @@ function renderAccount() {
   );
   if (location.hash === "#facturacion")
     byId("facturacion").scrollIntoView({ block: "nearest" });
-  for (const action of ["password", "delete"])
-    setupDialog(byId("open-" + action), byId(action + "-dialog"));
+  const googleStatus = new URLSearchParams(location.search).get("google");
+  if (googleStatus)
+    notice(
+      googleStatus === "vinculada"
+        ? "Google vinculado. Ya puedes usarlo para entrar."
+        : "No se pudo vincular Google. Comprueba que el correo sea el mismo que usas en Essoria.",
+    );
+  byId("google-link")?.addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      if (!me.identity.googleLinked) {
+        const { url } = await request("/api/app/google/start", { link: true });
+        location.assign(url);
+        return;
+      }
+      if (
+        !(await confirmAction(
+          "¿Desvincular Google?",
+          "Podrás entrar por correo. Cerraremos las demás sesiones de Essoria.",
+          "Desvincular",
+        ))
+      )
+        return;
+      await request("/api/app/google/unlink", { confirm: true });
+      history.replaceState(null, "", "/app/cuenta");
+      await load();
+      notice("Google se desvinculó de tu cuenta.");
+    } catch (error) {
+      notice(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  if (me.identity?.hasPassword === false) {
+    byId("open-password").textContent = "Crear contraseña";
+    for (const name of ["password", "delete"]) {
+      const b = byId("open-" + name);
+      b.removeAttribute("aria-haspopup");
+      b.onclick = async () => {
+        if (
+          !(await confirmAction(
+            name === "delete"
+              ? "Confirma primero que eres tú"
+              : "Crea una contraseña",
+            name === "delete"
+              ? "Para eliminar tu cuenta, primero establece una contraseña desde tu correo. Luego vuelve aquí a confirmar la eliminación."
+              : "Recibirás un enlace de un solo uso para establecer una contraseña.",
+            "Enviar enlace",
+          ))
+        )
+          return;
+        b.disabled = true;
+        try {
+          await request("/api/app/email/request", {
+            purpose: "reset",
+            email: me.user.email,
+          });
+          notice("Revisa tu correo. El enlace vence en 15 minutos.");
+        } catch (err) {
+          notice(err.message);
+        } finally {
+          b.disabled = false;
+        }
+      };
+    }
+  } else
+    for (const action of ["password", "delete"])
+      setupDialog(byId("open-" + action), byId(action + "-dialog"));
   byId("password-form").onsubmit = async (e) => {
     e.preventDefault();
     const form = e.currentTarget,

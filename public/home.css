@@ -1362,7 +1362,6 @@ button:disabled {
     width: 44px;
     height: 44px;
     justify-content: center;
-    margin-right: -10px;
   }
   .nav-mobile summary svg {
     width: 24px;
@@ -1903,5 +1902,140 @@ button:disabled {
   }
   .scenarios [aria-pressed="true"] {
     outline: 2px solid Highlight;
+  }
+}
+/* Authentication */
+.sign-in {
+  min-height: min(56vh, 620px);
+}
+.sign-in .lead {
+  max-width: 41ch;
+}
+.sign-in .account-form {
+  min-width: 0;
+}
+.access-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--body);
+}
+.access-note svg {
+  flex: none;
+  color: var(--teal);
+}
+#google-signin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 48px;
+  border: 1px solid #747775;
+  background: white;
+  border-radius: 100px;
+  color: #1f1f1f;
+  letter-spacing: 0.01em;
+  font:
+    500 15px Geist,
+    Arial,
+    sans-serif;
+  margin: 0;
+  transition: background 0.2s;
+}
+#google-signin:hover {
+  background: #f5f8ff;
+}
+#google-signin span {
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  position: relative;
+  flex: none;
+}
+#google-signin img {
+  position: absolute;
+  width: 40px;
+  max-width: none;
+  height: 40px;
+  left: -9px;
+  top: -9px;
+}
+.signin-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--body);
+  margin: 20px 0;
+  font-size: 13px;
+}
+.signin-divider::before,
+.signin-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--rule);
+}
+#email-signin {
+  color: var(--teal);
+  background: none;
+  border: 0;
+  padding: 9px 4px;
+  font-weight: 550;
+  margin: 8px auto 0;
+  font-size: 15px;
+}
+#email-signin:hover {
+  text-decoration: underline;
+}
+.forgot-password {
+  display: block;
+  text-align: right;
+  font-size: 14px;
+  margin-top: 9px;
+}
+.google-identity {
+  font-size: 15px;
+  color: var(--body);
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+.sign-in .auth-links {
+  border-top: 1px solid var(--rule);
+  padding-top: 20px;
+}
+.sign-in #form-status[data-saved] {
+  margin: 0;
+  line-height: 1.6;
+}
+.sign-in #form-status strong {
+  display: block;
+  font-size: 19px;
+  margin-bottom: 8px;
+}
+#auth-form[data-mode="acceso"] button[type="submit"] {
+  margin-top: 0;
+}
+@media (max-width: 780px) {
+  .sign-in {
+    min-height: 0;
+  }
+  .sign-in h1 {
+    font-size: clamp(36px, 8.3vw, 48px);
+  }
+  .sign-in .lead {
+    margin: 13px 0 0;
+  }
+  .sign-in .account-form {
+    padding: 22px;
+  }
+}
+
+@media (max-width: 350px) {
+  .nav-wrap .brand {
+    width: 99px;
+  }
+  .nav-wrap {
+    gap: 4px;
   }
 }

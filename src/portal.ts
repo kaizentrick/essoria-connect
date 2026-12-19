@@ -1,11 +1,10 @@
+import { Meta } from "./meta.js";
+import type { MetaConfig } from "./meta-graph.js";
 import { AgentEvents } from "./events.js";
 import { Wake, wakeSettings } from "./wake.js";
-import {
-  randomBytes,
-  randomUUID,
-  scrypt as scryptCallback,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { Accounts, checkPassword } from "./accounts.js";
+import { opaque, type IdentityOptions } from "./identity.js";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import type { Store } from "./store.js";
@@ -16,7 +15,8 @@ import type { Tools } from "./mcp.js";
 import type { Config } from "./config.js";
 import { Billing } from "./billing.js";
 
-export type PortalOptions = {
+export type PortalOptions = IdentityOptions & {
+  meta?: MetaConfig;
   signupOpen: boolean;
   commercialReady: boolean;
   maxCustomers?: number;
@@ -34,36 +34,11 @@ export const portalOptions = (env = process.env): PortalOptions => ({
   stripePrice: env.ESSORIA_STRIPE_PRICE_ID,
   stripeAccount: env.ESSORIA_STRIPE_ACCOUNT_ID,
 });
-const token = () => randomBytes(32).toString("base64url");
-const credentials = z.object({
-  email: z
-    .email()
-    .max(200)
-    .transform((s) => s.trim().toLowerCase()),
-  password: z.string().min(8).max(200),
-});
-let hashing = 0;
-const passwordHash = async (
-  password: string,
-  salt: string,
-): Promise<Buffer> => {
-  if (hashing >= 2) throw new Error("Intenta de nuevo en unos segundos.");
-  hashing++;
-  try {
-    return await new Promise((resolve, reject) =>
-      scryptCallback(password, salt, 64, { N: 16384, r: 8, p: 1 }, (e, b) =>
-        e ? reject(e) : resolve(b),
-      ),
-    );
-  } finally {
-    hashing--;
-  }
-};
-const safeEqual = (a: string, b: string) =>
-  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export class Portal {
   readonly router = express.Router();
   readonly billing: Billing;
+  readonly accounts: Accounts;
+  readonly meta: Meta;
   readonly wake: Wake;
   readonly events: AgentEvents;
   private limits = new Map<string, { count: number; until: number }>();
@@ -164,16 +139,23 @@ export class Portal {
         next();
       },
     );
+    this.accounts = new Accounts(this, route);
+    this.meta = new Meta(this, options.meta, route);
     route("get", "/api/app/config", (_req, res) =>
       res.json({
         brand: "Essoria",
+        auth: { google: !!options.google, email: this.accounts.outbox.enabled },
         signupOpen: options.signupOpen,
         beta: true,
         billing: this.billing.publicState(),
         channels: [
           { id: "whatsapp", name: "WhatsApp", state: "beta", mode: "qr" },
-          { id: "instagram", name: "Instagram", state: "planned" },
-          { id: "facebook", name: "Facebook", state: "planned" },
+          ...["Instagram", "Messenger", "WhatsApp Business"].map((name, i) => ({
+            id: ["instagram", "facebook", "whatsapp_cloud"][i],
+            name,
+            state: options.meta?.access ?? "closed",
+            mode: "api",
+          })),
         ],
       }),
     );
@@ -196,114 +178,6 @@ export class Portal {
         message:
           "Consulta guardada para revisión. Conserva este número de referencia.",
       });
-    });
-    route("post", "/api/app/register", async (req, res) => {
-      if (!options.signupOpen)
-        throw new Error(
-          "El registro está cerrado durante la preparación del servicio. Puedes consultar la guía o contactar al equipo.",
-        );
-      this.rate(req, "register", 5, 86400000);
-      const value = credentials
-          .extend({
-            name: z.string().trim().min(2).max(80),
-            acceptedTerms: z.literal(true),
-          })
-          .strict()
-          .parse(req.body),
-        id = randomUUID(),
-        salt = token(),
-        pwd = (await passwordHash(value.password, salt)).toString("hex");
-      if (
-        store.db
-          .prepare("SELECT id FROM customers WHERE email=?")
-          .get(value.email)
-      )
-        throw new Error(
-          "No se pudo crear la cuenta. Si ya tienes acceso, inicia sesión.",
-        );
-      store.transaction(() => {
-        const max = options.maxCustomers ?? 25;
-        if (!Number.isSafeInteger(max) || max < 1 || max > 10000)
-          throw new Error("La capacidad de registro está mal configurada.");
-        if (
-          (store.db.prepare("SELECT count(*) AS n FROM customers").get() as any)
-            .n >= max
-        )
-          throw new Error(
-            "La beta alcanzó su capacidad actual. Contacta al equipo para solicitar acceso.",
-          );
-        const account = store.createAccount("Cuenta-" + id.slice(0, 12));
-        store.db
-          .prepare(
-            "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version) VALUES(?,?,?,?,?,?,?,?,?)",
-          )
-          .run(
-            id,
-            value.email,
-            value.name,
-            pwd,
-            salt,
-            account.id,
-            Date.now(),
-            Date.now() + 7 * 86400000,
-            "2026-10-31",
-          );
-      });
-      this.newSession(id, res);
-      res.status(201).json({ ok: true });
-    });
-    route("post", "/api/app/login", async (req, res) => {
-      this.rate(req, "login", 20, 900000);
-      const v = credentials.strict().parse(req.body),
-        u = store.db
-          .prepare("SELECT * FROM customers WHERE email=?")
-          .get(v.email) as any;
-      const candidate = (
-        await passwordHash(v.password, u?.salt ?? "unknown-account-placeholder")
-      ).toString("hex");
-      if (
-        !u ||
-        !safeEqual(candidate, u.password) ||
-        !store.db
-          .prepare("SELECT 1 FROM customers WHERE id=? AND password=?")
-          .get(u.id, u.password)
-      )
-        throw new Error("Correo o contraseña incorrectos.");
-      this.newSession(u.id, res);
-      res.json({ ok: true });
-    });
-    route("post", "/api/app/password", async (req, res) => {
-      const u = this.user(req);
-      this.count("password:" + u.id, 12, 900000);
-      const v = z
-        .object({
-          current: credentials.shape.password,
-          password: credentials.shape.password,
-        })
-        .strict()
-        .parse(req.body);
-      if (
-        !safeEqual(
-          (await passwordHash(v.current, u.salt)).toString("hex"),
-          u.password,
-        )
-      )
-        throw new Error("La contraseña actual es incorrecta.");
-      const salt = token(),
-        next = (await passwordHash(v.password, salt)).toString("hex");
-      store.transaction(() => {
-        if (
-          !store.db
-            .prepare(
-              "UPDATE customers SET password=?,salt=? WHERE id=? AND password=?",
-            )
-            .run(next, salt, u.id, u.password).changes
-        )
-          throw new Error("La cuenta cambió. Vuelve a iniciar sesión.");
-        store.db.prepare("DELETE FROM web_sessions WHERE user_id=?").run(u.id);
-        this.newSession(u.id, res);
-      });
-      res.json({ ok: true });
     });
     route("post", "/api/app/numbers/read-receipts", (req, res) => {
       const u = this.user(req);
@@ -367,6 +241,12 @@ export class Portal {
         plan = this.billing.publicState(),
         monthlyLimit = ownerAccess ? null : plan.monthlySendRequests;
       res.json({
+        identity: {
+          googleEnabled: !!options.google,
+          googleLinked: this.accounts.linked(u.id),
+          hasPassword: !!u.password,
+          emailEnabled: this.accounts.outbox.enabled,
+        },
         user: {
           id: u.id,
           email: u.email,
@@ -481,14 +361,17 @@ export class Portal {
           })
           .strict()
           .parse(req.body);
-      if (
-        !safeEqual(
-          (await passwordHash(v.password, u.salt)).toString("hex"),
-          u.password,
-        )
-      )
+      this.count("delete:" + u.id, 8, 900000);
+      if (!(await checkPassword(v.password, u)))
         throw new Error("Contraseña incorrecta.");
+      if (
+        !store.db
+          .prepare("SELECT 1 FROM customers WHERE id=? AND salt=?")
+          .get(u.id, u.salt)
+      )
+        throw new Error("Vuelve a entrar para confirmar la eliminación.");
       await this.billing.cancelForDeletion(u);
+      await this.meta.unsubscribeAccount(u.id);
       let checkPhone = false;
       let unlinkRequested = false;
       for (;;) {
@@ -501,6 +384,8 @@ export class Portal {
         if (unlink === "requested") unlinkRequested = true;
       }
       store.transaction(() => {
+        this.meta.forgetAccount(u.id);
+        this.accounts.invalidate(u.email, true);
         store.db.prepare("DELETE FROM customers WHERE id=?").run(u.id);
       });
       res.clearCookie("essoria_session", { path: "/" });
@@ -522,8 +407,11 @@ export class Portal {
       .find((s) => s.startsWith("essoria_session="))
       ?.slice("essoria_session=".length);
   }
-  private newSession(id: string, res: Response): void {
-    const s = token();
+  newSession(id: string, res: Response): void {
+    const s = opaque();
+    this.store.db
+      .prepare("DELETE FROM web_sessions WHERE expires<=?")
+      .run(Date.now());
     this.store.db
       .prepare("INSERT INTO web_sessions VALUES(?,?,?)")
       .run(hash(s), id, Date.now() + 7 * 86400000);
@@ -741,10 +629,10 @@ export class Portal {
       permissions: ["read", "send", "manage"],
     };
   }
-  private rate(req: Request, action: string, max: number, ms: number): void {
+  rate(req: Request, action: string, max: number, ms: number): void {
     this.count(action + ":" + req.ip, max, ms);
   }
-  private count(key: string, max: number, ms: number): void {
+  count(key: string, max: number, ms: number): void {
     const now = Date.now();
     if (this.limits.size > 10000) {
       for (const [k, v] of this.limits)

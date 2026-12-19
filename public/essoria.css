@@ -1677,3 +1677,29 @@ dialog .app-form {
     text-decoration: underline;
   }
 }
+.google-account {
+  border-top: 1px solid #e0e7e7;
+  padding-top: 20px;
+  margin-top: 20px;
+}
+@media (max-width: 590px) {
+  .rail .workspace-nav a .icon {
+    display: none;
+  }
+  .rail .workspace-nav a {
+    font-size: clamp(0.755rem, 3.36vw, 0.91rem);
+    padding-inline: 2px;
+    min-height: 43px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 359px) {
+  .rail .workspace-nav {
+    gap: 1px;
+    padding: 3px;
+  }
+  .rail .workspace-nav a {
+    font-size: 0.724rem;
+    letter-spacing: -0.035em;
+  }
+}

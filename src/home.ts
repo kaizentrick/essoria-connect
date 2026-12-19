@@ -1,5 +1,10 @@
-// The public website uses only the two availability flags supplied by the server.
-export type Availability = { signupOpen: boolean; paidPlan: boolean };
+// The public website uses only the availability flags supplied by the server.
+export type Availability = {
+  signupOpen: boolean;
+  paidPlan: boolean;
+  google?: boolean;
+  mail?: boolean;
+};
 export const brand = "/assets/brand/essoria/v2";
 const platforms = "/assets/platforms";
 const symbols = {
@@ -82,7 +87,7 @@ export const footer = `<footer class="end"><div class="wrap">
       )
       .join("")}
   </div>
-  <div class="footnote"><span>© ${new Date().getFullYear()} Essoria</span><p>Essoria se vincula a WhatsApp por QR mediante un servicio no oficial. No está afiliada a WhatsApp ni a Meta.</p></div>
+  <div class="footnote"><span>© ${new Date().getFullYear()} Essoria</span><p>La conexión QR de WhatsApp utiliza un servicio no oficial. Essoria no está afiliada a WhatsApp ni a Meta.</p></div>
 </div></footer>`;
 
 // Routes are drawn in the same coordinate space as the tiles. The short
@@ -252,7 +257,7 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
     ],
     [
       "¿Y si también uso Instagram o Facebook?",
-      '<span class="future"><img alt="" width="23" height="23" src="/assets/platforms/instagram.svg"><img alt="" width="23" height="23" src="/assets/platforms/facebook.svg"></span> Estas conexiones están en los planes de Essoria. Por ahora solo puedes vincular WhatsApp. <a href="/integraciones">Ver integraciones</a>.',
+      '<span class="future"><img alt="" width="23" height="23" src="/assets/platforms/instagram.svg"><img alt="" width="23" height="23" src="/assets/platforms/facebook.svg"></span> Messenger e Instagram profesional están en prueba privada. La apertura al público depende de la aprobación de Meta. <a href="/integraciones">Ver integraciones</a>.',
     ],
   ]
     .map(
