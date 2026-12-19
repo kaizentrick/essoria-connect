@@ -1,3 +1,4 @@
+import type { Failure } from "./diagnostics.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { hash, type Store } from "./store.js";
 import {
@@ -86,7 +87,10 @@ export function signedUser(secret: string, body: unknown) {
 }
 
 export class MetaInbox {
-  constructor(private store: Store) {
+  constructor(
+    private store: Store,
+    private failure?: Failure,
+  ) {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS meta_messages(
         id TEXT PRIMARY KEY, customer TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
@@ -379,13 +383,11 @@ export class MetaInbox {
       .all(customer, route, Date.now() - expiry, offset);
     return {
       more: rows.length > 50,
-      items: rows
-        .slice(0, 50)
-        .map((row) => ({
-          ...this.show(row),
-          unread: row.unread,
-          until: row.last_in ? Number(row.last_in) + openWindow : 0,
-        })),
+      items: rows.slice(0, 50).map((row) => ({
+        ...this.show(row),
+        unread: row.unread,
+        until: row.last_in ? Number(row.last_in) + openWindow : 0,
+      })),
     };
   }
   conversation(
@@ -477,6 +479,11 @@ export class MetaInbox {
       db.prepare(
         "UPDATE meta_messages SET status=? WHERE id=? AND status='sending'",
       ).run(status, key);
+      this.failure?.(
+        "send",
+        status === "failed" ? "DeliveryRejected" : "DeliveryUnknown",
+        e,
+      );
       if (e instanceof GraphError && status === "failed") throw e;
     }
     if (remote) {

@@ -69,7 +69,7 @@ export class Meta {
     private config: MetaConfig | undefined,
     route: Route,
   ) {
-    this.inbox = new MetaInbox(this.store);
+    this.inbox = new MetaInbox(this.store, portal.options.diagnostics?.failure);
     if (config) this.graph = new MetaGraph(config, portal.config.publicUrl);
     this.callbacks();
     this.api(route);
@@ -334,6 +334,8 @@ export class Meta {
             ? "seleccionar"
             : "sin-activos";
       } catch (e) {
+        if (e instanceof GraphError)
+          this.portal.options.diagnostics?.failure("oauth", "Callback", e);
         result = summary(e);
       }
       res.redirect(303, accountPath + "?meta=" + result);
@@ -371,7 +373,8 @@ export class Meta {
         try {
           this.store.transaction(() => this.inbox.ingest(payload));
           res.status(200).send("EVENT_RECEIVED");
-        } catch {
+        } catch (error) {
+          this.portal.options.diagnostics?.request(req, error, "Http5xx");
           res.sendStatus(503);
         }
       },

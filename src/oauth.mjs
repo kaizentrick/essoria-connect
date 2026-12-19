@@ -143,6 +143,7 @@ class Store {
 
 export function createOAuth({
   config,
+  diagnostics = false,
   companyNumbers,
   authorizeNumbers,
   revokeCompany,
@@ -437,7 +438,7 @@ export function createOAuth({
     try {
       numbers = companyNumbers(res.req);
     } catch {}
-    consentPage(res, id, client, pending, error, numbers, proof);
+    consentPage(res, id, client, pending, error, numbers, proof, diagnostics);
   }
   app.get("/oauth/choose", (req, res) => {
     const id = String(req.query.request ?? ""),
@@ -659,19 +660,28 @@ function numberOption(account, index, count) {
   </label>`;
 }
 
-function consentPage(res, id, client, pending, error, numbers, proof) {
+function consentPage(
+  res,
+  id,
+  client,
+  pending,
+  error,
+  numbers,
+  proof,
+  diagnostics,
+) {
   const callback = new URL(pending.params.redirectUri);
   const canSend = pending.params.scopes.includes("whatsapp:send");
   const clientName = escape(client.client_name || "tu agente");
   res.set(
     "Content-Security-Policy",
-    "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
   res.type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
     <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css?v=2.2"><script defer src="/assets/consent.js"></script></head>
+    <link rel="stylesheet" href="/assets/consent.css?v=2.2">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}<script defer src="/assets/consent.js"></script></head>
     <body><main>
       <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">

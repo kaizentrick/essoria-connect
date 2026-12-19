@@ -1,3 +1,5 @@
+import { monitoring } from "./monitoring.js";
+import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { metaOptions } from "./meta-graph.js";
 import { identityOptions } from "./identity.js";
 import { z } from "zod";
@@ -28,6 +30,7 @@ import { codeModeServer } from "./codemode.js";
 export class Service {
   readonly store: Store;
   readonly sessions: Sessions;
+  readonly diagnostics: Diagnostics;
   readonly access: Access;
   readonly tools: Tools;
   readonly portal: Portal;
@@ -55,15 +58,20 @@ export class Service {
       this.store.close();
       throw error;
     }
+    this.diagnostics = options.diagnostics ?? monitoring(config.dataDir);
     this.sessions = new Sessions(
       this.store,
       driver,
       config.maxMediaBytes,
       (account, requestId) => this.portal.checkSend(account, requestId),
+      this.diagnostics.failure,
     );
     this.access = new Access(this.store, config);
-    this.tools = new Tools(this.store, this.sessions, (name, p) =>
-      this.portal.guard(name, p),
+    this.tools = new Tools(
+      this.store,
+      this.sessions,
+      (name, p) => this.portal.guard(name, p),
+      this.diagnostics.failure,
     );
     this.portal = new Portal(
       this.store,
@@ -71,9 +79,10 @@ export class Service {
       this.sessions,
       this.tools,
       config,
-      options,
+      { ...options, diagnostics: this.diagnostics },
     );
     this.oauth = createOAuth({
+      diagnostics: this.diagnostics.enabled,
       config: { ...config, ownerProfileId: this.access.ownerProfileId },
       revokeCompany: (id: string) => this.access.revoke(id),
       companyNumbers: (req: Request) =>
@@ -108,6 +117,9 @@ export class Service {
       });
       next();
     });
+    this.diagnostics.install(this.app, config.publicUrl, (req) =>
+      this.portal.rate(req, "diagnostics", 12, 60000),
+    );
     this.app.use((req, res, next) => {
       if (
         req.path.startsWith("/.well-known/") ||
@@ -143,7 +155,7 @@ export class Service {
       res
         .set("Cache-Control", "no-store, no-transform")
         .type("html")
-        .send(adminHtml);
+        .send(adminHtml(this.diagnostics.enabled));
     });
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
@@ -155,6 +167,7 @@ export class Service {
         paidPlan: plan.enabled && plan.mode === "live",
         mail: !!options.mailer,
         google: !!options.google,
+        diagnostics: this.diagnostics.enabled,
       }),
     );
     const body = express.json({
@@ -341,14 +354,16 @@ export class Service {
       );
     });
     this.app.use((_req, res) => res.status(404).json({ error: "Not found" }));
-    this.app.use((error: any, _req: Request, res: Response, _next: any) =>
+    this.app.use((error: any, req: Request, res: Response, _next: any) => {
+      if (!error?.status || error.status >= 500)
+        this.diagnostics.request(req, error, unexpected(error) ?? "Error");
       res.status(error?.type === "entity.too.large" ? 413 : 400).json({
         error:
           error?.type === "entity.too.large"
             ? "Request too large"
             : "Invalid request",
-      }),
-    );
+      });
+    });
     this.http = createServer(this.app);
     this.http.requestTimeout = 60000;
     this.http.headersTimeout = 15000;
@@ -362,6 +377,7 @@ export class Service {
           resolve();
         });
       });
+      this.diagnostics.start();
       this.portal.accounts.outbox.start();
       this.portal.meta.start();
       this.portal.wake.start();
@@ -369,13 +385,15 @@ export class Service {
       this.heartbeat = setInterval(() => {
         try {
           this.store.heartbeat();
-        } catch {
+        } catch (error) {
+          this.diagnostics.failure("storage", "Lease", error);
           void this.close();
         }
       }, 5000);
       this.heartbeat.unref();
       if (this.config.autoStart) await this.sessions.resume();
     } catch (error) {
+      this.diagnostics.failure("service", unexpected(error) ?? "Error", error);
       await this.close();
       throw error;
     }
@@ -401,5 +419,6 @@ export class Service {
     ]);
     this.oauth.store.db.close();
     this.store.close();
+    await this.diagnostics.close();
   }
 }

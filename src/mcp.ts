@@ -1,3 +1,4 @@
+import { unexpected, type Failure } from "./diagnostics.js";
 import { eventCapabilities, eventMethods, type AgentEvents } from "./events.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
@@ -51,6 +52,7 @@ export class Tools {
     private store: Store,
     private sessions: Sessions,
     private guard?: (name: string, p: Principal) => void,
+    private failure?: Failure,
   ) {
     const scope = (a: any, p: Principal) => {
       if (p.accountIds) {
@@ -505,6 +507,8 @@ export class Tools {
         content,
       };
     } catch (error) {
+      const kind = unexpected(error);
+      if (kind) this.failure?.("tools", kind, error);
       return {
         isError: true,
         content: [

@@ -211,14 +211,15 @@ function shell(
     <meta name="theme-color" content="#ffffff">
     <link rel="icon" href="${brand}/favicon-32.png"><link rel="icon" type="image/svg+xml" href="${brand}/mark-light.svg">
     <link rel="apple-touch-icon" href="${brand}/apple-touch-icon.png">
+    ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
-        ? '<link rel="stylesheet" href="/assets/essoria.css?v=3.0"><script src="/assets/workspace.js?v=3.0" type="module"></script>'
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=3.0"><script src="/assets/workspace.js?v=3.1" type="module"></script>'
         : '<link rel="stylesheet" href="/assets/home.css?v=3.0"><script src="/assets/home.js?v=2.1" defer></script>'
     }
     ${path === "/app/mensajes" ? '<link rel="stylesheet" href="/assets/messages.css?v=3.0">' : ""}
-    ${isSignIn(path) || ["/producto", "/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.0" type="module"></script>' : ""}
+    ${isSignIn(path) || ["/producto", "/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.1" type="module"></script>' : ""}
   </head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${path === "/" || app ? "" : ' class="page wrap"'}>${body}</main>
@@ -359,7 +360,8 @@ export function siteRouter(
       .type("html")
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=3.0"><link rel="stylesheet" href="/assets/messages.css?v=3.0">
-    <script type="module" src="/assets/whatsapp-signup.js?v=3.0"></script></head>
+    ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
+    <script type="module" src="/assets/whatsapp-signup.js?v=3.1"></script></head>
     <body class="mc-embedded"><main><a href="/app/mensajes">← Volver a Mensajes</a>
     <section class="mc-provider"><img width="42" height="42" alt="" src="/assets/platforms/whatsapp.svg">
     <h1>Registra tu número en WhatsApp Business.</h1>

@@ -4,6 +4,7 @@ export type Availability = {
   paidPlan: boolean;
   google?: boolean;
   mail?: boolean;
+  diagnostics?: boolean;
 };
 export const brand = "/assets/brand/essoria/v2";
 const platforms = "/assets/platforms";

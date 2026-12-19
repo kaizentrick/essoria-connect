@@ -1,6 +1,6 @@
 import { brand, logo } from "./home.js";
 
-export const adminHtml = `<!doctype html>
+export const adminHtml = (diagnostics = false) => `<!doctype html>
 <html lang="es">
   <head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -9,6 +9,7 @@ export const adminHtml = `<!doctype html>
     <link rel="icon" href="${brand}/mark-light.svg">
     <link rel="stylesheet" href="/assets/essoria.css?v=2.2">
     <link rel="stylesheet" href="/admin.css?v=2.2">
+    ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
     <script src="/admin.js?v=2.2" defer></script>
   </head>
   <body>

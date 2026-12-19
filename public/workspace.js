@@ -1,4 +1,4 @@
-import { byId, route, request, notice } from "./essoria.js?v=3.0";
+import { byId, route, request, notice } from "./essoria.js?v=3.1";
 let me = null,
   currentQR = null,
   qrTimer = null,
@@ -202,7 +202,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes") {
-    const { messages } = await import("./messages.js?v=3.0");
+    const { messages } = await import("./messages.js?v=3.1");
     await messages({ root: content, escape, icon, confirmAction, me });
   } else if (route === "/app/agentes") renderAgentPage();
   else renderAccount();

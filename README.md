@@ -13,6 +13,7 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 - `/mcp/code` opcional: `search` + `execute` del SDK Code Mode de Cloudflare y un ejecutor QuickJS/WASM autoalojado. Conserva los permisos y la separación por cuenta.
 - Avisos HTTPS opcionales por conexión para cada mensaje entrante, el primer mensaje de un chat o contactos elegidos. Para Grok se admite la firma Standard Webhooks. El receptor del agente determina si el aviso inicia una ejecución.
 - Facturación preparada con Stripe Checkout, portal y webhooks firmados, cerrada por defecto. Plan propuesto: USD 10/mes, un número, cinco claves y 1.000 solicitudes únicas de envío por mes UTC. El modelo de IA se paga por separado.
+- [Diagnóstico opcional de errores](docs/diagnostico.md) de la web y el servidor en Sentry y PostHog.
 - Docker sin root, SQLite persistente, credenciales y registros originales cifrados, pruebas y CI.
 
 WhatsApp QR usa Baileys y un dispositivo vinculado. **No es la API oficial de Meta ni coexistencia oficial de WhatsApp Business Platform.** El historial depende de lo que WhatsApp sincronice. La [bandeja empresarial](docs/identidad-y-canales.md) usa por separado las API de Meta para Messenger, Instagram profesional y WhatsApp Business Platform. Su disponibilidad requiere permisos de Meta y activación por el operador. No se incluye un modelo de IA.

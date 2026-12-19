@@ -1,3 +1,4 @@
+import type { Failure } from "./diagnostics.js";
 import https from "node:https";
 import { lookup } from "node:dns";
 import { isIP } from "node:net";
@@ -169,6 +170,7 @@ export class Wake {
   constructor(
     private store: Store,
     private send = deliverWake,
+    private failure?: Failure,
   ) {
     store.db.exec(
       "CREATE TABLE IF NOT EXISTS wake_queue(id TEXT PRIMARY KEY,connection TEXT,account TEXT REFERENCES accounts(id) ON DELETE CASCADE,chat TEXT,message TEXT,attempt INTEGER,due INTEGER); CREATE INDEX IF NOT EXISTS wake_due ON wake_queue(due)",
@@ -282,7 +284,7 @@ export class Wake {
             chat: r.chat,
             messageId: r.message,
           });
-      } catch {
+      } catch (error) {
         const attempt = Number(r.attempt) + 1;
         if (attempt < 6) {
           this.store.db
@@ -290,6 +292,7 @@ export class Wake {
             .run(attempt, Date.now() + 1000 * 2 ** attempt, String(r.id));
           continue;
         }
+        this.failure?.("worker", "DeliveryRejected", error);
       }
       this.store.db
         .prepare("DELETE FROM wake_queue WHERE id=?")
@@ -299,7 +302,7 @@ export class Wake {
   start() {
     this.timer = setInterval(() => {
       this.running ??= this.drain()
-        .catch(() => {})
+        .catch((error) => this.failure?.("worker", "Queue", error))
         .finally(() => {
           this.running = undefined;
         });
