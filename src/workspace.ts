@@ -2,6 +2,7 @@ import { icon, logo } from "./home.js";
 
 export const sections = [
   ["/app/conexiones", "Instancias", "grid"],
+  ["/app/mensajes", "Mensajes", "chat"],
   ["/app/agentes", "Agentes", "agent"],
   ["/app/cuenta", "Mi cuenta", "user"],
 ] as const;
@@ -11,7 +12,7 @@ export function sectionName(path: string) {
 }
 
 export function workspaceHeader(path: string) {
-  const active = sectionName(path);
+  const active = sectionName(path === "/app/whatsapp" ? "/app/mensajes" : path);
   return `<header class="rail">
     <a class="home-link" href="/" aria-label="Essoria, inicio">${logo()}</a>
     <nav class="workspace-nav" aria-label="Mi espacio">
@@ -55,5 +56,5 @@ export const workspaceFooter = `<footer class="workspace-footer">
     <a href="/estado">Estado</a><a href="/seguridad">Seguridad</a>
     <a href="/privacidad">Privacidad</a><a href="/terminos">Términos</a>
   </nav>
-  <p>Essoria usa un dispositivo vinculado por QR mediante un servicio no oficial. No está afiliada a WhatsApp ni a Meta.</p>
+  <p>La conexión por QR utiliza un servicio no oficial. Essoria no está afiliada a WhatsApp ni a Meta.</p>
 </footer>`;

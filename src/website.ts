@@ -1,3 +1,10 @@
+import { privacy, deletion } from "./privacy.js";
+import {
+  signInPages,
+  type LoginPage,
+  isSignIn,
+  signInBody,
+} from "./sign-in.js";
 import {
   brand,
   footer,
@@ -89,14 +96,20 @@ function publicPages(state: Availability) {
         [
           "instagram",
           "Instagram",
-          "Previsto",
-          "Todavía no se puede vincular una cuenta de Instagram.",
+          "Prueba privada",
+          "Responde desde la bandeja de tu cuenta profesional vinculada a una página. El acceso público depende de la aprobación de Meta.",
         ],
         [
           "facebook",
-          "Facebook",
-          "Previsto",
-          "Todavía no se puede vincular una página de Facebook.",
+          "Messenger",
+          "Prueba privada",
+          "Recibe mensajes de tu página de Facebook y responde desde Essoria. Acceso público pendiente de aprobación de Meta.",
+        ],
+        [
+          "whatsapp",
+          "WhatsApp Business Platform",
+          "Prueba privada",
+          "Conecta una cuenta empresarial con Cloud API para atender consultas y gestionar plantillas. Acceso público pendiente de aprobación de Meta.",
         ],
       ]
         .map(
@@ -135,7 +148,7 @@ function publicPages(state: Availability) {
       title: "Permisos claros. Datos bajo control.",
       description:
         "Cómo Essoria separa cuentas, protege credenciales y permite revocar accesos y eliminar datos.",
-      body: `<div class="document-opening"><h1>El acceso se concede.<br>Y también se retira.</h1><p class="lead">Cada agente recibe acceso a las instancias que autorizas. Tú eliges los números y decides si puede enviar mensajes.</p></div><article class="reading-copy"><h2>Separación en el servidor</h2><p>Los permisos se verifican en cada operación, tanto en MCP estándar como dentro de Code Mode. Cambiar el nombre de una cuenta en una petición no concede acceso a otra.</p><h2>Qué se cifra</h2><p>Las credenciales de WhatsApp, las claves Signal, los registros originales de mensajes y las autorizaciones OAuth se guardan con cifrado autenticado. El texto consultable y los índices de contactos, chats y recibos no están cifrados dentro de SQLite. El servidor y las copias deben estar protegidos.</p><h2>Code Mode aislado</h2><p>El código del agente se ejecuta en WebAssembly con límites de memoria, tiempo y llamadas. No recibe acceso al sistema de archivos, a la red general ni a las credenciales. Las acciones pasan por la misma validación y permisos que MCP.</p><h2>Pausar, revocar y eliminar</h2><p>Puedes revocar una conexión sin detener WhatsApp; pausar la conexión conservando la sesión; o desvincular el dispositivo. Eliminar tu cuenta retira su acceso y borra sus registros locales. Si WhatsApp no responde al cierre, la app te indicará cómo retirar el dispositivo desde tu teléfono.</p><h2>Una conexión no oficial</h2><p>La vinculación QR usa Baileys y WhatsApp Web. Essoria no está afiliada a Meta, no ofrece un sello oficial ni garantiza que WhatsApp mantenga una sesión abierta indefinidamente.</p><a href="/privacidad">Consultar privacidad y retención →</a></article>`,
+      body: `<div class="document-opening"><h1>El acceso se concede.<br>Y también se retira.</h1><p class="lead">Cada agente recibe acceso a las instancias que autorizas. Tú eliges los números y decides si puede enviar mensajes.</p></div><article class="reading-copy"><h2>Separación en el servidor</h2><p>Los permisos se verifican en cada operación, tanto en MCP estándar como dentro de Code Mode. Cambiar el nombre de una cuenta en una petición no concede acceso a otra.</p><h2>Qué se cifra</h2><p>Las credenciales de WhatsApp, las claves Signal, los registros originales de mensajes y las autorizaciones OAuth se guardan con cifrado autenticado. El texto consultable y los índices de contactos, chats y recibos no están cifrados dentro de SQLite. El servidor y las copias deben estar protegidos.</p><h2>Code Mode aislado</h2><p>El código del agente se ejecuta en WebAssembly con límites de memoria, tiempo y llamadas. No recibe acceso al sistema de archivos, a la red general ni a las credenciales. Las acciones pasan por la misma validación y permisos que MCP.</p><h2>Pausar, revocar y eliminar</h2><p>Puedes revocar una conexión sin detener WhatsApp; pausar la conexión conservando la sesión; o desvincular el dispositivo. Eliminar tu cuenta retira su acceso y borra sus registros locales. Si WhatsApp no responde al cierre, la app te indicará cómo retirar el dispositivo desde tu teléfono.</p><h2>Mensajes de Meta</h2><p>La bandeja empresarial utiliza las API de Meta. Sus conversaciones y credenciales están cifradas y quedan fuera de las herramientas de los agentes. Puedes <a href="/eliminacion-de-datos">retirar el canal y borrar sus datos</a>.</p><h2>Una conexión no oficial</h2><p>La vinculación QR usa Baileys y WhatsApp Web. Essoria no está afiliada a Meta, no ofrece un sello oficial ni garantiza que WhatsApp mantenga una sesión abierta indefinidamente.</p><a href="/privacidad">Consultar privacidad y retención →</a></article>`,
     },
     "/contacto": {
       title: "Contacto y ayuda",
@@ -149,17 +162,13 @@ function publicPages(state: Availability) {
         "Solicita acceso a Essoria para conectar tu número de WhatsApp con tu agente de IA.",
       body: contactBody(true),
     },
-    "/privacidad": {
-      title: "Privacidad",
-      description:
-        "Datos utilizados por Essoria, separación de cuentas, eliminación y límites de la versión beta.",
-      body: `<div class="document-opening"><h1>Privacidad en Essoria.</h1><p>Versión del 31 de octubre de 2026. Información de la beta.</p></div><article class="reading-copy"><h2>Responsable y contacto</h2><p>Essoria es un producto de KaizenTrick. Para consultas sobre tus datos o solicitudes de derechos, utiliza <a href="/contacto">el formulario de contacto</a> y conserva tu referencia. Los datos fiscales y la información comercial completa se confirmarán antes de habilitar ventas.</p><h2>Datos que utiliza el servicio</h2><p>Correo, nombre, contraseña protegida con derivación criptográfica, sesiones de acceso, credenciales de los dispositivos que vinculas, contactos, chats, mensajes sincronizados y recibos. Las conexiones de agentes se guardan por su huella y con sus permisos, caducidad y uso observado.</p><h2>Para qué se utilizan</h2><p>Autenticarte, mantener tu conexión, responder a operaciones que autorizas, gestionar permisos y resolver consultas. Essoria no incluye un modelo de IA. El contenido que tu agente solicite será tratado también por el proveedor que tú elijas, conforme a sus propias condiciones.</p><h2>Terceros y almacenamiento</h2><p>El servicio está autoalojado en la infraestructura de KaizenTrick. Cloudflare facilita el acceso HTTPS por túnel y Stripe se prevé para el cobro. WhatsApp es un servicio externo con sus propias reglas. No presentamos la conexión QR como una API oficial.</p><h2>Eliminación y copias</h2><p>Puedes eliminar tu cuenta desde la app, con confirmación y contraseña. Se retiran las sesiones y claves y se eliminan sus registros de la base activa. Las copias de recuperación cifradas pueden conservar una versión previa durante un máximo de 30 días. Los registros que un procesador de pagos deba conservar se rigen por sus obligaciones aplicables.</p><h2>Protección y límites</h2><p>Se cifran las credenciales y registros originales; el texto buscable y los índices no están cifrados dentro de la base. El QR y las claves no se guardan en el almacenamiento del navegador. No se utilizan rastreadores publicitarios en esta versión.</p></article>`,
-    },
+    "/privacidad": privacy,
+    "/eliminacion-de-datos": deletion,
     "/terminos": {
       title: "Términos de la beta",
       description:
         "Condiciones de uso de Essoria, acceso por QR, permisos, facturación y límites de la beta.",
-      body: `<div class="document-opening"><h1>Condiciones para conectar.</h1><p>Versión del 31 de octubre de 2026. Beta de Essoria.</p></div><article class="reading-copy"><h2>Tu cuenta y tus permisos</h2><p>Debes tener autorización sobre el número que vinculas y el contenido al que das acceso. Conserva tu contraseña en privado. Las acciones de tus agentes están bajo los permisos y las instrucciones que tú les concedas.</p><h2>Qué ofrece la beta</h2><p>Conexión QR a WhatsApp y herramientas para clientes MCP compatibles. El acceso de prueba dura siete días desde el registro cuando esté habilitado. Se limita a un número, cinco conexiones de agente y 1.000 solicitudes únicas de envío por mes natural UTC, incluyendo resultados inciertos. No incluye consumo de IA ni redes previstas.</p><h2>Uso permitido</h2><p>No uses el servicio para mensajes masivos no solicitados, fraude, suplantación, acoso o acceso a cuentas ajenas. Cumple las condiciones de WhatsApp y respeta la voluntad de los destinatarios. Tener acceso técnico a un grupo o contacto no autoriza cualquier tratamiento o mensaje.</p><h2>Disponibilidad</h2><p>La beta puede requerir volver a vincular el teléfono y no garantiza historial completo ni disponibilidad continua. La aceptación por el transporte, entrega y lectura son estados distintos. No se deben reintentar automáticamente envíos con resultado incierto.</p><h2>Suscripción futura</h2><p>La propuesta inicial es USD 10 al mes por un número. No se realizan cobros mientras no esté habilitada la facturación. Antes del pago se mostrarán importe, periodicidad e impuestos aplicables; la renovación y cancelación se gestionarán desde Stripe. No se activan derechos por volver a una página de éxito: se verifica el estado del pago en el servidor.</p><h2>Cerrar la cuenta</h2><p>Puedes revocar agentes, pausar WhatsApp o eliminar tu cuenta. Si no se puede retirar el dispositivo remotamente, deberás hacerlo desde WhatsApp → Dispositivos vinculados. Para incidencias y solicitudes de cancelación o reembolso, usa <a href="/contacto">Contacto</a>.</p></article>`,
+      body: `<div class="document-opening"><h1>Condiciones para conectar.</h1><p>Versión del 19 de diciembre de 2026. Beta de Essoria.</p></div><article class="reading-copy"><h2>Tu cuenta y tus permisos</h2><p>Debes tener autorización sobre el número que vinculas y el contenido al que das acceso. Conserva tu contraseña en privado. Las acciones de tus agentes están bajo los permisos y las instrucciones que tú les concedas.</p><h2>Qué ofrece la beta</h2><p>Conexión QR a WhatsApp y herramientas para clientes MCP compatibles. El acceso de prueba dura siete días desde el registro cuando esté habilitado. Se limita a un número, cinco conexiones de agente y 1.000 solicitudes únicas de envío por mes natural UTC, incluyendo resultados inciertos. No incluye consumo de IA.</p><h2>Mensajería de Meta</h2><p>La bandeja de Messenger, Instagram profesional y WhatsApp Business Platform está reservada a cuentas de prueba autorizadas hasta obtener aprobación y habilitar el acceso público. Permite responder manualmente a quienes escriben a tu negocio durante la ventana de atención. La creación de plantillas queda sujeta a la revisión de Meta. Los canales oficiales requieren autorización del negocio y están separados de los dispositivos por QR y de los agentes MCP. Respeta las <a href="https://business.whatsapp.com/policy">políticas de mensajería de WhatsApp</a> y las condiciones de cada plataforma. Solo conecta activos bajo tu administración. Las condiciones y los posibles cargos de la plataforma externa se rigen por tu relación con ese proveedor.</p><h2>Uso permitido</h2><p>No uses el servicio para mensajes masivos no solicitados, fraude, suplantación, acoso o acceso a cuentas ajenas. Cumple las condiciones de WhatsApp y respeta la voluntad de los destinatarios. Tener acceso técnico a un grupo o contacto no autoriza cualquier tratamiento o mensaje.</p><h2>Disponibilidad</h2><p>La beta puede requerir volver a vincular el teléfono y no garantiza historial completo ni disponibilidad continua. La aceptación por el transporte, entrega y lectura son estados distintos. No se deben reintentar automáticamente envíos con resultado incierto.</p><h2>Suscripción futura</h2><p>La propuesta inicial es USD 10 al mes por un número. No se realizan cobros mientras no esté habilitada la facturación. Antes del pago se mostrarán importe, periodicidad e impuestos aplicables; la renovación y cancelación se gestionarán desde Stripe. No se activan derechos por volver a una página de éxito: se verifica el estado del pago en el servidor.</p><h2>Cerrar la cuenta</h2><p>Puedes revocar agentes, pausar WhatsApp o eliminar tu cuenta. Si no se puede retirar el dispositivo remotamente, deberás hacerlo desde WhatsApp → Dispositivos vinculados. Para incidencias y solicitudes de cancelación o reembolso, usa <a href="/contacto">Contacto</a>.</p></article>`,
     },
     "/estado": {
       title: "Estado del servicio",
@@ -190,7 +199,7 @@ function shell(
   const url = esc(origin + path);
   const card = esc(origin + brand + "/social-card.png");
   const metadata =
-    app || path === "/entrar" || path === "/registro"
+    app || isSignIn(path)
       ? '<meta name="robots" content="noindex">'
       : `<meta property="og:title" content="${esc(title)} · Essoria">
     <meta property="og:type" content="website"><meta property="og:url" content="${url}"><meta property="og:site_name" content="Essoria">
@@ -205,10 +214,11 @@ function shell(
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
-        ? '<link rel="stylesheet" href="/assets/essoria.css?v=2.2"><script src="/assets/workspace.js?v=2.2" type="module"></script>'
-        : '<link rel="stylesheet" href="/assets/home.css?v=2.1"><script src="/assets/home.js?v=2.1" defer></script>'
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=3.0"><script src="/assets/workspace.js?v=3.0" type="module"></script>'
+        : '<link rel="stylesheet" href="/assets/home.css?v=3.0"><script src="/assets/home.js?v=2.1" defer></script>'
     }
-    ${["/producto", "/estado", "/agentes", "/contacto", "/solicitar-acceso", "/registro", "/entrar"].includes(path) ? '<script src="/assets/essoria.js?v=2.2" type="module"></script>' : ""}
+    ${path === "/app/mensajes" ? '<link rel="stylesheet" href="/assets/messages.css?v=3.0">' : ""}
+    ${isSignIn(path) || ["/producto", "/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.0" type="module"></script>' : ""}
   </head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${path === "/" || app ? "" : ' class="page wrap"'}>${body}</main>
@@ -231,11 +241,6 @@ function contactBody(access: boolean) {
     </form></div>`;
 }
 
-function authBody(mode: string, state: Availability) {
-  if (mode === "registro" && !state.signupOpen) return contactBody(true);
-  const register = mode === "registro";
-  return `<div class="auth-layout"><div><h1>${register ? "Crea tu cuenta." : "Inicia sesión."}</h1><p class="lead">${register ? "Prueba Essoria durante siete días sin tarjeta." : "Gestiona tus números de WhatsApp y los permisos de tus agentes."}</p><p>Para vincular WhatsApp por QR necesitarás otra pantalla además de tu teléfono.</p><a href="/docs">Leer la guía antes de empezar →</a></div><form method="post" id="auth-form" class="account-form" data-mode="${mode}">${register ? '<label for="name">Tu nombre o negocio</label><input id="name" name="name" autocomplete="organization" minlength="2" maxlength="80" required>' : ""}<label for="email">Correo</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="200"><label for="password">Contraseña</label><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" required minlength="8" maxlength="200" aria-describedby="password-help"><p id="password-help">Usa al menos 8 caracteres. Puedes usar un gestor de contraseñas.</p>${register ? '<label class="check-row"><input type="checkbox" name="acceptedTerms" required><span> Acepto los <a href="/terminos">términos</a> y la <a href="/privacidad">privacidad</a> de la beta.</span></label>' : ""}<button class="button primary" type="submit" disabled>${register ? "Crear mi cuenta" : "Entrar"}</button><p id="form-status" role="status"></p><noscript>Activa JavaScript para continuar.</noscript><div class="auth-links"><a href="${register ? "/entrar" : state.signupOpen ? "/registro" : "/solicitar-acceso"}">${register ? "Ya tengo cuenta" : state.signupOpen ? "Crear una cuenta" : "Solicitar acceso"}</a><a href="/contacto">Necesito ayuda</a></div></form></div>`;
-}
 const appBody = workspaceBody(guideList);
 export function siteRouter(
   config: Config,
@@ -287,28 +292,44 @@ export function siteRouter(
   router.get("/app/facturacion", (_req, res) =>
     res.redirect("/app/cuenta#facturacion"),
   );
-  router.get("/recuperar", (_req, res) => res.redirect("/contacto"));
-  for (const mode of ["entrar", "registro"])
-    router.get("/" + mode, (_req, res) =>
+  for (const mode of Object.keys(signInPages) as LoginPage[]) {
+    router.get("/" + mode, (_req, res) => {
+      const access = mode === "registro" && !state.signupOpen;
+      if (
+        !state.mail &&
+        ["recuperar", "restablecer", "acceso", "confirmar"].includes(mode)
+      )
+        return void res.redirect("/contacto");
+      if (!state.google && mode === "alta-google")
+        return void res.redirect("/entrar");
       res
-        .set("Cache-Control", "no-store, no-transform")
+        .set({
+          "X-Robots-Tag": "noindex",
+          "Cache-Control": "no-store, no-transform",
+          "Referrer-Policy": "no-referrer",
+        })
         .type("html")
         .send(
           shell(
-            mode === "entrar"
-              ? "Entrar"
-              : state.signupOpen
-                ? "Crear cuenta"
-                : "Solicita tu acceso",
+            access
+              ? "Solicita tu acceso"
+              : signInPages[mode][0].replace(/\.$/, ""),
             "Tu cuenta privada de Essoria.",
-            authBody(mode, state),
+            access ? contactBody(true) : signInBody(mode, state),
             "/" + mode,
             config.publicUrl,
             state,
           ),
-        ),
-    );
-  for (const path of ["/app", "/app/conexiones", "/app/agentes", "/app/cuenta"])
+        );
+    });
+  }
+  for (const path of [
+    "/app",
+    "/app/conexiones",
+    "/app/agentes",
+    "/app/cuenta",
+    "/app/mensajes",
+  ])
     router.get(path, (_req, res) =>
       res
         .set("X-Robots-Tag", "noindex")
@@ -325,6 +346,30 @@ export function siteRouter(
           ),
         ),
     );
+  // Isolate Meta's external SDK from the website, account settings and inbox.
+  router.get("/app/whatsapp", (_req, res) =>
+    res
+      .set({
+        "X-Robots-Tag": "noindex",
+        "Cache-Control": "no-store, no-transform",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy":
+          "default-src 'none'; script-src 'self' https://connect.facebook.net; style-src 'self'; font-src 'self'; img-src 'self' data: https://www.facebook.com https://www.facebook.net; connect-src 'self' https://www.facebook.com https://graph.facebook.com https://connect.facebook.net; frame-src https://www.facebook.com https://web.facebook.com https://business.facebook.com https://staticxx.facebook.com; form-action 'self' https://www.facebook.com; frame-ancestors 'none'; base-uri 'none'",
+      })
+      .type("html")
+      .send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=3.0"><link rel="stylesheet" href="/assets/messages.css?v=3.0">
+    <script type="module" src="/assets/whatsapp-signup.js?v=3.0"></script></head>
+    <body class="mc-embedded"><main><a href="/app/mensajes">← Volver a Mensajes</a>
+    <section class="mc-provider"><img width="42" height="42" alt="" src="/assets/platforms/whatsapp.svg">
+    <h1>Registra tu número en WhatsApp Business.</h1>
+    <p>Meta te guiará para elegir una cuenta del negocio y verificar un número. Al volver podrás confirmar qué conectar en Essoria.</p>
+    <p>Elige un número nuevo y disponible. Si tu número ya funciona con Cloud API, regresa y selecciona Conectar cuenta. Evita migrar un número que uses en otra aplicación o por QR.</p>
+    <div id="app-notice" class="app-notice" role="status"></div>
+    <button type="button" id="start-wa" disabled>Preparando conexión…</button>
+    <small>Consulta el <a href="/privacidad">aviso de privacidad</a>. El registro se completa en la ventana de Meta.</small></section>
+    </main></body></html>`),
+  );
   router.get("/robots.txt", (_req, res) =>
     res
       .type("text")

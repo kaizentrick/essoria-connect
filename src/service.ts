@@ -1,3 +1,5 @@
+import { metaOptions } from "./meta-graph.js";
+import { identityOptions } from "./identity.js";
 import { z } from "zod";
 import { eventCapabilities, eventExtension, eventMethods } from "./events.js";
 import {
@@ -37,7 +39,11 @@ export class Service {
   constructor(
     readonly config: Config,
     driver?: DriverFactory,
-    options: PortalOptions = portalOptions(),
+    options: PortalOptions = {
+      ...portalOptions(),
+      ...identityOptions(config.dataDir),
+      ...metaOptions(config.dataDir),
+    },
   ) {
     this.store = new Store(
       join(config.dataDir, "whatsapp.sqlite"),
@@ -147,6 +153,8 @@ export class Service {
       siteRouter(config, {
         signupOpen: options.signupOpen,
         paidPlan: plan.enabled && plan.mode === "live",
+        mail: !!options.mailer,
+        google: !!options.google,
       }),
     );
     const body = express.json({
@@ -354,6 +362,8 @@ export class Service {
           resolve();
         });
       });
+      this.portal.accounts.outbox.start();
+      this.portal.meta.start();
       this.portal.wake.start();
       this.portal.events.start();
       this.heartbeat = setInterval(() => {
@@ -383,7 +393,12 @@ export class Service {
     this.http.closeAllConnections();
     await new Promise<void>((r) => this.http.close(() => r()));
     await this.sessions.shutdown();
-    await Promise.all([this.portal.wake.stop(), this.portal.events.stop()]);
+    this.portal.meta.stop();
+    await Promise.all([
+      this.portal.wake.stop(),
+      this.portal.events.stop(),
+      this.portal.accounts.outbox.stop(),
+    ]);
     this.oauth.store.db.close();
     this.store.close();
   }

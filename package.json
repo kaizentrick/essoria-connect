@@ -37,6 +37,8 @@
     "@whiskeysockets/baileys": "7.0.0",
     "express": "5.2.1",
     "ipaddr.js": "2.2.0",
+    "jose": "6.3.1",
+    "nodemailer": "10.6.8",
     "pino": "10.4.0",
     "qrcode": "1.5.4",
     "quickjs-emscripten": "0.32.0",
@@ -46,6 +48,7 @@
   "devDependencies": {
     "@types/express": "5.0.6",
     "@types/node": "24.10.1",
+    "@types/nodemailer": "8.0.2",
     "@types/qrcode": "1.5.6",
     "prettier": "3.9.10",
     "typescript": "5.9.3"

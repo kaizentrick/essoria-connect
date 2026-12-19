@@ -1,6 +1,6 @@
 # Essoria
 
-Conecta tu WhatsApp con tu propio agente de IA. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web pública responsive en español, panel privado oscuro, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
+Conecta tu WhatsApp con tu propio agente de IA. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web pública responsive en español, panel privado, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
 
 El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentrick/whatsapp-mcp); **no depende de Evolution API**.
 
@@ -15,7 +15,7 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 - Facturación preparada con Stripe Checkout, portal y webhooks firmados, cerrada por defecto. Plan propuesto: USD 10/mes, un número, cinco claves y 1.000 solicitudes únicas de envío por mes UTC. El modelo de IA se paga por separado.
 - Docker sin root, SQLite persistente, credenciales y registros originales cifrados, pruebas y CI.
 
-WhatsApp QR usa Baileys y un dispositivo vinculado. **No es la API oficial de Meta ni coexistencia oficial de WhatsApp Business Platform.** El historial depende de lo que WhatsApp sincronice. Instagram y Facebook están previstas; no tienen conectores implementados. No se incluye un modelo de IA.
+WhatsApp QR usa Baileys y un dispositivo vinculado. **No es la API oficial de Meta ni coexistencia oficial de WhatsApp Business Platform.** El historial depende de lo que WhatsApp sincronice. La [bandeja empresarial](docs/identidad-y-canales.md) usa por separado las API de Meta para Messenger, Instagram profesional y WhatsApp Business Platform. Su disponibilidad requiere permisos de Meta y activación por el operador. No se incluye un modelo de IA.
 
 ## Web pública
 
@@ -23,7 +23,7 @@ La portada se genera en `src/home.ts` y las páginas en `src/website.ts`. El CSS
 
 Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en `support_requests`. No crea cuentas ni envía correos. Con el registro abierto, la llamada dirige a la prueba de siete días. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
 
-El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. En **Mi cuenta** se ven las solicitudes de envío, el estado del acceso y los ajustes de seguridad. La consola del operador en `/operator` sigue usando su propia autenticación.
+El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. **Mensajes** incluye los canales empresariales, las respuestas manuales y las plantillas de servicio. En **Mi cuenta** se ven las solicitudes de envío, el estado del acceso y los ajustes de seguridad. La consola del operador en `/operator` sigue usando su propia autenticación.
 
 ## Ejecutar en tu servidor
 
