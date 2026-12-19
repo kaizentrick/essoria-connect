@@ -81,7 +81,12 @@ export class Accounts {
     const { store, options, config, router } = portal,
       { db } = store;
     const origin = config.publicUrl;
-    this.outbox = new Outbox(store, origin, options.mailer);
+    this.outbox = new Outbox(
+      store,
+      origin,
+      options.mailer,
+      options.diagnostics?.failure,
+    );
     db.exec(`CREATE TABLE IF NOT EXISTS google_identity(
       subject TEXT PRIMARY KEY,customer TEXT NOT NULL UNIQUE REFERENCES customers(id) ON DELETE CASCADE,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS slot_lookup ON slots(kind,id);
@@ -308,7 +313,9 @@ export class Accounts {
         );
         res.cookie("essoria_enroll", key, secureCookie(origin, loginStateTTL));
         res.redirect(303, "/alta-google");
-      } catch {
+      } catch (error) {
+        if (req.query.code && req.query.state && !req.query.error)
+          options.diagnostics?.failure("oauth", "Callback", error);
         res.redirect(
           303,
           "/entrar?google=" +

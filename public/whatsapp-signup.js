@@ -1,4 +1,4 @@
-import { byId, request, notice } from "./essoria.js?v=3.0";
+import { byId, request, notice } from "./essoria.js?v=3.1";
 const button = byId("start-wa");
 const home = "/app/mensajes";
 const allowed = new Set([

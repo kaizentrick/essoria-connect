@@ -1,3 +1,4 @@
+import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
 import { hash, type Store } from "./store.js";
@@ -156,6 +157,7 @@ export class Outbox {
     readonly store: Store,
     readonly origin: string,
     private send?: Mailer,
+    private failure?: Failure,
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS mail_outbox(
       id TEXT PRIMARY KEY, template TEXT NOT NULL, created INTEGER NOT NULL,
@@ -215,7 +217,10 @@ export class Outbox {
   private kick() {
     if (this.stopped || this.active || !this.send) return;
     this.active = this.drain()
-      .catch(() => console.error("Essoria mail queue unavailable"))
+      .catch((error) => {
+        this.failure?.("mail", "Queue", error);
+        console.error("Essoria mail queue unavailable");
+      })
       .finally(() => {
         this.active = undefined;
       });
@@ -265,6 +270,15 @@ export class Outbox {
               : code || retryable
                 ? "rejected"
                 : "uncertain";
+          this.failure?.(
+            "mail",
+            state === "uncertain"
+              ? "DeliveryUnknown"
+              : state === "rejected"
+                ? "DeliveryRejected"
+                : "Provider",
+            error,
+          );
           console.warn(
             "Essoria SMTP",
             state,

@@ -1,3 +1,5 @@
+import { unexpected, type Diagnostics } from "./diagnostics.js";
+import { GraphError } from "./meta-graph.js";
 import { Meta } from "./meta.js";
 import type { MetaConfig } from "./meta-graph.js";
 import { AgentEvents } from "./events.js";
@@ -17,6 +19,7 @@ import { Billing } from "./billing.js";
 
 export type PortalOptions = IdentityOptions & {
   meta?: MetaConfig;
+  diagnostics?: Diagnostics;
   signupOpen: boolean;
   commercialReady: boolean;
   maxCustomers?: number;
@@ -70,7 +73,7 @@ export class Portal {
       store.db.exec(
         "ALTER TABLE customers ADD COLUMN owner_access INTEGER NOT NULL DEFAULT 0 CHECK(owner_access IN (0,1))",
       );
-    this.wake = new Wake(store);
+    this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
     sessions.onIncoming = (a, m, n) => {
       this.wake.enqueue(a, m, n);
@@ -108,6 +111,8 @@ export class Portal {
         try {
           await fn(req, res);
         } catch (e) {
+          const kind = e instanceof GraphError ? "Provider" : unexpected(e);
+          if (kind) options.diagnostics?.request(req, e, kind);
           res.status((e as any)?.status ?? 400).json({
             error:
               e instanceof z.ZodError

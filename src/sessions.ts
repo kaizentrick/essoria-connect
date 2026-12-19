@@ -1,3 +1,4 @@
+import type { Failure } from "./diagnostics.js";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import {
   generateMessageIDV2,
@@ -46,6 +47,7 @@ export class Sessions {
     private driver: DriverFactory = baileysDriver,
     private maxMediaBytes = 5 * 1024 * 1024,
     private beforeSend?: (account: string, requestId: string) => void,
+    private failure?: Failure,
   ) {}
   onIncoming?: (
     account: string,
@@ -178,6 +180,7 @@ export class Sessions {
     } catch {
       return;
     }
+    this.failure?.("connections", "Provider", error);
     this.store.updateAccount(id, {
       state: "error",
       lastError: errorText(error).slice(0, 300),
@@ -641,6 +644,7 @@ export class Sessions {
             target: jid,
             error: errorText(error),
           });
+          this.failure?.("send", "DeliveryUnknown", error);
           throw new Error(
             "Send outcome is unknown. Query message_status; do not blindly retry.",
           );

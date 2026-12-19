@@ -8,16 +8,20 @@ async function request(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   }).catch(() => {
+    if (!document.hidden && navigator.onLine)
+      document.dispatchEvent(new Event("essoria:network"));
     throw new Error(
       "No se pudo conectar con Essoria. Comprueba tu conexión y vuelve a intentarlo.",
     );
   });
   const value = await res.json().catch(() => ({}));
-  if (!res.ok || Object.keys(value).length === 0) {
+  if (res.ok && (!value || Object.keys(value).length === 0))
+    document.dispatchEvent(new Event("essoria:invalid-response"));
+  if (!res.ok || !value || Object.keys(value).length === 0) {
     if (res.status === 401 && route.startsWith("/app")) {
       document.dispatchEvent(new CustomEvent("sessionexpired"));
     }
-    throw new Error(value.error || "No se pudo completar la operación.");
+    throw new Error(value?.error || "No se pudo completar la operación.");
   }
   return value;
 }

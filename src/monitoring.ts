@@ -1,0 +1,303 @@
+import { SourceMap } from "node:module";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  NodeClient,
+  defaultStackParser,
+  makeNodeTransport,
+} from "@sentry/node";
+import { PostHog, type PostHogOptions } from "posthog-node";
+import { z } from "zod";
+import { provider } from "./identity.js";
+import {
+  Diagnostics,
+  report,
+  type Destination,
+  type Report,
+} from "./diagnostics.js";
+
+const settings = z.strictObject({
+  sentryDsn: z
+    .string()
+    .regex(
+      /^https:\/\/[a-f0-9]{32}@o[0-9]+\.ingest(?:\.(?:us|de|eu))?\.sentry\.io\/[0-9]+$/,
+    )
+    .optional(),
+  posthogKey: z
+    .string()
+    .regex(/^phc_[\w-]{16,180}$/)
+    .optional(),
+  posthogHost: z
+    .enum(["https://us.i.posthog.com", "https://eu.i.posthog.com"])
+    .optional(),
+});
+type SdkOverrides = {
+  transport?: typeof makeNodeTransport;
+  fetch?: PostHogOptions["fetch"];
+};
+
+// Resolve TypeScript positions here. Both providers get the same short path
+// and source coordinates. Source files and maps stay on this installation.
+const maps = new Map<string, SourceMap>();
+function source(f: Report["fault"]) {
+  if (f.surface === "browser")
+    return { file: "public/" + f.file, line: f.line, column: f.column };
+  const compiled = { file: "dist/" + f.file, line: f.line, column: f.column };
+  if (!f.line) return compiled;
+  try {
+    let map = maps.get(f.file);
+    if (!map) {
+      map = new SourceMap(
+        JSON.parse(
+          readFileSync(
+            new URL("./" + f.file + ".map", import.meta.url),
+            "utf8",
+          ),
+        ),
+      );
+      maps.set(f.file, map);
+    }
+    const p = map.findEntry(f.line - 1, Math.max(f.column - 1, 0));
+    const file = "src/" + f.file.replace(/\.js$/, ".ts");
+    if (
+      "originalSource" in p &&
+      p.originalSource === "../" + file &&
+      Number.isSafeInteger(p.originalLine) &&
+      Number.isSafeInteger(p.originalColumn)
+    ) {
+      return { file, line: p.originalLine + 1, column: p.originalColumn + 1 };
+    }
+  } catch {
+    /* A source map may be missing in a custom build. */
+  }
+  return compiled;
+}
+function fields({ reference, revision, fault: f }: Report) {
+  const at = source(f);
+  const type = f.test ? "EssoriaVerification" : f.kind;
+  const message = [
+    f.surface,
+    f.section,
+    f.kind,
+    at.file + (at.line ? ":" + at.line : ""),
+  ].join(" / ");
+  const frame = {
+    filename: at.file,
+    function: f.section,
+    ...(at.line ? { lineno: at.line, colno: at.column } : {}),
+    in_app: true,
+  };
+  return {
+    reference,
+    type,
+    message,
+    frame,
+    tags: {
+      surface: f.surface,
+      section: f.section,
+      kind: f.kind,
+      source_file: at.file.split("/")[1],
+      build: revision,
+      signal: f.test ? "verification" : "runtime",
+    },
+    release: "essoria@" + revision,
+    fingerprint: [
+      f.test ? "verification" : "runtime",
+      f.surface,
+      f.section,
+      f.kind,
+      at.file,
+      String(at.line),
+    ],
+  };
+}
+
+// Dedicated clients never see a request, original error, log line or user.
+// Each final SDK hook rebuilds the event instead of redacting an unknown object.
+function sentry(
+  dsn: string,
+  override?: SdkOverrides["transport"],
+): Destination {
+  const client = new NodeClient({
+    dsn,
+    transport: override ?? makeNodeTransport,
+    integrations: [],
+    stackParser: defaultStackParser,
+    sendClientReports: false,
+    attachStacktrace: false,
+    enableOpenTelemetrySetup: false,
+    enableRuntimeChannelInjection: false,
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      stackFrameVariables: false,
+      frameContextLines: 0,
+    },
+    beforeSend(event) {
+      const r = report.safeParse(event.extra?.diagnostic);
+      if (!r.success) return null;
+      const { reference, type, message, frame, tags, release, fingerprint } =
+        fields(r.data);
+      return {
+        type: undefined,
+        event_id: reference.replaceAll("-", ""),
+        timestamp: r.data.occurredAt / 1000,
+        environment:
+          r.data.revision === "development" ? "development" : "production",
+        platform: r.data.fault.surface === "server" ? "node" : "javascript",
+        release,
+        tags,
+        level: "error",
+        fingerprint,
+        exception: {
+          values: [{ type, value: message, stacktrace: { frames: [frame] } }],
+        },
+      };
+    },
+  });
+  client.init();
+  return {
+    write: (r) => {
+      client.captureEvent({
+        event_id: r.reference.replaceAll("-", ""),
+        extra: { diagnostic: r },
+      });
+    },
+    close: async () => client.close(1400),
+  };
+}
+function posthog(
+  token: string,
+  host: string,
+  override?: SdkOverrides["fetch"],
+): Destination {
+  const client = new PostHog(token, {
+    host,
+    fetch: override,
+    disableGeoip: true,
+    enableExceptionAutocapture: false,
+    flushAt: 4,
+    flushInterval: 2400,
+    maxQueueSize: 32,
+    fetchRetryCount: 0,
+    requestTimeout: 2500,
+    disableRemoteConfig: true,
+    disableRemoteFeatureFlags: true,
+    privacyMode: true,
+    beforeSend(e) {
+      const r = report.safeParse(e.properties?.diagnostic);
+      if (!r.success || e.event !== "$exception") return null;
+      const { type, reference, frame, tags, message, release } = fields(r.data);
+      return {
+        event: "$exception",
+        uuid: reference,
+        distinctId: reference,
+        disableGeoip: true,
+        timestamp: new Date(r.data.occurredAt),
+        options: { process_person_profile: false },
+        properties: {
+          ...tags,
+          environment:
+            r.data.revision === "development" ? "development" : "production",
+          release,
+          reference,
+          $geoip_disable: true,
+          $process_person_profile: false,
+          $exception_level: "error",
+          $exception_list: [
+            {
+              type,
+              value: message,
+              mechanism: {
+                type: "generic",
+                handled: !["UncaughtException", "UnhandledRejection"].includes(
+                  r.data.fault.kind,
+                ),
+              },
+              stacktrace: {
+                type: "raw",
+                frames: [
+                  {
+                    ...frame,
+                    platform:
+                      r.data.fault.surface === "server" ? "node" : "javascript",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      };
+    },
+  });
+  return {
+    write: (r) => {
+      const clean = new Error("Essoria");
+      clean.stack = "";
+      client.captureException(clean, {
+        distinctId: r.reference,
+        uuid: r.reference,
+        options: { process_person_profile: false },
+        properties: { diagnostic: r },
+      });
+    },
+    close: () => client.shutdown(1400),
+  };
+}
+export function monitoring(
+  dir: string,
+  env: NodeJS.ProcessEnv = process.env,
+  overrides: SdkOverrides = {},
+) {
+  const outputs: Destination[] = [];
+  try {
+    const saved = provider(dir, "monitoring", settings);
+    const { sentryDsn, posthogKey, posthogHost } =
+      saved ??
+      settings.parse({
+        sentryDsn: env.SENTRY_DSN || undefined,
+        posthogKey: env.POSTHOG_PROJECT_TOKEN || undefined,
+        posthogHost: env.POSTHOG_HOST || undefined,
+      });
+    if (sentryDsn)
+      try {
+        outputs.push(sentry(sentryDsn, overrides.transport));
+      } catch {
+        console.warn("Essoria: Sentry disabled");
+      }
+    if (posthogHost && posthogKey) {
+      try {
+        outputs.push(posthog(posthogKey, posthogHost, overrides.fetch));
+      } catch {
+        console.warn("Essoria: PostHog disabled");
+      }
+    } else if (env.NODE_ENV === "development") {
+      for (const [name, value] of [
+        ["POSTHOG_PROJECT_TOKEN", posthogKey],
+        ["POSTHOG_HOST", posthogHost],
+      ])
+        if (!value)
+          console.warn(
+            name +
+              " variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once " +
+              name +
+              " is configured",
+          );
+    }
+  } catch {
+    console.warn("Essoria: invalid monitoring settings; reports disabled");
+  }
+  return new Diagnostics(
+    outputs,
+    env.ESSORIA_REVISION ?? "",
+    join(dir, "pending-fault.json"),
+  );
+}
