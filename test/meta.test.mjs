@@ -284,6 +284,27 @@ async function fixture(t, more = {}) {
   };
 }
 
+test("WhatsApp registration identifies its private route and rejects expired sessions before contacting Meta", async (t) => {
+  const f = await fixture(t);
+  const page = await f.call("/app/whatsapp");
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("cache-control"), /no-store/);
+  const html = await page.text();
+  assert.match(html, /<body\b[^>]*\bdata-route="\/app\/whatsapp"/);
+  assert.doesNotMatch(
+    html,
+    /<script[^>]+src="https:\/\/connect\.facebook\.net/,
+  );
+  await f.call("/api/app/logout", f.session, {});
+  for (const session of [null, f.session]) {
+    const response = await f.api("start", { flow: "embedded" }, session);
+    assert.equal(response.status, 401);
+    assert.equal(cookie(response, "essoria_meta"), undefined);
+    assert.doesNotMatch(await response.text(), /configId|appId|88822/);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
 test("Meta exchange requires reviewer access, one browser state and a still active customer session", async (t) => {
   const f = await fixture(t),
     b = await f.register(other);

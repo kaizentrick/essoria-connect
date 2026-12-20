@@ -362,7 +362,7 @@ export function siteRouter(
     <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=3.0"><link rel="stylesheet" href="/assets/messages.css?v=3.0">
     ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
     <script type="module" src="/assets/whatsapp-signup.js?v=3.1"></script></head>
-    <body class="mc-embedded"><main><a href="/app/mensajes">← Volver a Mensajes</a>
+    <body class="mc-embedded" data-route="/app/whatsapp"><main><a href="/app/mensajes">← Volver a Mensajes</a>
     <section class="mc-provider"><img width="42" height="42" alt="" src="/assets/platforms/whatsapp.svg">
     <h1>Registra tu número en WhatsApp Business.</h1>
     <p>Meta te guiará para elegir una cuenta del negocio y verificar un número. Al volver podrás confirmar qué conectar en Essoria.</p>
