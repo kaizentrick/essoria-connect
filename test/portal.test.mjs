@@ -1405,6 +1405,45 @@ test("each workspace opens the correct section without embedding private account
   }
 });
 
+test("dashboard is the single private landing page for current and legacy operator bookmarks", async (t) => {
+  const { base, get } = await portalFixture(t);
+  const page = await fetch(base + "/dashboard", { redirect: "manual" });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("x-robots-tag"), "noindex");
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  assert.match(
+    page.headers.get("content-security-policy"),
+    /frame-ancestors 'none'/,
+  );
+  const html = await page.text();
+  assert.match(html, /<title>Dashboard · Essoria<\/title>/);
+  assert.match(html, /<h1>Dashboard<\/h1>/);
+  assert.match(html, /id="access-key" type="password"/);
+  assert.match(html, /id="workspace" hidden/);
+  for (const path of [
+    "/operator",
+    "/admin",
+    "/operator/?old=1",
+    "/dashboard/",
+    "/Dashboard",
+  ]) {
+    const legacy = await fetch(base + path, { redirect: "manual" });
+    assert.equal(legacy.status, 308);
+    assert.equal(legacy.headers.get("location"), "/dashboard");
+    assert.equal(legacy.headers.get("cache-control"), "no-store, no-transform");
+    assert.equal(legacy.headers.get("set-cookie"), null);
+    const followed = await get(path);
+    assert.equal(followed.url, base + "/dashboard");
+    assert.equal(await followed.text(), html);
+  }
+  const robots = await (await get("/robots.txt")).text();
+  assert.match(robots, /^Disallow: \/dashboard$/m);
+  assert.doesNotMatch(
+    await (await get("/sitemap.xml")).text(),
+    /\/(dashboard|operator|admin)\b/,
+  );
+});
+
 test("HTML stays unmodified and only public files opt in to shared caching", async (t) => {
   const { get } = await portalFixture(t);
   for (const path of [
@@ -1412,7 +1451,7 @@ test("HTML stays unmodified and only public files opt in to shared caching", asy
     "/producto",
     "/registro",
     "/entrar",
-    "/operator",
+    "/dashboard",
     "/app/agentes",
     "/assets/motion/index.html",
     "/assets/motion/mobile/index.html",
@@ -1619,7 +1658,7 @@ test("only the direct operator credential can read the directory, never delegate
     ),
   );
   assert.equal((await f.post(path, {}, cookie)).status, 404);
-  const page = await f.get("/operator", cookie);
+  const page = await f.get("/dashboard", cookie);
   assert.doesNotMatch(await page.text(), /registered@example/);
   const response = await operatorGet(f);
   assert.equal(response.status, 200);

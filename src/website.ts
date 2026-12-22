@@ -380,7 +380,7 @@ export function siteRouter(
     res
       .type("text")
       .send(
-        `User-agent: *\nAllow: /\nDisallow: /app\nDisallow: /api\nDisallow: /operator\nDisallow: /mcp\nSitemap: ${config.publicUrl}/sitemap.xml\n`,
+        `User-agent: *\nAllow: /\nDisallow: /app\nDisallow: /api\nDisallow: /dashboard\nDisallow: /operator\nDisallow: /admin\nDisallow: /mcp\nSitemap: ${config.publicUrl}/sitemap.xml\n`,
       ),
   );
   router.get("/sitemap.xml", (_req, res) =>

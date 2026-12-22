@@ -40,7 +40,7 @@ For an SSH connection, keep the default loopback binding:
 ssh -N -L 8787:127.0.0.1:8787 your-user@your-server
 ```
 
-Then browse `http://127.0.0.1:8787/operator`. Stdio/Bearer clients can also use this forward.
+Then browse `http://127.0.0.1:8787/dashboard`. Stdio/Bearer clients can also use this forward.
 For remote OAuth clients use a stable public HTTPS origin.
 
 For HTTPS with Caddy, use [examples/Caddyfile](../examples/Caddyfile), point DNS
@@ -121,7 +121,7 @@ volume across replicas or mount its WAL database on a network filesystem.
 
 ## Nueva app y operación comercial
 
-La web y las cuentas de cliente están en `/` y `/app`. La consola global `/operator` requiere una clave exclusiva del operador. El registro se abre con `ESSORIA_SIGNUP_OPEN=true`. De forma predeterminada permanece cerrado. `ESSORIA_MAX_CUSTOMERS` acepta un límite de registros para instalaciones privadas (25 por defecto). Usa `0` para quitar ese tope. El alta crea un perfil de número vacío. Solo iniciar la vinculación o reservar un plan consume espacio QR.
+La web y las cuentas de cliente están en `/` y `/app`. El panel de administración `/dashboard` requiere una clave exclusiva del operador. El registro se abre con `ESSORIA_SIGNUP_OPEN=true`. De forma predeterminada permanece cerrado. `ESSORIA_MAX_CUSTOMERS` acepta un límite de registros para instalaciones privadas (25 por defecto). Usa `0` para quitar ese tope. El alta crea un perfil de número vacío. Solo iniciar la vinculación o reservar un plan consume espacio QR.
 
 ### Capacidad de los números
 
@@ -129,15 +129,15 @@ Kaizen Core usa `ESSORIA_MAX_CUSTOMERS=0`, `ESSORIA_MAX_QR_SLOTS=40` y `ESSORIA_
 
 - El presupuesto QR y la reserva de disco están desactivados por defecto. Para usar una reserva de disco se exige un presupuesto positivo. Por debajo del mínimo de espacio libre, o si no se puede leer el volumen de datos, se detienen las altas de números que necesiten plazas nuevas. Se mantienen las plazas contratadas y la gestión de la cuenta. El registro avisa de la falta de plazas antes de empezar la prueba.
 - Con el presupuesto activo, cada minuto se revisan las vinculaciones. Los QR sin escanear se pausan tras cinco minutos y el usuario puede solicitar otro. Los dispositivos vinculados conservan sus credenciales. Pausar una conexión con acceso vigente sigue ocupando la plaza.
-- En **Usuarios** de `/operator`, revisa el indicador al llegar a 32 de 40 plazas. Antes de ampliar, mide el uso de memoria, los reinicios y el espacio de las bases y respaldos. Valida carga de consultas e importaciones en una red aislada con datos ficticios. Una simulación de conexiones locales no certifica el máximo de teléfonos reales. Mantén un solo escritor para cada base.
+- En **Usuarios** de `/dashboard`, revisa el indicador al llegar a 32 de 40 plazas. Antes de ampliar, mide el uso de memoria, los reinicios y el espacio de las bases y respaldos. Valida carga de consultas e importaciones en una red aislada con datos ficticios. Una simulación de conexiones locales no certifica el máximo de teléfonos reales. Mantén un solo escritor para cada base.
 
 `ESSORIA_COMMERCIAL_READY` es falso por defecto. Los secretos y verificaciones de la marca se describen en [billing.md](billing.md). Al caducar una prueba se pausan las conexiones y los envíos. La persona puede consultar su estado, revocar agentes, contratar un plan o eliminar su cuenta. El portal de Stripe sigue disponible para gestionar suscripciones existentes aunque se cierren las ventas. Las autorizaciones de agentes respetan la duración elegida durante el consentimiento. Con Purelymail, el alta requiere confirmar el correo. También admite Google y enlaces de acceso de un solo uso. Consulta [Acceso y bandeja empresarial](identidad-y-canales.md). Las consultas de acceso se reciben en /contacto.
 
 El formulario de contacto guarda consultas reales en `support_requests`; no envía correo. El operador debe revisar esa tabla privada con su referencia, correo y mensaje. Los registros no se publican ni se ofrecen a herramientas de cliente.
 
-### Usuarios en la consola del operador
+### Usuarios en el Dashboard
 
-Abre `/operator` e introduce la clave del operador en **Clave de acceso**. La sección **Usuarios** muestra las cuentas registradas de la instalación, incluidas las que no tienen instancias. Busca por nombre, correo o teléfono, filtra por acceso y abre una fila para consultar el detalle. **Actualizar** vuelve a leer la base local de Essoria. La consola muestra el último estado de facturación conciliado y no inicia operaciones con Stripe ni con WhatsApp.
+Abre `/dashboard` e introduce la clave del operador en **Clave de acceso**. La sección **Usuarios** muestra las cuentas registradas de la instalación, incluidas las que no tienen instancias. Busca por nombre, correo o teléfono, filtra por acceso y abre una fila para consultar el detalle. **Actualizar** vuelve a leer la base local de Essoria. La consola muestra el último estado de facturación conciliado y no inicia operaciones con Stripe ni con WhatsApp.
 
 - La prueba comparte solicitudes entre canales. El plan pagado separa las solicitudes QR y las respuestas oficiales de su ciclo. Para propietarios se muestra el consumo QR del mes UTC, incluido el de instancias eliminadas.
 - Los números QR pausados pueden seguir vinculados. Un teléfono anterior de una sesión desvinculada no se cuenta como vínculo activo. Los números de WhatsApp Business Platform se identifican por separado, con el último estado guardado.
