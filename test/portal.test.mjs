@@ -1,4 +1,5 @@
 import test from "node:test";
+import { plan } from "../dist/plan.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -38,7 +39,7 @@ export async function portalFixture(t, { signupOpen = true } = {}) {
     });
   const get = (path, cookie) =>
     fetch(base + path, { headers: cookie ? { Cookie: cookie } : {} });
-  const register = async (email, name = "Test operator") => {
+  const register = async (email, name = "Test operator", quantity = 0) => {
     const r = await post("/api/app/register", {
       email,
       name,
@@ -46,6 +47,12 @@ export async function portalFixture(t, { signupOpen = true } = {}) {
       acceptedTerms: true,
     });
     assert.equal(r.status, 201);
+    if (quantity)
+      service.store.db
+        .prepare(
+          "UPDATE customers SET billing_state='active',billing_quantity=?,paid_from=?,paid_until=?,trial_until=0 WHERE email=?",
+        )
+        .run(quantity, Date.now() - 1000, Date.now() + 86400000, email);
     return {
       cookie: r.headers.get("set-cookie").split(";")[0],
       body: await r.json(),
@@ -134,7 +141,7 @@ test("retired recovery endpoint rejects requests and deletion removes own local 
 });
 test("removing an instance preserves the company, usage and grants on surviving numbers", async (t) => {
   const f = await portalFixture(t);
-  const owner = await f.register("instances@example.test");
+  const owner = await f.register("instances@example.test", undefined, 3);
   const other = await f.register("another-tenant@example.test");
   const { portal, access, store, sessions } = f.service;
   const me = async (user) => (await f.get("/api/app/me", user.cookie)).json();
@@ -212,7 +219,8 @@ test("removing an instance preserves the company, usage and grants on surviving 
     [second],
   );
   assert.equal(remaining.numbers[0].readReceipts, true);
-  assert.equal(remaining.usage.requests, 2);
+  assert.equal(remaining.billing.qrUsed, 2);
+  assert.equal(remaining.usage.requests, 0);
   for (const kind of ["contacts", "slots", "send_usage", "agent_subscriptions"])
     assert.equal(
       store.db
@@ -250,13 +258,16 @@ test("removing an instance preserves the company, usage and grants on surviving 
   assert.equal(empty.account, null);
   assert.deepEqual(empty.numbers, []);
   assert.deepEqual(empty.agents, []);
-  assert.equal(empty.usage.requests, 2);
+  assert.equal(empty.billing.qrUsed, 2);
+  assert.equal(empty.usage.requests, 0);
   assert.equal(empty.billing.accessActive, true);
   const replacement = await create("Replacement");
   assert.equal((await me(owner)).account.id, replacement);
   assert.equal(access.resolve(anchoredFirst), null);
-  for (let i = 0; i < 998; i++) portal.checkSend(replacement, "quota-" + i);
-  assert.throws(() => portal.checkSend(replacement, "over-quota"), /1000/);
+  assert.equal(empty.usage.monthlyLimit, plan.officialSendRequests);
+  portal.checkSend(replacement, "new-qr");
+  assert.equal((await me(owner)).billing.qrUsed, 3);
+  assert.equal((await me(owner)).usage.requests, 0);
   await remove(replacement);
   assert.equal(
     (
@@ -283,7 +294,7 @@ test("removing an instance preserves the company, usage and grants on surviving 
 
 test("deletion drains an in-flight send and closes only the selected socket", async (t) => {
   const f = await portalFixture(t);
-  const owner = await f.register("active-instance@example.test");
+  const owner = await f.register("active-instance@example.test", undefined, 2);
   const first = (await (await f.get("/api/app/me", owner.cookie)).json())
     .account.id;
   const other = (
@@ -342,7 +353,7 @@ test("deletion drains an in-flight send and closes only the selected socket", as
   assert.equal(store.account(other).state, "open");
   assert.equal(store.get("outbox", first, "in-flight"), undefined);
   assert.equal(
-    (await (await f.get("/api/app/me", owner.cookie)).json()).usage.requests,
+    (await (await f.get("/api/app/me", owner.cookie)).json()).billing.qrUsed,
     1,
   );
 });
@@ -352,7 +363,7 @@ test("billing remains closed without dedicated merchant readiness; trial expiry 
     a = await f.register("billing@example.test");
   const me = await (await f.get("/api/app/me", a.cookie)).json();
   assert.equal(me.billing.enabled, false);
-  assert.equal(me.billing.price, 1000);
+  assert.equal(me.billing.price, plan.price);
   assert.equal((await f.post("/api/app/checkout", {}, a.cookie)).status, 400);
   assert.equal(
     (await f.post("/api/billing/webhook", { type: "invoice.paid" })).status,
@@ -374,6 +385,9 @@ test("owner access outlives billing and counts unique sends across owned numbers
   const me = async (user) => (await f.get("/api/app/me", user.cookie)).json();
   const primary = await me(owner);
   const standard = await me(other);
+  f.service.store.db
+    .prepare("UPDATE customers SET owner_access=1 WHERE id=?")
+    .run(primary.user.id);
   const second = await (
     await f.post("/api/app/numbers", { label: "Second" }, owner.cookie)
   ).json();
@@ -423,14 +437,19 @@ test("owner access outlives billing and counts unique sends across owned numbers
   );
   assert.deepEqual((await me(other)).usage, {
     requests: 0,
-    monthlyLimit: 1000,
+    monthlyLimit: plan.trialSendRequests,
   });
   const regularSender = portal.authorizeNumbers(
-    { headers: { cookie: other.cookie } }, [standard.account.id], "Regular agent",
+    { headers: { cookie: other.cookie } },
+    [standard.account.id],
+    "Regular agent",
   );
   for (let i = 0; i < 20; i++)
     portal.guard("whatsapp_message_send", regularSender);
-  assert.throws(() => portal.guard("whatsapp_message_send", regularSender), /intentos/);
+  assert.throws(
+    () => portal.guard("whatsapp_message_send", regularSender),
+    /intentos/,
+  );
   db.prepare("UPDATE customers SET trial_until=0 WHERE id=?").run(
     standard.user.id,
   );
@@ -564,7 +583,7 @@ test("public pages preserve availability truth, support requests persist, and me
 
 test("company grants restrict both MCP and queued wakes to chosen numbers", async (t) => {
   const f = await portalFixture(t),
-    a = await f.register("multi@example.test"),
+    a = await f.register("multi@example.test", undefined, 2),
     b = await f.register("unrelated@example.test");
   const me = async (c) => (await f.get("/api/app/me", c)).json();
   const first = (await me(a.cookie)).account.id,
@@ -746,7 +765,7 @@ test("password changes rotate browser sessions; receipt preferences stay per ten
   const f = await portalFixture(t),
     email = "settings@example.test",
     current = "long-fictional-password-123";
-  const a = await f.register(email),
+  const a = await f.register(email, undefined, 2),
     b = await f.register("other@example.test");
   const me = async (cookie) => (await f.get("/api/app/me", cookie)).json();
   const first = (await me(a.cookie)).account.id,
@@ -795,7 +814,7 @@ test("password changes rotate browser sessions; receipt preferences stay per ten
 
 test("completed reconnection replaces earlier grants within the company, including a narrower set of numbers", async (t) => {
   const f = await portalFixture(t),
-    a = await f.register("agent@example.test"),
+    a = await f.register("agent@example.test", undefined, 2),
     b = await f.register("different@example.test");
   const me = async (c) => (await f.get("/api/app/me", c)).json();
   const first = (await me(a.cookie)).account.id,
@@ -1031,7 +1050,7 @@ test("downscoping a company connection removes its active read subscriptions", a
 test("agent consent survives parallel tabs and login in a second browser, with one decision per request", async (t) => {
   const f = await portalFixture(t);
   const origin = f.service.config.publicUrl;
-  const user = await f.register("agent-consent@example.test");
+  const user = await f.register("agent-consent@example.test", undefined, 2);
   const primary = (await (await f.get("/api/app/me", user.cookie)).json())
     .account.id;
   const second = (
@@ -1269,7 +1288,13 @@ test("Cursor automation wakes use the saved webhook key, preserve filters and is
   assert.match(event.context, /MCP/);
   assert(!calls[0].body.includes("contenido privado"));
   assert.equal(
-    (await set({ ...data, url: "https://example.test/generic", signingKey: "fixture-signature" })).status,
+    (
+      await set({
+        ...data,
+        url: "https://example.test/generic",
+        signingKey: "fixture-signature",
+      })
+    ).status,
     200,
   );
   ingest(contact.slice(1), "generic");
@@ -1277,7 +1302,10 @@ test("Cursor automation wakes use the saved webhook key, preserve filters and is
   assert.equal(calls[2].headers.Authorization, undefined);
   assert(calls[2].headers["X-Essoria-Signature"]);
   assert.equal((await me()).agents[0].wake.hasSigningKey, true);
-  assert.equal((await set({ mode: "all", contacts: [], signingKey: "" })).status, 200);
+  assert.equal(
+    (await set({ mode: "all", contacts: [], signingKey: "" })).status,
+    200,
+  );
   assert.equal((await me()).agents[0].wake.hasSigningKey, undefined);
   assert.equal((await set(null)).status, 200);
   ingest(contact.slice(1), "off");
@@ -1287,7 +1315,7 @@ test("Cursor automation wakes use the saved webhook key, preserve filters and is
 
 test("instance names are private to the owner and editing one preserves its session and grants", async (t) => {
   const { register, post, get, service, fake } = await portalFixture(t);
-  const a = await register("labels@example.test");
+  const a = await register("labels@example.test", undefined, 2);
   const b = await register("other-space@example.test");
   const me = async () => (await get("/api/app/me", a.cookie)).json();
   const first = (await me()).account.id;
@@ -1364,7 +1392,12 @@ test("each workspace opens the correct section without embedding private account
   const publicState = await (await get("/api/app/config")).json();
   assert.equal(publicState.billing.enabled, false);
   assert.equal((await get("/api/app/me")).status, 401);
-  for (const asset of ["essoria.css", "workspace.js", "essoria.js", "consent.css"]) {
+  for (const asset of [
+    "essoria.css",
+    "workspace.js",
+    "essoria.js",
+    "consent.css",
+  ]) {
     const res = await get("/assets/" + asset);
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type"), /css|javascript/);
@@ -1374,26 +1407,159 @@ test("each workspace opens the correct section without embedding private account
 test("HTML stays unmodified and only public files opt in to shared caching", async (t) => {
   const { get } = await portalFixture(t);
   for (const path of [
-    "/", "/producto", "/registro", "/entrar", "/operator", "/app/agentes",
-    "/assets/motion/index.html", "/assets/motion/mobile/index.html",
+    "/",
+    "/producto",
+    "/registro",
+    "/entrar",
+    "/operator",
+    "/app/agentes",
+    "/assets/motion/index.html",
+    "/assets/motion/mobile/index.html",
     "/oauth/choose",
   ]) {
     const page = await get(path);
     assert.equal(page.status, path === "/oauth/choose" ? 400 : 200);
     assert.match(page.headers.get("content-type"), /text\/html/);
     assert.equal(page.headers.get("cache-control"), "no-store, no-transform");
-    assert.doesNotMatch(page.headers.get("content-security-policy"), /cloudflareinsights|unsafe-inline/);
+    assert.doesNotMatch(
+      page.headers.get("content-security-policy"),
+      /cloudflareinsights|unsafe-inline/,
+    );
   }
   for (const path of [
-    "/assets/home.css?v=2.1", "/assets/workspace.js?v=2.2",
-    "/assets/fonts/geist-latin.woff2", "/assets/brand/essoria/v2/mark-light.svg",
+    "/assets/home.css?v=2.1",
+    "/assets/workspace.js?v=2.2",
+    "/assets/fonts/geist-latin.woff2",
+    "/assets/brand/essoria/v2/mark-light.svg",
   ]) {
     const file = await get(path);
-    assert.equal(file.status,200);
-    assert.equal(file.headers.get("cache-control"),"public, max-age=3600");
-    assert.equal(file.headers.get("set-cookie"),null);
+    assert.equal(file.status, 200);
+    assert.equal(file.headers.get("cache-control"), "public, max-age=3600");
+    assert.equal(file.headers.get("set-cookie"), null);
   }
-  for (const path of ["/api/app/me","/api/app/config","/assets/missing-file.js","/health"]) {
-    assert.equal((await get(path)).headers.get("cache-control"),"no-store");
+  for (const path of [
+    "/api/app/me",
+    "/api/app/config",
+    "/assets/missing-file.js",
+    "/health",
+  ]) {
+    assert.equal((await get(path)).headers.get("cache-control"), "no-store");
   }
+});
+
+test("company seats are checked both at agent consent and activation without blocking replacement", async (t) => {
+  const f = await portalFixture(t);
+  const { cookie } = await f.register("agents@example.test");
+  const me = async () => (await f.get("/api/app/me", cookie)).json();
+  const { account } = await me();
+  const { portal } = f.service;
+  const issue = (connection) =>
+    portal.authorizeNumbers(
+      { headers: { cookie } },
+      [account.id],
+      "Client",
+      30,
+      true,
+      connection,
+    );
+  const activate = (p, connection) =>
+    portal.activateConnection(
+      p,
+      { connection, permissions: ["read"] },
+      Math.floor(Date.now() / 1000) + 86400,
+      false,
+    );
+  const race = issue("parallel");
+  for (let i = 0; i < plan.maxAgents; i++)
+    activate(issue("client" + i), "client" + i);
+  assert.equal((await me()).agents.length, 5);
+  assert.throws(() => issue("new"), /cinco conexiones/);
+  assert.throws(() => activate(race, "parallel"), /cinco conexiones/);
+  assert.equal((await me()).agents.length, 5);
+  activate(issue("client1"), "client1");
+  assert.equal((await me()).agents.length, 5);
+  assert.equal(
+    (
+      await f.post(
+        "/api/app/agents/revoke",
+        { id: (await me()).agents[0].id },
+        cookie,
+      )
+    ).status,
+    200,
+  );
+  activate(issue("new"), "new");
+  assert.equal((await me()).agents.length, 5);
+});
+
+test("billing pauses a linked socket without erasing credentials, and never restarts a manually paused phone", async (t) => {
+  const f = await portalFixture(t);
+  const { cookie } = await f.register("pausing@example.test");
+  const id = (await (await f.get("/api/app/me", cookie)).json()).account.id;
+  const { store, sessions } = f.service;
+  await sessions.start(id);
+  const socket = f.fake.sockets.at(-1);
+  await socket.emit({
+    "creds.update": { me: { id: socket.self } },
+    "connection.update": { connection: "open" },
+  });
+  const trial = (through) =>
+    store.db
+      .prepare("UPDATE customers SET trial_until=? WHERE account=?")
+      .run(through, id);
+  trial(0);
+  await sessions.reconcileAccess(true);
+  assert.ok(socket.closed);
+  assert.equal(socket.loggedOut, false);
+  assert.equal(store.account(id).state, "paused");
+  assert.equal(sessions.hasLinkedSession(id), true);
+  await sessions.resume();
+  assert.equal(f.fake.sockets.length, 1);
+  await assert.rejects(sessions.start(id), /acceso activo/);
+  trial(Date.now() + 3600000);
+  await sessions.reconcileAccess(false);
+  assert.equal(f.fake.sockets.length, 1);
+  await sessions.reconcileAccess(true);
+  assert.equal(f.fake.sockets.length, 2);
+  await sessions.disconnect(id);
+  await sessions.reconcileAccess(true);
+  await sessions.resume();
+  assert.equal(f.fake.sockets.length, 2);
+});
+
+test("a QR slot meters text and files together, charging only admitted sends, per linked number", async (t) => {
+  const f = await portalFixture(t);
+  const { cookie } = await f.register("pace@example.test", undefined, 2);
+  const me = async () => (await f.get("/api/app/me", cookie)).json();
+  const first = (await me()).account.id;
+  const second = (
+    await (await f.post("/api/app/numbers", { label: "B" }, cookie)).json()
+  ).id;
+  const { sessions } = f.service;
+  for (const id of [first, second]) {
+    await sessions.start(id);
+    const socket = f.fake.sockets.at(-1);
+    if (id === second) socket.self = "15550000003:2@s.whatsapp.net";
+    await socket.emit({ "connection.update": { connection: "open" } });
+  }
+  const send = (id, key, payload) =>
+    sessions.send(id, "15550000002", key, payload);
+  const file = {
+    media: {
+      kind: "document",
+      base64: Buffer.from("sample").toString("base64"),
+      mimeType: "text/plain",
+    },
+  };
+  const a = await send(first, "text", { text: "Test" });
+  assert.deepEqual(await send(first, "text", { text: "Test" }), a);
+  await assert.rejects(send(first, "file", file), /Espera/);
+  assert.equal((await send(second, "file", file)).status, "accepted");
+  assert.deepEqual(
+    f.fake.sockets.map((s) => s.sends.length),
+    [1, 1],
+  );
+  const after = await me();
+  assert.equal(after.billing.qrUsed, 2);
+  assert.deepEqual(after.usage, { requests: 0, monthlyLimit: 5000 });
 });

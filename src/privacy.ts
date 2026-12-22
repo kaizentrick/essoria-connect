@@ -3,13 +3,16 @@ export const privacy = {
   description:
     "Cómo utilizamos, protegemos y eliminamos tus datos de Essoria, Google y los canales de Meta.",
   body: `<div class="document-opening"><h1>Privacidad en Essoria.</h1>
-  <p>Versión del 19 de diciembre de 2026 · México</p></div>
+  <p>Versión del 22 de diciembre de 2026 · México</p></div>
   <article class="reading-copy">
     <h2>Quién es responsable</h2>
     <p>KaizenTrick, S.A.P.I. de C.V., con domicilio en Blvd. Palmas Hills 1, Villa de las Palmas, C.P. 52787, Naucalpan de Juárez, Estado de México, México, es responsable de Essoria. Puedes <a href="/contacto">contactarnos aquí</a> o escribir a <a href="mailto:contacto@kaizentrick.com">contacto@kaizentrick.com</a>.</p>
     <h2>Cuenta y acceso</h2>
     <p>Usamos tu nombre, correo, registros de sesión y, si tienes contraseña, su huella protegida, para abrir y proteger tu espacio. Procesamos los datos de soporte que nos facilitas para responder a tu solicitud. Purelymail entrega confirmaciones, avisos de acceso y enlaces de recuperación. Estos enlaces caducan en 15 minutos y solo pueden utilizarse una vez.</p>
     <p>Si eliges Google, recibimos un identificador de cuenta y tu correo verificado para autenticarte o vincular tu cuenta con tu autorización. No pedimos acceso a tus mensajes de Gmail, Drive ni contactos. Respetamos la <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">política de datos de Google</a>, incluidos sus requisitos de uso limitado. Puedes desvincular Google en Mi cuenta y <a href="https://myaccount.google.com/connections" rel="noopener">retirar el acceso en Google</a>.</p>
+    <h2>Pagos y uso del plan</h2>
+    <p>Al iniciar una suscripción enviamos a <a href="https://stripe.com/mx/privacy">Stripe</a> tu nombre, correo, un identificador interno y la cantidad de instancias. Introduces los datos de pago en Stripe. Essoria conserva las referencias del cliente y la suscripción, el estado de facturación y las fechas del período. No recibimos el número completo de la tarjeta ni su código de seguridad. Los registros que deban conservarse por obligaciones fiscales o para resolver disputas pueden subsistir al cierre de la cuenta.</p>
+    <p>Para evitar duplicados y aplicar los límites guardamos los identificadores de solicitudes, fechas y contadores. El control de frecuencia del QR usa un identificador protegido del número y la hora de las solicitudes. No enviamos mensajes, contactos ni datos de vinculación a Stripe.</p>
     <h2>Mensajes de negocio en Meta</h2>
     <p>Si habilitas la bandeja de Messenger, Instagram profesional o WhatsApp Business Platform, recibimos identificadores de autorización, nombres de negocios, páginas, cuentas y números que elijas, sus credenciales de acceso y las plantillas de WhatsApp que consultes o crees. Los usamos para mostrar tus activos, conectar los elegidos y gestionar su suscripción a mensajes.</p>
     <p>Para que puedas atender y responder las conversaciones, procesamos el identificador del remitente, el número o nombre si se incluye, el texto de los mensajes, el canal, la hora y el estado de entrega que recibimos. Conservamos el texto y los identificadores de las conversaciones de la bandeja hasta 30 días. Al desconectar el canal eliminamos sus datos de la base activa. No compartimos esta bandeja con agentes de IA ni usamos los mensajes para entrenar modelos, publicidad, perfiles comerciales o reventa.</p>

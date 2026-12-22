@@ -2039,3 +2039,81 @@ button:disabled {
     gap: 4px;
   }
 }
+.plan-calculator {
+  display: flex;
+  align-items: center;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  border-top: 1px solid #ffffff32;
+  padding-top: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-calculator label {
+  color: #cee4e5;
+  font-weight: 480;
+}
+.plan-calculator output {
+  color: #58e6d0;
+  letter-spacing: -0.035em;
+  font-size: 1.25rem;
+  font-weight: 560;
+}
+.plan-stepper {
+  display: inline-flex;
+  border: 1px solid #ffffff48;
+  background: #ffffff0f;
+  border-radius: 12px;
+  align-items: center;
+  min-height: 46px;
+}
+.plan-stepper input,
+.plan-stepper button {
+  border: 0;
+  color: white;
+  background: transparent;
+  text-align: center;
+  padding: 0;
+  font: inherit;
+  line-height: 1;
+  height: 44px;
+  border-radius: 10px;
+}
+.plan-stepper input {
+  width: 64px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  font-weight: 560;
+}
+.plan-stepper input::-webkit-inner-spin-button,
+.plan-stepper input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.plan-stepper button {
+  font-size: 22px;
+  width: 42px;
+  cursor: pointer;
+}
+.plan-stepper button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.plan-stepper button:not(:disabled):hover {
+  background: #ffffff1c;
+}
+.plan-stepper :focus-visible {
+  outline: 2px solid #72f4df;
+  outline-offset: 1px;
+}
+@media (max-width: 460px) {
+  .plan-calculator output {
+    width: 100%;
+  }
+  .plan-stepper button {
+    width: 38px;
+  }
+  .plan-stepper input {
+    width: 58px;
+  }
+}

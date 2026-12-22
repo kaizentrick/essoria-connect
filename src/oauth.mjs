@@ -306,7 +306,7 @@ export function createOAuth({
       const pendingCode = store.get("code", digest(code));
       if (!pendingCode || !(await resolvePrincipal(pendingCode.principal)))
         throw new InvalidGrantError("Credential revoked or expired");
-      const { grant, tokens } = store.transaction(() => {
+      return store.transaction(() => {
         const r = store.get("code", digest(code));
         if (
           !r ||
@@ -327,15 +327,28 @@ export function createOAuth({
             revoked: false,
           };
         store.set("grant", grantId, grant, grant.expires);
-        return { grant, tokens: issue(grantId, grant) };
+        const tokens = issue(grantId, grant);
+        // A concurrent authorization may have filled the last seat. Do not
+        // persist tokens or an orphan grant if final activation is refused.
+        try {
+          activateConnection?.(
+            grant.principal,
+            connectionInfo(
+              client,
+              grant.redirectUri,
+              grant.resource,
+              grant.scopes,
+            ),
+            grant.expires,
+            false,
+          );
+        } catch (error) {
+          if (grant.principal.tokenHash)
+            revokeCompany?.(grant.principal.tokenHash);
+          throw new InvalidGrantError("Authorization no longer available");
+        }
+        return tokens;
       });
-      activateConnection?.(
-        grant.principal,
-        connectionInfo(client, grant.redirectUri, grant.resource, grant.scopes),
-        grant.expires,
-        false,
-      );
-      return tokens;
     },
     async exchangeRefreshToken(client, token, scopes, resource) {
       if (!resourceOk(resource)) throw new InvalidTargetError("Wrong resource");
@@ -566,9 +579,24 @@ export function createOAuth({
             ids,
             String(client.client_name ?? "Agente MCP").slice(0, 60),
             days,
+            connectionInfo(
+              client,
+              pending.params.redirectUri,
+              pending.params.resource,
+              [],
+            ).connection,
           );
         }
-      } catch {}
+      } catch (error) {
+        if (error?.code === "agent_limit")
+          return showConsent(
+            res.status(409),
+            id,
+            client,
+            pending,
+            error.message,
+          );
+      }
       if (!principal) {
         const c =
           count && count.until > Date.now()

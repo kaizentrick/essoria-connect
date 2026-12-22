@@ -69,7 +69,23 @@ export class Meta {
     private config: MetaConfig | undefined,
     route: Route,
   ) {
-    this.inbox = new MetaInbox(this.store, portal.options.diagnostics?.failure);
+    this.inbox = new MetaInbox(
+      this.store,
+      portal.options.diagnostics?.failure,
+      (customer) => {
+        const user = this.store.db
+          .prepare("SELECT * FROM customers WHERE id=?")
+          .get(customer);
+        if (
+          !user ||
+          !this.allowed({ email: String(user.email) }) ||
+          !this.active(user)
+        )
+          throw noAccess();
+        // The time-limited Meta review pass is inbox-only and never a paid plan.
+        this.portal.reserveReply(user);
+      },
+    );
     if (config) this.graph = new MetaGraph(config, portal.config.publicUrl);
     this.callbacks();
     this.api(route);
@@ -213,11 +229,6 @@ export class Meta {
           throw new Error(
             "Este activo ya está conectado a otro espacio. Retíralo allí antes de continuar.",
           );
-        if (
-          this.channels(customer).length >= 30 &&
-          !this.store.get("meta-channel", customer, selected)
-        )
-          throw new Error("Se alcanzó el límite de canales.");
         return fresh;
       };
       check();
@@ -436,7 +447,7 @@ export class Meta {
         .status(done ? 200 : 404)
         .type("html")
         .send(
-          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Eliminación · Essoria</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/home.css?v=3.0"></head><body><main class="page wrap"><div class="document-opening"><a href="/">Essoria</a><h1>${done ? "Solicitud completada." : "Referencia no disponible."}</h1><p>${done ? "Se procesó la eliminación de los datos asociados a la autorización de Meta en la base activa. Código de confirmación " + receipt + "." : "El código ha caducado o no existe. Las referencias se conservan 30 días."}</p><a href="/eliminacion-de-datos">Eliminación y ayuda →</a></div></main></body></html>`,
+          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Eliminación · Essoria</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/home.css?v=4.0"></head><body><main class="page wrap"><div class="document-opening"><a href="/">Essoria</a><h1>${done ? "Solicitud completada." : "Referencia no disponible."}</h1><p>${done ? "Se procesó la eliminación de los datos asociados a la autorización de Meta en la base activa. Código de confirmación " + receipt + "." : "El código ha caducado o no existe. Las referencias se conservan 30 días."}</p><a href="/eliminacion-de-datos">Eliminación y ayuda →</a></div></main></body></html>`,
         );
     });
   }

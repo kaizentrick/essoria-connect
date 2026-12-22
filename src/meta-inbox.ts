@@ -90,6 +90,7 @@ export class MetaInbox {
   constructor(
     private store: Store,
     private failure?: Failure,
+    private reserveReply?: (customer: string) => void,
   ) {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS meta_messages(
@@ -459,6 +460,8 @@ export class MetaInbox {
     if (!inbound) throw unavailable();
     const now = Date.now();
     this.store.transaction(() => {
+      // Reserve exactly once, after deduplication and the reply window checks.
+      this.reserveReply?.(customer);
       db.prepare(
         "INSERT INTO meta_messages VALUES(?,?,?,?,?,1,NULL,'sending',1)",
       ).run(key, customer, route, thread, now);

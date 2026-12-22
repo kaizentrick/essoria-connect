@@ -1,4 +1,39 @@
 (() => {
+  const calculator = document.querySelector(".plan-calculator");
+  if (calculator) {
+    const input = calculator.querySelector("input");
+    const output = calculator.querySelector("output");
+    const update = () => {
+      const count = input.valueAsNumber,
+        valid = Number.isInteger(count) && input.validity.valid;
+      const cents =
+        Number(calculator.dataset.base) +
+        (count - 1) * Number(calculator.dataset.extra);
+      output.textContent = valid
+        ? "USD " +
+          (cents / 100).toLocaleString("es-MX", {
+            minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+          }) +
+          " al mes"
+        : "Elige una cantidad válida";
+      for (const btn of calculator.querySelectorAll("button")) {
+        btn.disabled =
+          valid &&
+          (btn.dataset.delta === "-1"
+            ? count <= 1
+            : count >= Number(input.max));
+      }
+    };
+    for (const btn of calculator.querySelectorAll("button"))
+      btn.onclick = () => {
+        if (!input.value || !input.validity.valid) input.value = "1";
+        else if (btn.dataset.delta === "1") input.stepUp();
+        else input.stepDown();
+        update();
+      };
+    input.addEventListener("input", update);
+    update();
+  }
   const menus = document.querySelectorAll(".topbar details");
   function closeMenus(event) {
     for (const menu of menus) {

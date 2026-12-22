@@ -38,6 +38,7 @@ export class Service {
   readonly http: HttpServer;
   private oauth: any;
   private heartbeat?: NodeJS.Timeout;
+  private sessionCheck?: NodeJS.Timeout;
   private closing = false;
   constructor(
     readonly config: Config,
@@ -92,7 +93,8 @@ export class Service {
         ids: string[],
         name: string,
         days: number,
-      ) => this.portal.authorizeNumbers(req, ids, name, days, true),
+        connection?: string,
+      ) => this.portal.authorizeNumbers(req, ids, name, days, true, connection),
       activateConnection: this.portal.activateConnection.bind(this.portal),
       storePath: join(config.dataDir, "oauth.sqlite"),
       resolvePrincipal: async (p: Principal) => this.access.resolve(p),
@@ -392,6 +394,14 @@ export class Service {
       }, 5000);
       this.heartbeat.unref();
       if (this.config.autoStart) await this.sessions.resume();
+      this.sessionCheck = setInterval(() => {
+        void this.sessions
+          .reconcileAccess(this.config.autoStart)
+          .catch((error) => {
+            this.diagnostics.failure("connections", "Provider", error);
+          });
+      }, 60000);
+      this.sessionCheck.unref();
     } catch (error) {
       this.diagnostics.failure("service", unexpected(error) ?? "Error", error);
       await this.close();
@@ -408,6 +418,7 @@ export class Service {
     if (this.closing) return;
     this.closing = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
+    if (this.sessionCheck) clearInterval(this.sessionCheck);
     this.http.closeAllConnections();
     await new Promise<void>((r) => this.http.close(() => r()));
     await this.sessions.shutdown();
