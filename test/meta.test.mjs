@@ -592,3 +592,116 @@ test("disconnect and Essoria account removal retire local and remote subscriptio
     0,
   );
 });
+
+test("one seven-day trial balances QR, Messenger, Instagram and Cloud API together across retries and number replacement", async (t) => {
+  const f = await fixture(t);
+  const [page, ig] = (await f.connect()).channels;
+  const cloud = await f.connect("existing");
+  const [official] = cloud.channels;
+  assert.equal((await f.view()).channels.flatMap((a) => a.channels).length, 3);
+  const me = async () => (await f.call("/api/app/me", f.session)).json();
+  const { account, billing } = await me();
+  assert.equal(billing.metaAvailable, true);
+  assert.equal(billing.numberLimit, 1);
+  assert.equal(billing.trialSendRequests, 100);
+  // Simulate accepted sends from earlier in the same trial.
+  const u = f.service.store.db
+    .prepare("SELECT * FROM customers WHERE email=?")
+    .get(email);
+  for (let i = 0; i < 96; i++) f.service.portal.reserveReply(u);
+  const check = () => f.service.portal.checkSend(account.id, "qr-test");
+  check();
+  check();
+  assert.equal((await me()).usage.requests, 97);
+  await f.hook(fb());
+  await f.hook(fb("instagram", "99001", "ig.trial"));
+  await f.hook(
+    wa({
+      messages: [
+        {
+          from: "5215550000000",
+          text: { body: "Hola" },
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          type: "text",
+          id: "wa.trial",
+        },
+      ],
+    }),
+  );
+  const replies = [];
+  for (const channel of [page, ig, official]) {
+    const [one] = await f.thread(channel.key);
+    const request = {
+      route: channel.key,
+      thread: one.thread,
+      requestId: randomUUID(),
+      text: "Respuesta de prueba",
+    };
+    replies.push(request);
+    for (let i = 0; i < 2; i++)
+      assert.equal((await f.api("send", request)).status, 200);
+  }
+  assert.equal(f.replyCount(), 3);
+  assert.deepEqual((await me()).usage, { requests: 100, monthlyLimit: 100 });
+  for (const request of replies) {
+    const blocked = await f.api("send", {
+      ...request,
+      requestId: randomUUID(),
+    });
+    assert.equal(blocked.status, 429);
+    assert.match((await blocked.json()).error, /100 solicitudes/);
+    assert.equal((await f.api("send", request)).status, 200);
+  }
+  assert.equal(f.replyCount(), 3);
+  const remove = await f.call("/api/app/numbers/delete", f.session, {
+    account: account.id,
+    confirm: true,
+  });
+  assert.equal(remove.status, 200);
+  const next = await f.call("/api/app/numbers", f.session, {
+    label: "Reemplazo",
+  });
+  assert.equal(next.status, 201);
+  const replacement = (await next.json()).id;
+  assert.throws(
+    () => f.service.portal.checkSend(replacement, "new-qr"),
+    /100 solicitudes/,
+  );
+  assert.equal((await me()).usage.requests, 100);
+  const fresh = await f.hook(
+    fb("page", "12345", "msg2", "Otro mensaje", Date.now() + 1),
+  );
+  assert.equal(fresh.status, 200);
+  assert.equal((await f.thread(page.key))[0].text, "Otro mensaje");
+  assert.equal(
+    (await f.api("disconnect", { key: cloud.key, confirm: true })).status,
+    200,
+  );
+});
+
+test("a QR trial seat does not limit the number of separately authorized Meta accounts", async (t) => {
+  const f = await fixture(t);
+  const { assetKey } = await import("../dist/meta-graph.js");
+  const { id } = f.service.store.db
+    .prepare("SELECT id FROM customers WHERE email=?")
+    .get(email);
+  for (let i = 0; i < 30; i++) {
+    const asset = {
+      kind: "whatsapp",
+      name: "Test " + i,
+      id: String(80000 + i),
+      parent: String(70000 + i),
+      actor: "44000",
+      token: "fictional",
+      expires: Date.now() + 86400000,
+    };
+    f.service.store.put("meta-channel", id, assetKey(asset), asset);
+  }
+  await f.connect();
+  assert.equal((await f.view()).channels.length, 31);
+  const { billing, usage } = await (
+    await f.call("/api/app/me", f.session)
+  ).json();
+  assert.equal(billing.numberLimit, 1);
+  assert.equal(usage.monthlyLimit, 100);
+});

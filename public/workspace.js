@@ -29,6 +29,7 @@ const paymentStateText = (state, trialUntil) =>
         trialing: "Período de prueba",
         past_due: "Pago pendiente",
         unpaid: "Pago pendiente",
+        paused: "Suscripción pausada",
         awaiting_payment: "Pago pendiente",
         incomplete: "Suscripción sin completar",
         incomplete_expired: "Suscripción sin completar",
@@ -121,7 +122,7 @@ const heading = (title, info, actions = "") =>
 const inactive = () =>
   me.billing.accessActive
     ? ""
-    : `<div class="access-info">${me.billing.state === "beta" ? "Tu prueba terminó." : "El acceso está pausado."} Puedes consultar el estado y revocar permisos. <a href="/contacto">Contactar al equipo</a></div>`;
+    : `<div class="access-info">${me.billing.state === "beta" ? "Tu prueba terminó." : "El acceso está pausado."} Puedes consultar el estado y revocar permisos. ${me.billing.enabled ? '<a href="/app/cuenta#facturacion">Revisar mi plan</a>' : '<a href="/contacto">Contactar al equipo</a>'}</div>`;
 const agentLogo = (agent) => {
   const image = {
     openai: "openai.svg",
@@ -323,7 +324,11 @@ function renderDirectory() {
       countLabel(open, "conectada", "conectadas")
     : "Conecta tus números de WhatsApp.";
   const intro = welcome();
-  const addButton = `<button class="${intro ? "secondary" : ""}" id="toggle-number" aria-haspopup="dialog">${icon("plus")} Nueva instancia</button>`;
+  const atLimit =
+    me.billing.numberLimit !== null && count >= me.billing.numberLimit;
+  const addButton = atLimit
+    ? `<a id="toggle-number" class="button" href="/app/cuenta${me.billing.accessActive ? "?agregar=1" : ""}#facturacion">${icon("plus")} ${me.billing.enabled && me.billing.accessActive ? "Ampliar plan" : "Ver mi plan"}</a>`
+    : `<button class="${intro ? "secondary" : ""}" id="toggle-number" aria-haspopup="dialog">${icon("plus")} Nueva instancia</button>`;
   const showSearch = count > 1;
   content.innerHTML =
     heading("Instancias", overview, count ? addButton : "") +
@@ -339,7 +344,7 @@ function renderDirectory() {
     <div class="instance-grid${count === 1 ? " single" : ""}">${me.numbers.map(directoryCard).join("")}</div>
     <div id="no-results" class="empty" hidden><h2>Sin resultados</h2><p>Prueba con otro nombre o cambia el filtro de estado.</p><button type="button" id="clear-filter" class="secondary">Borrar filtros</button></div>`
       : `<section class="empty"><span class="wa-logo">${waLogo}</span><h2>Crea tu primera instancia</h2><p>Asigna un nombre a tu número y vincúlalo con un código QR.</p>${addButton}</section>`);
-  bindNumberForm();
+  if (!atLimit) bindNumberForm();
   const removal = sessionStorage.getItem("essoriaRemoval");
   if (removal) {
     sessionStorage.removeItem("essoriaRemoval");
@@ -465,7 +470,7 @@ function renderDetail(selected) {
     ${numberForm(selected)}
     <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
       <h2 id="remove-title">¿Eliminar ${escape(instanceName)}?</h2>
-      <p id="remove-description"><span id="remove-phone">${phone ? "Teléfono " + escape(phone) + ". " : ""}</span>Se borrará de Essoria el historial de esta instancia y sus agentes perderán acceso a este número. Esta acción es permanente.</p>
+      <p id="remove-description"><span id="remove-phone">${phone ? "Teléfono " + escape(phone) + ". " : ""}</span>Se borrará de Essoria el historial de esta instancia y sus agentes perderán acceso a este número. Esta acción es permanente.${me.billing.subscribed ? " La cantidad contratada no cambia. Si deseas reducir el cobro, ajusta tu suscripción en Mi cuenta." : ""}</p>
       <form id="remove-form" class="app-form"><p role="alert"></p><div class="dialog-actions"><button id="cancel-remove" type="button" class="secondary" data-close autofocus>Cancelar</button><button type="submit" class="danger">Eliminar instancia</button></div></form>
     </dialog>`;
   bindNumberForm(selected);
@@ -600,62 +605,223 @@ function renderDetail(selected) {
     byId("pair-phone").focus();
   };
 }
-function renderAccount() {
+function billingBlock() {
+  const b = me.billing,
+    owner = !!b.ownerAccess,
+    active = b.accessActive;
   const { requests: used, monthlyLimit: limit } = me.usage;
-  const remaining = limit === null ? null : Math.max(0, limit - used);
-  const fmt = (n) => n.toLocaleString("es-MX");
-  const bill = me.billing,
-    canSubscribe = bill.enabled && !bill.subscribed,
-    canManage = bill.manageable && bill.hasCustomer;
-  const trial = !bill.ownerAccess && bill.state === "beta";
-  const trialEnd = new Date(me.user.trialUntil).toLocaleDateString("es-MX", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
-  const plan = bill.ownerAccess
+  const fmt = (n) => Number(n).toLocaleString("es-MX");
+  const end = (t) =>
+    new Date(t).toLocaleString("es-MX", {
+      timeZone: "UTC",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }) + " UTC";
+  const title = owner
     ? "Acceso de propietario"
-    : escape(paymentStateText(bill.state, me.user.trialUntil));
+    : b.cancelAt && b.paid
+      ? "Cancelación programada"
+      : paymentStateText(b.state, me.user.trialUntil);
+  const manage = b.manageable && b.hasCustomer && !owner;
+  const canCancel =
+    manage && b.subscribed && !b.cancelAt && b.state !== "incomplete";
+  const buying = !owner && b.enabled && !b.subscribed;
+  const change =
+    !owner && b.enabled && b.paid && b.state === "active" && !b.cancelAt;
+  const min = Math.max(1, me.numbers.length);
+  const add = new URLSearchParams(location.search).get("agregar") === "1";
+  const initial =
+    Math.max(min, b.paid ? b.quantity : 1) + (add && active ? 1 : 0);
+  const remaining = limit > 0 ? Math.max(0, limit - used) : 0;
+  const threshold = active && limit > 0 && remaining <= Math.ceil(limit * 0.2);
+  const trial = b.trial && active;
+  const usageNote = trial
+    ? "Tu saldo se comparte entre todos tus canales habilitados durante los siete días de prueba."
+    : b.paid
+      ? "Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger." +
+        (b.metaAvailable
+          ? ""
+          : " El acceso público sigue en revisión por Meta.")
+      : "";
+  const quotaTitle = trial
+    ? "Envíos de prueba disponibles"
+    : "Respuestas oficiales disponibles";
+  return `<section class="block billing-overview" id="facturacion" aria-labelledby="billing-title">
+    <div class="billing-heading"><h2 id="billing-title">${icon("chart")} Uso y facturación</h2><span class="plan-state">${escape(title)}</span></div>
+    ${b.mode === "test" && b.enabled ? '<p class="billing-note">Entorno de pruebas de Stripe. No se mueve dinero real.</p>' : ""}
+    ${owner ? `<div class="billing-usage"><h3>Solicitudes de envío este mes</h3><strong>${fmt(used)}</strong><p>Acceso sin vencimiento y sin límite de envíos.</p></div>` : ""}
+    ${
+      b.paid
+        ? `<div class="billing-usage"><h3>Instancias contratadas</h3>
+      <div class="billing-tally"><strong>${fmt(b.quantity)} <small>· ${fmt(me.numbers.length)} en uso</small></strong><b>${formatPrice(b.quantity)} al mes</b></div>
+      <p>${fmt(b.qrUsed)} solicitudes por QR en este ciclo · Sin tope mensual</p></div>
+      <div class="plan-details"><strong>${b.cancelAt ? "Fin del acceso" : b.state === "active" ? "Próxima renovación" : "Período cubierto hasta"}</strong><span>${end(b.cancelAt || b.paidUntil)}</span></div>
+      ${b.quantity > me.numbers.length ? '<p class="plan-info">Tienes espacio para más números. <a href="/app/conexiones">Crear instancia</a></p>' : ""}
+      ${b.quantity < me.numbers.length ? '<p class="access-info">Hay más números que espacios disponibles. Amplía tu plan o retira las instancias que ya no necesites.</p>' : ""}`
+        : ""
+    }
+    ${
+      !owner && active && limit > 0
+        ? `<div class="${trial ? "billing-usage" : "official-balance"}">
+      <h3 id="usage-label">${quotaTitle}</h3>
+      <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
+      <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
+      <p>${usageNote}</p>
+      ${threshold ? `<p class="quota-notice">${remaining ? "Queda el " + Math.ceil((100 * remaining) / limit) + " % de tu saldo." : "Llegaste al límite. " + (trial ? "Activa un plan para seguir enviando." : "Los envíos QR siguen disponibles.")} No hay cargos por excedentes.</p>` : ""}</div>`
+        : ""
+    }
+    ${trial ? `<div class="plan-details"><strong>Fin de la prueba</strong><span>${end(b.state === "trialing" ? b.paidUntil : me.user.trialUntil)}</span></div>` : ""}
+    ${!owner && !b.enabled && !b.subscribed ? `<p class="billing-note">${icon("shield")} Los cobros están desactivados.</p>` : ""}
+    ${
+      buying || change
+        ? `<form id="billing-form" class="billing-form">
+      <div class="billing-choice">
+        <div><label for="instance-quantity">${buying ? "¿Cuántas instancias necesitas?" : "Cambiar cantidad contratada"}</label><p>Un número QR por instancia.</p></div>
+        <div class="quantity-picker">
+         <button type="button" data-step="-1" aria-label="Quitar una instancia">−</button>
+         <input type="number" inputmode="numeric" required min="${min}" max="${b.maxQuantity}" step="1" id="instance-quantity" aria-describedby="price-hint" value="${Math.min(b.maxQuantity, initial)}">
+         <button type="button" data-step="1" aria-label="Añadir una instancia">+</button>
+        </div>
+      </div>
+      <div class="billing-total"><span>${change ? "Nueva mensualidad" : "Total mensual"}</span><output id="monthly-total" for="instance-quantity" aria-live="polite"></output></div>
+      <p class="plan-info" id="price-hint">${formatPrice(1)} por la primera y ${formatCents(b.extraPrice)} por cada adicional. Hasta cinco conexiones de agente por empresa.</p>
+      <p class="plan-info">${buying ? "El cobro y la renovación mensual empiezan al confirmar en Stripe." + (trial ? " Al pagar se termina tu prueba." : "") : "Stripe mostrará el ajuste proporcional antes de que confirmes. Para reducir la cantidad, retira primero los números que ya no uses."} <a href="/precios" target="_blank" rel="noopener">Precios y límites</a></p>
+      <button id="checkout" type="submit">${buying ? "Continuar a Stripe" : "Revisar cambio en Stripe"} ${icon("next")}</button>
+    </form>`
+        : ""
+    }
+    ${!owner && (b.paid || trial) ? `<p class="plan-info">Cada QR permite un envío cada ${b.qrIntervalSeconds} segundos y hasta ${b.qrHourlyRequests} por hora. No se permiten campañas masivas.</p>` : ""}
+    ${
+      manage
+        ? `<div class="control-row"><button id="billing-portal" class="secondary">Gestionar suscripción</button><button class="secondary" id="refresh-plan">Actualizar estado</button></div>
+    <p class="plan-info">En Stripe puedes ver las facturas, el saldo a favor y el importe del próximo cobro, o cambiar el método de pago.</p>
+    ${canCancel ? '<button class="danger-link" id="cancel-renewal">Cancelar renovación en Stripe</button>' : ""}`
+        : ""
+    }
+    <div role="status" class="billing-feedback" id="payment-feedback"></div>
+    </section>`;
+}
+function formatCents(cents) {
+  return (
+    me.billing.currency.toUpperCase() +
+    " " +
+    (cents / 100).toLocaleString("es-MX", {
+      minimumFractionDigits: cents % 100 ? 2 : 0,
+      maximumFractionDigits: 2,
+    })
+  );
+}
+function formatPrice(quantity) {
+  return formatCents(me.billing.price + (quantity - 1) * me.billing.extraPrice);
+}
+function bindBilling() {
+  const form = byId("billing-form"),
+    qty = byId("instance-quantity");
+  if (form) {
+    const update = () => {
+      const q = qty.valueAsNumber,
+        valid = Number.isInteger(q) && qty.validity.valid;
+      byId("monthly-total").textContent = valid
+        ? formatPrice(q)
+        : "Elige una cantidad válida";
+      byId("checkout").disabled =
+        !valid || (me.billing.paid && q === me.billing.quantity);
+      for (const el of form.querySelectorAll("button[data-step]"))
+        el.disabled =
+          valid &&
+          (el.dataset.step === "1"
+            ? q >= Number(qty.max)
+            : q <= Number(qty.min));
+    };
+    for (const el of form.querySelectorAll("button[data-step]"))
+      el.onclick = () => {
+        if (!qty.validity.valid) qty.value = qty.min;
+        else if (el.dataset.step === "1") qty.stepUp();
+        else qty.stepDown();
+        update();
+      };
+    qty.oninput = update;
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (byId("checkout").disabled || !qty.reportValidity()) return;
+      goBilling(
+        me.billing.subscribed ? "/api/app/billing/portal" : "/api/app/checkout",
+        { quantity: qty.valueAsNumber },
+      );
+    };
+    update();
+  }
+  byId("billing-portal")?.addEventListener("click", () =>
+    goBilling("/api/app/billing/portal"),
+  );
+  byId("cancel-renewal")?.addEventListener("click", () =>
+    goBilling("/api/app/billing/portal", { cancel: true }),
+  );
+  byId("refresh-plan")?.addEventListener("click", () => refreshPlan("manual"));
+  const result = new URLSearchParams(location.search).get("checkout");
+  if (["returned", "cancelled", "managed"].includes(result)) {
+    history.replaceState(null, "", location.pathname + "#facturacion");
+    if (result === "cancelled")
+      byId("payment-feedback").textContent =
+        "Saliste de Stripe. Puedes retomar el pago cuando quieras.";
+    else void refreshPlan(result);
+  }
+}
+let billingBusy = false;
+async function refreshPlan(intent) {
+  if (billingBusy || !me) return;
+  billingBusy = true;
+  const old = me.user.id;
+  const button = byId("refresh-plan");
+  if (button) button.disabled = true;
+  const status = byId("payment-feedback");
+  status.textContent = "Confirmando el estado con Stripe…";
+  try {
+    await request("/api/app/billing/refresh", {});
+    const latest = await request("/api/app/me");
+    if (!me || latest.user.id !== old || !status.isConnected) return;
+    me = latest;
+    renderAccount();
+    byId("payment-feedback").textContent =
+      me.billing.cancelAt && me.billing.paid
+        ? "La renovación está cancelada. Conservas tu acceso hasta el final del período pagado."
+        : me.billing.paid && me.billing.state === "active"
+          ? "Stripe confirmó tu plan. " +
+            countLabel(
+              me.billing.quantity,
+              "instancia contratada.",
+              "instancias contratadas.",
+            )
+          : intent === "returned"
+            ? "Aún no se confirmó el pago. Actualiza el estado antes de volver a intentarlo."
+            : "Estado actualizado.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    billingBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+function renderAccount() {
   content.innerHTML =
     heading(
       "Mi cuenta",
       "Consulta tu consumo y gestiona la seguridad de tu cuenta.",
     ) +
     inactive() +
-    `<section class="block billing-overview" id="facturacion" aria-labelledby="billing-title">
-      <div class="billing-heading"><h2 id="billing-title">${icon("chart")} Uso y facturación</h2><span class="plan-state">${plan}</span></div>
-      <div class="billing-usage">
-        ${
-          bill.ownerAccess
-            ? `<h3>Solicitudes de envío este mes</h3>
-          <strong>${fmt(used)}</strong><p>Acceso sin vencimiento y sin límite de envíos.</p>`
-            : `<h3 id="usage-label">Envíos disponibles este mes</h3>
-          <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
-          <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} envíos disponibles de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
-          <p>${fmt(used)} utilizados · El saldo se renueva el primer día de cada mes (UTC).</p>`
-        }
-      </div>
-      ${trial ? `<div class="plan-details"><strong>Fin de la prueba</strong><span>${escape(trialEnd)}</span></div>` : ""}
-      ${
-        !bill.enabled && !bill.subscribed
-          ? `<p class="billing-note">${icon("shield")} Los cobros están desactivados.</p>`
-          : `<p class="plan-info">Plan mensual · USD 10 por número. Incluye hasta cinco conexiones de agente. El consumo de IA se paga por separado.</p>`
-      }
-      ${canSubscribe || canManage ? `<div class="control-row">${canSubscribe ? '<button id="checkout">Activar suscripción</button>' : ""}${canManage ? '<button id="billing-portal" class="secondary">Gestionar suscripción</button>' : ""}</div>` : ""}
-    </section>
-    <section class="block account-security"><h2>${icon("lock")} Perfil y seguridad</h2>
+    billingBlock() +
+    `<section class="block account-security"><h2>${icon("lock")} Perfil y seguridad</h2>
       <div class="settings-row"><div><strong>${escape(me.user.name)}</strong><small>${escape(me.user.email)}</small></div><button type="button" class="secondary" id="open-password" aria-haspopup="dialog">Cambiar contraseña</button></div>
       ${me.identity?.googleEnabled ? `<div class="settings-row google-account"><div><strong>Acceso con Google</strong><small>${me.identity.googleLinked ? "Vinculado a " + escape(me.user.email) : "Usa la misma dirección de correo que en Essoria."}</small></div><button type="button" class="secondary" id="google-link">${me.identity.googleLinked ? "Desvincular Google" : "Vincular Google"}</button></div>` : ""}
       <div class="account-removal"><button type="button" class="danger-link" id="open-delete" aria-haspopup="dialog">Eliminar mi cuenta</button></div>
     </section>
         <dialog id="password-dialog" aria-labelledby="password-title"><h2 id="password-title">Cambiar contraseña</h2><form class="app-form" id="password-form"><label>Contraseña actual<input type="password" name="current" required autocomplete="current-password"></label><label>Nueva contraseña<input type="password" name="password" required minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="min-length"></label><small id="min-length">Mínimo 8 caracteres.</small><p role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Guardar contraseña</button></div></form></dialog>
         <dialog id="delete-dialog" aria-labelledby="delete-title"><h2 id="delete-title">Eliminar mi cuenta</h2><p>Esta acción cierra sesiones, revoca agentes y elimina la conexión y los registros locales. Si existe una suscripción, se cancelará. Si WhatsApp no responde, tendrás que retirar el dispositivo desde el teléfono. Las copias de recuperación cifradas pueden conservar datos previos hasta 30 días.</p><form id="delete-form" class="app-form"><label for="delete-password">Confirma tu contraseña</label><input id="delete-password" name="password" type="password" minlength="8" required autocomplete="current-password"><label for="delete-word">Escribe ELIMINAR</label><input id="delete-word" name="confirm" required pattern="ELIMINAR" autocomplete="off"><p role="alert"></p><div class="dialog-actions"><button type="button" data-close class="secondary">Cancelar</button><button class="danger" type="submit">Eliminar mi cuenta y sus datos</button></div></form></dialog>`;
-  byId("checkout")?.addEventListener("click", () =>
-    goBilling("/api/app/checkout"),
-  );
-  byId("billing-portal")?.addEventListener("click", () =>
-    goBilling("/api/app/billing/portal"),
-  );
+  bindBilling();
   if (location.hash === "#facturacion")
     byId("facturacion").scrollIntoView({ block: "nearest" });
   const googleStatus = new URLSearchParams(location.search).get("google");
@@ -984,19 +1150,31 @@ function manualWake(card, agent) {
     }
   };
 }
-async function goBilling(endpoint) {
+async function goBilling(endpoint, body = {}) {
+  if (billingBusy) return;
+  billingBusy = true;
+  const controls = [
+    ...byId("facturacion").querySelectorAll("button:enabled,input:enabled"),
+  ];
+  controls.forEach((e) => (e.disabled = true));
+  const status = byId("payment-feedback");
   try {
-    notice("Abriendo Stripe…");
-    const r = await request(endpoint, {}),
+    status.textContent = "Abriendo Stripe…";
+    const r = await request(endpoint, body),
       u = new URL(r.url);
     if (
-      !["checkout.stripe.com", "billing.stripe.com"].includes(u.hostname) ||
-      u.protocol !== "https:"
+      !["https://checkout.stripe.com", "https://billing.stripe.com"].includes(
+        u.origin,
+      ) ||
+      u.username ||
+      u.password
     )
       throw new Error("URL de pago no válida.");
     location.assign(u.href);
   } catch (e) {
-    notice(e.message);
+    status.textContent = e.message;
+    billingBusy = false;
+    controls.forEach((el) => (el.disabled = false));
   }
 }
 async function tool(name, confirm) {
@@ -1201,7 +1379,10 @@ window.addEventListener("pagehide", (event) => {
   if (event.persisted) clearPrivateView();
 });
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) load().catch(showLoadError);
+  if (event.persisted) {
+    billingBusy = false;
+    load().catch(showLoadError);
+  }
 });
 
 load().catch(showLoadError);

@@ -12,7 +12,7 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 - MCP 2026-07-28 en `/mcp`, compatibilidad con clientes anteriores, OAuth con PKCE y puente stdio. Cada agente recibe una autorización revocable.
 - `/mcp/code` opcional: `search` + `execute` del SDK Code Mode de Cloudflare y un ejecutor QuickJS/WASM autoalojado. Conserva los permisos y la separación por cuenta.
 - Avisos HTTPS opcionales por conexión para cada mensaje entrante, el primer mensaje de un chat o contactos elegidos. Para Grok se admite la firma Standard Webhooks. El receptor del agente determina si el aviso inicia una ejecución.
-- Facturación preparada con Stripe Checkout, portal y webhooks firmados, cerrada por defecto. Plan propuesto: USD 10/mes, un número, cinco claves y 1.000 solicitudes únicas de envío por mes UTC. El modelo de IA se paga por separado.
+- Suscripción mensual de Stripe con Checkout, portal y webhooks firmados. La primera instancia QR cuesta USD 10 y cada adicional USD 7.50. La prueba sin tarjeta incluye un número y 100 envíos compartidos. El plan pagado incluye hasta cinco conexiones de agente, QR sin tope mensual con controles de frecuencia y 5,000 respuestas oficiales por empresa y ciclo cuando Meta habilite los canales. El modelo de IA se paga por separado. Las instalaciones nuevas mantienen los cobros cerrados por defecto.
 - [Diagnóstico opcional de errores](docs/diagnostico.md) de la web y el servidor en Sentry y PostHog.
 - Docker sin root, SQLite persistente, credenciales y registros originales cifrados, pruebas y CI.
 
@@ -24,7 +24,7 @@ La portada se genera en `src/home.ts` y las páginas en `src/website.ts`. El CSS
 
 Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en `support_requests`. No crea cuentas ni envía correos. Con el registro abierto, la llamada dirige a la prueba de siete días. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
 
-El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. **Mensajes** incluye los canales empresariales, las respuestas manuales y las plantillas de servicio. En **Mi cuenta** se ven las solicitudes de envío, el estado del acceso y los ajustes de seguridad. La consola del operador en `/operator` sigue usando su propia autenticación.
+El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. **Mensajes** incluye los canales empresariales, las respuestas manuales y las plantillas de servicio. En **Mi cuenta** puedes consultar el saldo y los ajustes de seguridad, elegir cuántas instancias contratar, gestionar pagos y cancelar la renovación. La consola del operador en `/operator` sigue usando su propia autenticación.
 
 ## Ejecutar en tu servidor
 

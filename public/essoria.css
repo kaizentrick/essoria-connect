@@ -1703,3 +1703,184 @@ dialog .app-form {
     letter-spacing: -0.035em;
   }
 }
+
+/* Account billing */
+.billing-tally,
+.billing-total,
+.billing-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.billing-tally b {
+  font-size: 1.15rem;
+  letter-spacing: -0.04em;
+  font-weight: 560;
+}
+.billing-choice label,
+.billing-total output {
+  color: var(--ink);
+  font-size: 1.08rem;
+  font-weight: 570;
+  letter-spacing: -0.028em;
+}
+.billing-total output {
+  font-size: 1.6rem;
+  line-height: 1.3;
+  letter-spacing: -0.045em;
+}
+.billing-usage,
+.billing-total,
+.official-balance,
+.quantity-picker {
+  font-variant-numeric: tabular-nums;
+}
+.billing-choice p,
+.billing-overview .plan-info,
+.official-balance p {
+  font-size: 0.9rem;
+  color: var(--secondary);
+  line-height: 1.52;
+}
+.billing-overview .plan-info a {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.billing-overview > .plan-info {
+  margin-top: 12px;
+}
+.billing-form {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 20px 0 0;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.billing-choice,
+.billing-total {
+  width: 100%;
+}
+.billing-total {
+  padding: 10px 0 13px;
+  margin: 5px 0 2px;
+  border-bottom: 1px solid var(--line);
+}
+.quantity-picker {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #cbd9da;
+  box-shadow: var(--soft-shadow);
+  border-radius: 13px;
+}
+.quantity-picker input,
+.quantity-picker button {
+  box-shadow: none;
+  border-radius: 11px;
+  text-align: center;
+  color: var(--ink);
+  min-height: 44px;
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+.quantity-picker input {
+  width: 64px;
+  font-size: 1.05rem;
+  font-weight: 560;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.quantity-picker input::-webkit-inner-spin-button,
+.quantity-picker input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.quantity-picker button {
+  width: 44px;
+  font-size: 1.22rem;
+  font-weight: 460;
+}
+.quantity-picker button:not(:disabled):hover {
+  transform: none;
+  background: var(--tint);
+}
+.billing-form #checkout {
+  margin-top: 8px;
+}
+.billing-overview .control-row {
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.official-balance {
+  margin: 16px 0 0;
+  padding: 16px 0 2px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 14px;
+  align-items: center;
+}
+.official-balance #usage-meter {
+  grid-column: 1/-1;
+  margin: 5px 0 4px;
+}
+.official-balance h3,
+.official-balance strong {
+  font-size: 0.97rem;
+  font-weight: 560;
+}
+.official-balance small {
+  display: inline;
+  color: var(--secondary);
+}
+.official-balance p {
+  grid-column: 1/-1;
+}
+.billing-overview .quota-notice {
+  color: #875212;
+  margin-top: 8px;
+}
+.billing-feedback:not(:empty) {
+  background: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-top: 16px;
+  padding: 13px 16px;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+@media (max-width: 580px) {
+  .billing-tally {
+    gap: 0 12px;
+    margin-bottom: 8px;
+  }
+  .billing-choice {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .billing-form #checkout,
+  .billing-overview .control-row button {
+    width: 100%;
+  }
+  .official-balance {
+    grid-template-columns: 1fr;
+  }
+  .billing-total output {
+    font-size: 1.4rem;
+  }
+  .quantity-picker {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .quantity-picker input {
+    flex: 1;
+  }
+  .quantity-picker button {
+    width: 54px;
+  }
+}

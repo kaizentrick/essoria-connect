@@ -1,33 +1,58 @@
 # Facturación de Essoria
 
-La integración está cerrada por defecto. No se cobra desde un botón de prueba ni al volver de Stripe. La propuesta comercial es USD 10 por mes: un número, cinco claves de agente y 1.000 solicitudes únicas de envío por mes UTC. Se cuentan solicitudes admitidas, incluidas las de resultado incierto; reusar el mismo requestId no suma otra operación. Lecturas e IA externa no se facturan por Essoria en este plan.
+La empresa contrata una sola suscripción mensual. El precio final se muestra en dólares estadounidenses. La primera instancia cuesta USD 10 y cada adicional USD 7.50. Las instalaciones nuevas arrancan con los cobros cerrados.
 
-## Configuración propia
+| Instancias QR | Mensualidad |
+| ---: | ---: |
+| 1 | USD 10 |
+| 2 | USD 17.50 |
+| 3 | USD 25 |
+| 5 | USD 40 |
+| 10 | USD 77.50 |
 
-Crea la marca en una cuenta Stripe separada, con dominio y datos públicos de Essoria. No uses claves, clientes ni precios de otro producto. El código verifica el ID de cuenta, `business_profile.url` de essoria.app y un precio activo USD 1000 centavos/mes. En modo real exige también `charges_enabled`.
+## Acceso y consumo
 
-Configura fuera de Git:
+- La prueba comienza al crear la cuenta. Dura siete días, sin tarjeta ni renovación automática. Incluye una instancia QR y 100 solicitudes de envío en total entre los canales disponibles.
+- La primera compra requiere confirmación en Stripe Checkout. Al activarse el pago termina la prueba y comienza el período mensual de la empresa.
+- Cada instancia admite un número QR. En el plan pagado no hay tope mensual de envíos QR. Durante la prueba y en el plan pagado, el intervalo mínimo es de 3 segundos y el máximo es de 120 solicitudes en una hora móvil por número. Texto y archivos comparten el ritmo. Un envío rechazado por frecuencia no se pone en cola. La vinculación QR es no oficial, puede sufrir restricciones y no admite campañas masivas.
+- Hasta cinco conexiones de agente por empresa. Una conexión puede acceder a varios números seleccionados. Volver a autorizar el mismo cliente sustituye su autorización anterior.
+- Cuando el operador y Meta habiliten los canales oficiales, se podrán vincular los activos autorizados sin ocupar plazas QR. WhatsApp Business Platform, Instagram y Messenger comparten 5,000 respuestas por empresa y ciclo pagado, aunque cambie la cantidad de instancias. Se exige una conversación entrante y una ventana de respuesta vigente. La revisión de Meta conserva su propio control de acceso.
+- Cuentan las solicitudes únicas admitidas por Essoria, incluso las de resultado incierto. Una lectura, recepción, validación fallida o repetición de la misma solicitud no consume una segunda unidad. Al agotar el saldo se pausa el envío correspondiente sin recargos. Ante un resultado incierto, revisa el estado antes de reintentar. Los servicios externos de IA y mensajería oficial pueden tener sus propias tarifas.
+- Eliminar un número libera espacio para otro y conserva el consumo acumulado. Para reducir la suscripción hay que retirar primero las instancias sobrantes y luego confirmar la cantidad en Stripe. Stripe calcula el ajuste proporcional y puede aplicar un saldo a favor a las próximas facturas. Cancelar la renovación conserva el acceso hasta el fin del período pagado. Eliminar la cuenta cancela inmediatamente la suscripción antes de borrar sus datos locales.
+- Al vencer el acceso se pausan las sesiones QR sin cerrar la sesión en el teléfono. El servicio respeta las pausas manuales. Los propietarios ya autorizados conservan su acceso permanente y el medidor histórico independiente.
 
-- `ESSORIA_STRIPE_ACCOUNT_ID`, `ESSORIA_STRIPE_PRICE_ID`.
-- `ESSORIA_STRIPE_SECRET_KEY`, `ESSORIA_STRIPE_WEBHOOK_SECRET` mediante el gestor privado de secretos del despliegue. Prefiere una clave restringida (`rk_`) con los permisos necesarios para esta aplicación.
-- `ESSORIA_COMMERCIAL_READY=true` únicamente después de aceptar teléfonos reales, validar el flujo de prueba completo y activar la marca en Stripe. Mantén el flag falso mientras falte algo.
+## Configuración en el servidor
 
-Con Docker Compose puedes suministrar esas variables desde un archivo privado
-fuera del checkout: `docker compose --env-file /ruta/privada/essoria.env up -d --build`.
-El archivo de ejemplo no contiene secretos; los valores vacíos mantienen cerrados los cobros.
+Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, el dominio HTTPS de la marca, el estado del producto y el precio. En producción comprueba que Stripe permita cobros y depósitos. Mantén los secretos en la configuración privada del servidor, fuera de Git, del navegador y de los registros.
 
-Para un autoalojamiento de otra marca, cambia de forma explícita la verificación de marca y precio en `src/billing.ts`; no retires silenciosamente esos controles en una instalación compartida.
+| Variable | Función |
+| --- | --- |
+| `ESSORIA_STRIPE_ACCOUNT_ID` | Identidad de la cuenta de Essoria del modo elegido |
+| `ESSORIA_STRIPE_PRICE_ID` | Precio mensual graduado en USD para **Essoria Inicio** |
+| `ESSORIA_STRIPE_PORTAL_ID` | Portal de gestión, facturas, método de pago y cancelación a fin de período |
+| `ESSORIA_STRIPE_CHANGES_ID` | Configuración separada para revisar y confirmar cambios de cantidad |
+| `ESSORIA_STRIPE_SECRET_KEY` | Clave restringida del servidor para la misma cuenta |
+| `ESSORIA_STRIPE_WEBHOOK_SECRET` | Firma del destino correspondiente a la misma cuenta y modo |
+| `ESSORIA_COMMERCIAL_READY` | Permitir compras y cambios de cantidad únicamente con `true` |
+| `ESSORIA_SIGNUP_OPEN` | Abrir el registro de nuevos clientes de forma independiente |
 
-Endpoint: `POST /api/billing/webhook`. Suscribe Checkout completed/async payment succeeded, customer.subscription created/updated/deleted, invoice paid/payment_failed/payment_action_required, charge.dispute created/closed, charge.refunded y radar.early_fraud_warning.created. La firma se verifica sobre el cuerpo original; no actives un parser JSON delante de esta ruta.
+La clave de la aplicación necesita escribir clientes, sesiones de Checkout, suscripciones y portal. Requiere leer la cuenta, productos, precios, facturas y pagos de factura, cargos y Payment Intents. No necesita emitir reembolsos, editar datos bancarios ni iniciar transferencias. Limita el modo de pruebas a una instalación de loopback con datos aislados.
 
-Se relee la suscripción actual para tolerar eventos atrasados. Solo una factura pagada o un período trialing vigente concede acceso de Stripe. Los eventos son idempotentes; los de una suscripción antigua no reemplazan una posterior. Una disputa, reembolso total o alerta de fraude accionable mantiene un bloqueo persistente, incluso durante la prueba o si llega otra notificación de factura. Una disputa ganada levanta su bloqueo; una alerta de fraude requiere revisión del operador. No se ejecuta ningún reembolso automático.
+En el catálogo de producción usa `brand=essoria` en el producto. Configura precio recurrente mensual por licencia, sin prueba adicional en Stripe. En el primer tramo hasta una unidad se aplican 1,000 centavos y desde la segunda 750 centavos, sin partes fijas. Usa `billing_scheme=tiered` y `tiers_mode=graduated`. La aplicación desactiva la conversión de moneda y el cálculo automático de impuestos en Checkout. Comprueba el total antes de entregar el enlace. No se genera un CFDI en Essoria. La facturación fiscal y el tratamiento de impuestos se revisan por separado con el responsable de la empresa.
 
-Checkout usa claves idempotentes con parámetros estables. No fija `payment_method_types`; Stripe elige los métodos disponibles. La configuración de impuestos queda pendiente de los registros fiscales reales. No se activa Stripe Tax automáticamente. El portal permite al cliente gestionar su suscripción; la eliminación de cuenta cancela una suscripción existente antes de borrar datos locales.
+En el portal de gestión habilita el historial de facturas, los cambios de método de pago y la cancelación al final del período. En el portal de cambios permite solo modificar la cantidad del precio autorizado, con `proration_behavior=always_invoice`. Los enlaces de confirmación de cambio y cancelación usan la suscripción guardada para el cliente autenticado.
 
-## Aceptación antes de vender
+## Webhook y recuperación
 
-En la cuenta de prueba propia verifica alta de cliente, Checkout, webhook firmado, renovación, fallo, acción requerida, cancelación, eventos duplicados/desordenados, portal, devolución/disputa y eliminación. Las pruebas unitarias con respuestas sintéticas no prueban aceptación del proveedor. Verifica el webhook real recibido, no solo una redirección de Checkout.
+Registra `POST /api/billing/webhook` para eventos de la cuenta propia. La lista completa está en [billingEvents](../src/billing.ts). Selecciona los 18 eventos de Checkout, suscripción, factura, disputa, reembolso y alertas de fraude. Verifica que el destino use instantáneas de API v1 compatibles con la versión del SDK. Conserva los bytes originales hasta validar la firma. Usa destinos separados para las pruebas y la producción.
 
-Completa verificación legal/fiscal, marca pública, soporte y cuenta bancaria desde el Dashboard. No inventes datos ni copies automáticamente los bancarios de otra marca. Copia el producto de prueba a la cuenta activa y sustituye IDs/claves para ese modo; nunca mezcles objetos de sandbox y modo real.
+1. Una sesión abierta para la misma cantidad se reutiliza con claves idempotentes. Si cambia el pedido, primero se cierra la sesión anterior. Una sesión de prueba o el retorno del navegador por sí solos no conceden acceso.
+2. Cada evento se procesa una vez y la aplicación relee la suscripción en Stripe. Se verifican cliente, empresa, modo, producto facturado, cantidad y factura pagada. Un aumento impagado no otorga más capacidad ni borra un plazo que ya fue cubierto.
+3. Un reembolso total, disputa o alerta de fraude accionable deja un bloqueo persistente. Una disputa resuelta a favor del comercio libera su propio bloqueo. Revisa los demás casos en el Dashboard. Essoria no emite reembolsos automáticos.
+4. Ante una incidencia, cierra nuevas ventas con `ESSORIA_COMMERCIAL_READY=false` y conserva la configuración de la cuenta y del webhook. Los clientes existentes aún pueden gestionar su pago y cancelar. Revisa entregas fallidas en Stripe y reenvía el evento original tras corregir la causa. La acción **Actualizar estado** en Mi cuenta permite volver a consultar al proveedor.
 
-Referencias: [cuentas independientes](https://docs.stripe.com/get-started/account/multiple-accounts), [Checkout suscripciones](https://docs.stripe.com/payments/checkout/build-subscriptions), [webhooks](https://docs.stripe.com/billing/subscriptions/webhooks).
+## Comprobaciones de una publicación
+
+Ejecuta `npm test`, `npm run check` y `npm run audit:runtime`. Comprueba en Sandbox el alta, las cantidades, los reintentos, una autenticación pendiente, rechazo, cambio de cantidad, prorrateo, renovación, cancelación, reembolso, disputa y eliminación. Verifica la entrega firmada en el destino de producción por separado. Una prueba con tarjetas ficticias nunca demuestra liquidación bancaria real.
+
+Consulta las guías de [precios graduados](https://docs.stripe.com/products-prices/pricing-models#tiers), [suscripciones con Checkout](https://docs.stripe.com/payments/checkout/build-subscriptions), [flujos del portal](https://docs.stripe.com/customer-management/portal-deep-links) y [eventos de cobro](https://docs.stripe.com/billing/subscriptions/webhooks).

@@ -4,7 +4,7 @@ import { Meta } from "./meta.js";
 import type { MetaConfig } from "./meta-graph.js";
 import { AgentEvents } from "./events.js";
 import { Wake, wakeSettings } from "./wake.js";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { Accounts, checkPassword } from "./accounts.js";
 import { opaque, type IdentityOptions } from "./identity.js";
 import express, { type Request, type Response } from "express";
@@ -15,7 +15,9 @@ import type { Access, Principal, Permission } from "./access.js";
 import type { Sessions } from "./sessions.js";
 import type { Tools } from "./mcp.js";
 import type { Config } from "./config.js";
-import { Billing } from "./billing.js";
+import Stripe from "stripe";
+import { Billing, InvalidWebhook } from "./billing.js";
+import { plan, maxQuantity, isSubscriptionOpen } from "./plan.js";
 
 export type PortalOptions = IdentityOptions & {
   meta?: MetaConfig;
@@ -27,6 +29,8 @@ export type PortalOptions = IdentityOptions & {
   stripeWebhook?: string;
   stripePrice?: string;
   stripeAccount?: string;
+  stripePortal?: string;
+  stripeChanges?: string;
 };
 export const portalOptions = (env = process.env): PortalOptions => ({
   signupOpen: env.ESSORIA_SIGNUP_OPEN === "true",
@@ -36,6 +40,8 @@ export const portalOptions = (env = process.env): PortalOptions => ({
   stripeWebhook: env.ESSORIA_STRIPE_WEBHOOK_SECRET,
   stripePrice: env.ESSORIA_STRIPE_PRICE_ID,
   stripeAccount: env.ESSORIA_STRIPE_ACCOUNT_ID,
+  stripePortal: env.ESSORIA_STRIPE_PORTAL_ID,
+  stripeChanges: env.ESSORIA_STRIPE_CHANGES_ID,
 });
 export class Portal {
   readonly router = express.Router();
@@ -60,6 +66,12 @@ export class Portal {
   CREATE TABLE IF NOT EXISTS billing_events(id TEXT PRIMARY KEY,processed INTEGER);
   CREATE TABLE IF NOT EXISTS billing_holds(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,subscription TEXT,reason TEXT,created INTEGER);
   CREATE TABLE IF NOT EXISTS billing_checkouts(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT,created INTEGER);
+  CREATE TABLE IF NOT EXISTS billing_attempts(id TEXT PRIMARY KEY,user_id TEXT UNIQUE NOT NULL REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),price TEXT NOT NULL,session TEXT UNIQUE,created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS qr_pacing(user_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,number_key TEXT NOT NULL,stamp INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS qr_pacing_recent ON qr_pacing(user_id,number_key,stamp);
+  CREATE INDEX IF NOT EXISTS qr_pacing_expiry ON qr_pacing(stamp);
+  CREATE TABLE IF NOT EXISTS billing_usage(user_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,cycle TEXT NOT NULL,requests INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,cycle));
+  CREATE TABLE IF NOT EXISTS billing_resolutions(dispute TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE);
   CREATE TABLE IF NOT EXISTS send_usage(account TEXT REFERENCES accounts(id) ON DELETE CASCADE,request_id TEXT,month TEXT,created INTEGER,PRIMARY KEY(account,request_id));
   CREATE TABLE IF NOT EXISTS removed_number_usage(customer TEXT REFERENCES customers(id) ON DELETE CASCADE,month TEXT,requests INTEGER NOT NULL,PRIMARY KEY(customer,month));
   CREATE TABLE IF NOT EXISTS support_requests(id TEXT PRIMARY KEY,email TEXT,message TEXT,created INTEGER);`);
@@ -73,9 +85,42 @@ export class Portal {
       store.db.exec(
         "ALTER TABLE customers ADD COLUMN owner_access INTEGER NOT NULL DEFAULT 0 CHECK(owner_access IN (0,1))",
       );
+    store.transaction(() => {
+      const fields = store.db.prepare("PRAGMA table_info(customers)").all();
+      for (const field of ["paid_from", "billing_quantity", "cancel_at"])
+        if (!fields.some((c) => c.name === field))
+          store.db.exec(
+            "ALTER TABLE customers ADD COLUMN " +
+              field +
+              " INTEGER NOT NULL DEFAULT 0",
+          );
+      // Migrate existing trial usage once. Do not modify the immutable per-request ledger.
+      if (!store.get("meta", "", "trial-meter-v1")) {
+        const hasInbox = store.db
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta_messages'",
+          )
+          .get();
+        store.db
+          .exec(`INSERT OR IGNORE INTO billing_usage(user_id,cycle,requests)
+          SELECT c.id,'trial',
+           (SELECT COUNT(*) FROM send_usage s WHERE s.account=c.account OR s.account IN
+            (SELECT account FROM company_numbers n WHERE n.customer=c.id)) +
+           ${hasInbox ? "(SELECT COUNT(*) FROM meta_messages m WHERE m.customer=c.id AND m.outgoing=1) +" : ""}
+           COALESCE((SELECT SUM(requests) FROM removed_number_usage r WHERE r.customer=c.id),0)
+          FROM customers c WHERE c.owner_access=0 AND c.stripe_subscription IS NULL`);
+        store.put("meta", "", "trial-meter-v1", true);
+      }
+    });
     this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
+    sessions.canRun = (id) => {
+      const u = this.customerForAccount(id);
+      return !u || this.authorizedFor(u, [id]);
+    };
     sessions.onIncoming = (a, m, n) => {
+      const u = this.customerForAccount(a);
+      if (u && !this.authorizedFor(u, [a])) return;
       this.wake.enqueue(a, m, n);
       this.events.enqueue(a, m, n);
     };
@@ -111,6 +156,14 @@ export class Portal {
         try {
           await fn(req, res);
         } catch (e) {
+          if (e instanceof Stripe.errors.StripeError) {
+            options.diagnostics?.failure("portal", "Provider");
+            res.status(503).json({
+              error:
+                "No pudimos confirmar el estado con Stripe. Actualiza tu cuenta antes de volver a intentarlo.",
+            });
+            return;
+          }
           const kind = e instanceof GraphError ? "Provider" : unexpected(e);
           if (kind) options.diagnostics?.request(req, e, kind);
           res.status((e as any)?.status ?? 400).json({
@@ -130,8 +183,15 @@ export class Portal {
         try {
           await this.billing.webhook(req);
           res.json({ received: true });
-        } catch {
-          res.status(400).json({ error: "Webhook no válido o no configurado" });
+        } catch (error) {
+          if (error instanceof InvalidWebhook)
+            res
+              .status(400)
+              .json({ error: "Webhook no válido o no configurado" });
+          else {
+            options.diagnostics?.failure("webhook", "Provider");
+            res.status(503).json({ error: "No pudimos conciliar el evento." });
+          }
         }
       },
     );
@@ -206,6 +266,13 @@ export class Portal {
       const u = this.user(req);
       const label = z.string().trim().min(1).max(64).parse(req.body.label);
       const account = store.transaction(() => {
+        if (!this.entitled(u))
+          throw new Error("Revisa tu plan para volver a conectar números.");
+        const seats = this.numberLimit(u);
+        if (seats !== null && this.numbers(u).length >= seats)
+          throw new Error(
+            "Ya usas todos los números de tu plan. Amplía tu suscripción desde Mi cuenta.",
+          );
         const a = store.createAccount("WA-" + randomUUID());
         store.updateAccount(a.id, { label });
         if (u.account)
@@ -244,7 +311,8 @@ export class Portal {
       const u = this.user(req),
         ownerAccess = u.owner_access === 1,
         plan = this.billing.publicState(),
-        monthlyLimit = ownerAccess ? null : plan.monthlySendRequests;
+        monthlyLimit = this.requestLimit(u),
+        numberLimit = this.numberLimit(u);
       res.json({
         identity: {
           googleEnabled: !!options.google,
@@ -271,18 +339,29 @@ export class Portal {
         })),
         billing: {
           ...plan,
+          metaAvailable: this.meta.allowed(u),
           ...(ownerAccess && {
             ownerAccess: true,
             enabled: false,
             reason: null,
             monthlySendRequests: null,
           }),
+          numberLimit,
+          paid: !ownerAccess && this.isPaid(u),
+          qrUsed: this.isPaid(u) ? this.cycleUsage(u, "qr/") : undefined,
+          trial:
+            !ownerAccess &&
+            !u.paid_from &&
+            (u.trial_until > Date.now() ||
+              u.billing_state === "trialing" ||
+              u.billing_state === "beta"),
+          quantity: u.billing_quantity,
+          cancelAt: u.cancel_at,
+          paidFrom: u.paid_from,
           state: u.billing_state,
           accessActive: this.entitled(u),
           paidUntil: u.paid_until,
-          subscribed:
-            !!u.stripe_subscription &&
-            !["canceled", "incomplete_expired"].includes(u.billing_state),
+          subscribed: isSubscriptionOpen(u),
           hasCustomer: !!u.stripe_customer,
         },
         usage: { requests: this.companyUsage(u), monthlyLimit },
@@ -352,11 +431,33 @@ export class Portal {
     route("post", "/api/app/checkout", async (req, res) => {
       const u = this.user(req);
       this.rate(req, "checkout", 10, 3600000);
-      res.json({ url: await this.billing.checkout(u) });
+      const { quantity } = z
+        .object({
+          quantity: z.number().int().min(1).max(maxQuantity).default(1),
+        })
+        .strict()
+        .parse(req.body);
+      res.json({ url: await this.billing.checkout(u, quantity) });
     });
-    route("post", "/api/app/billing/portal", async (req, res) =>
-      res.json({ url: await this.billing.customerPortal(this.user(req)) }),
-    );
+    route("post", "/api/app/billing/portal", async (req, res) => {
+      const u = this.user(req);
+      this.count("billing-portal:" + u.id, 15, 60000);
+      const { quantity, cancel } = z
+        .object({
+          quantity: z.number().int().min(1).max(maxQuantity).optional(),
+          cancel: z.literal(true).optional(),
+        })
+        .strict()
+        .refine((action) => !(action.cancel && action.quantity !== undefined))
+        .parse(req.body);
+      res.json({ url: await this.billing.customerPortal(u, quantity, cancel) });
+    });
+    route("post", "/api/app/billing/refresh", async (req, res) => {
+      const u = this.user(req);
+      this.count("billing-refresh:" + u.id, 12, 60000);
+      await this.billing.refresh(u);
+      res.json({ ok: true });
+    });
     route("post", "/api/app/delete", async (req, res) => {
       const u = this.user(req),
         v = z
@@ -376,33 +477,37 @@ export class Portal {
       )
         throw new Error("Vuelve a entrar para confirmar la eliminación.");
       await this.billing.cancelForDeletion(u);
-      await this.meta.unsubscribeAccount(u.id);
-      let checkPhone = false;
-      let unlinkRequested = false;
-      for (;;) {
-        const current = store.db
-          .prepare("SELECT account FROM customers WHERE id=?")
-          .get(u.id);
-        if (!current?.account) break;
-        const unlink = await this.removeNumber(u.id, String(current.account));
-        if (unlink === "check_phone") checkPhone = true;
-        if (unlink === "requested") unlinkRequested = true;
+      try {
+        await this.meta.unsubscribeAccount(u.id);
+        let checkPhone = false;
+        let unlinkRequested = false;
+        for (;;) {
+          const current = store.db
+            .prepare("SELECT account FROM customers WHERE id=?")
+            .get(u.id);
+          if (!current?.account) break;
+          const unlink = await this.removeNumber(u.id, String(current.account));
+          if (unlink === "check_phone") checkPhone = true;
+          if (unlink === "requested") unlinkRequested = true;
+        }
+        store.transaction(() => {
+          this.meta.forgetAccount(u.id);
+          this.accounts.invalidate(u.email, true);
+          store.db.prepare("DELETE FROM customers WHERE id=?").run(u.id);
+        });
+        res.clearCookie("essoria_session", { path: "/" });
+        res.json({
+          deleted: true,
+          remoteUnlinked: unlinkRequested && !checkPhone,
+          message: checkPhone
+            ? "Cuenta eliminada. Revisa los dispositivos vinculados en WhatsApp y retira los de Essoria que sigan en la lista."
+            : unlinkRequested
+              ? "Cuenta eliminada. Se solicitó la desvinculación a WhatsApp."
+              : "Cuenta eliminada.",
+        });
+      } finally {
+        this.billing.finishDeletion(u.id);
       }
-      store.transaction(() => {
-        this.meta.forgetAccount(u.id);
-        this.accounts.invalidate(u.email, true);
-        store.db.prepare("DELETE FROM customers WHERE id=?").run(u.id);
-      });
-      res.clearCookie("essoria_session", { path: "/" });
-      res.json({
-        deleted: true,
-        remoteUnlinked: unlinkRequested && !checkPhone,
-        message: checkPhone
-          ? "Cuenta eliminada. Revisa los dispositivos vinculados en WhatsApp y retira los de Essoria que sigan en la lista."
-          : unlinkRequested
-            ? "Cuenta eliminada. Se solicitó la desvinculación a WhatsApp."
-            : "Cuenta eliminada.",
-      });
     });
   }
   private cookie(req: Request): string | undefined {
@@ -581,7 +686,17 @@ export class Portal {
       if (legacy) return;
       const customer = this.customerForAccount(p.accountId!);
       if (!customer) return;
-      for (const group of this.agentGroups(customer)) {
+      if (!this.authorizedFor(customer, p.accountIds!))
+        throw new Error("Revisa la facturación de los números seleccionados.");
+      const groups = this.agentGroups(customer);
+      if (
+        customer.owner_access !== 1 &&
+        new Set(groups.map((g) => g.connection ?? g.id)).size > plan.maxAgents
+      )
+        throw new Error(
+          "Ya tienes cinco conexiones de agente. Revoca una para conectar otra.",
+        );
+      for (const group of groups) {
         if (group.connection !== info.connection) continue;
         for (const other of group.members) {
           if (other === id) continue;
@@ -608,11 +723,26 @@ export class Portal {
     name: string,
     days = 30,
     pending = false,
+    connection?: string,
   ) {
     const u = this.user(req),
       owned = this.numbers(u);
     if (!ids.length || ids.some((id) => !owned.some((a) => a.id === id)))
       throw new Error("Selecciona números de tu empresa");
+    if (!this.authorizedFor(u, ids))
+      throw new Error("Revisa la facturación de los números seleccionados.");
+    if ((!pending || connection) && u.owner_access !== 1) {
+      const existing = new Set(
+        this.agentGroups(u).map((agent) => agent.connection ?? agent.id),
+      );
+      if (existing.size >= plan.maxAgents && !existing.has(connection ?? ""))
+        throw Object.assign(
+          new Error(
+            "Ya tienes cinco conexiones de agente. Revoca una para conectar otra.",
+          ),
+          { code: "agent_limit" },
+        );
+    }
     const issued = this.access.issue(
       ids[0]!,
       ["read", "send"],
@@ -666,14 +796,26 @@ export class Portal {
   guard(name: string, p: Principal): void {
     if (p.role === "owner" || !p.accountId) return;
     const u = this.customerForAccount(p.accountId);
-    if (!u) return;
-    if (/message_send|media_send|pairing_start/.test(name)) {
-      if (!this.entitled(u))
-        throw new Error(
-          "El acceso de prueba terminó. Revisa la facturación antes de continuar.",
-        );
-      if (u.owner_access !== 1) this.count(p.accountId + ":" + name, 20, 60000);
-    }
+    if (!u || u.owner_access === 1) return;
+    if (
+      !/^whatsapp_(account_(?:list|status|disconnect|logout)|profile_get|message_status)$/.test(
+        name,
+      ) &&
+      !this.authorizedFor(u, p.accountIds ?? [p.accountId])
+    )
+      throw new Error(
+        "El acceso está pausado. Revisa los números de tu plan y la facturación antes de continuar.",
+      );
+    if (/message_send|media_send|pairing_start/.test(name))
+      this.count(p.accountId + ":" + name, 20, 60000);
+  }
+  private isPaid(u: any) {
+    return (
+      u.billing_quantity > 0 &&
+      u.paid_from > 0 &&
+      u.paid_until > Date.now() &&
+      ["active", "past_due", "awaiting_payment"].includes(u.billing_state)
+    );
   }
   entitled(u: any): boolean {
     if (u.owner_access === 1) return true;
@@ -686,25 +828,57 @@ export class Portal {
     )
       return false;
     return (
+      this.isPaid(u) ||
       u.trial_until > Date.now() ||
-      (["active", "trialing"].includes(u.billing_state) &&
-        u.paid_until > Date.now())
+      (u.billing_state === "trialing" && u.paid_until > Date.now())
     );
   }
+  numberLimit(u: any): number | null {
+    if (u.owner_access === 1) return null;
+    if (!this.entitled(u)) return 0;
+    return this.isPaid(u) ? u.billing_quantity : plan.trialNumbers;
+  }
+  private authorizedFor(u: any, ids: string[]): boolean {
+    const cap = this.numberLimit(u);
+    if (cap === null) return true;
+    if (!cap) return false;
+    const permitted = new Set(
+      this.numbers(u)
+        .slice(0, cap)
+        .map((a) => a.id),
+    );
+    return ids.every((id) => permitted.has(id));
+  }
+  requestLimit(u: any): number | null {
+    if (u.owner_access === 1) return null;
+    if (!this.entitled(u)) return 0;
+    return this.isPaid(u) ? plan.officialSendRequests : plan.trialSendRequests;
+  }
+  private usageCycle(u: any) {
+    return u.paid_from && u.stripe_subscription
+      ? u.stripe_subscription + "/" + u.paid_from
+      : "trial";
+  }
   usage(account: string): number {
-    const now = new Date(),
-      start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
     return Number(
-      (
-        this.store.db
-          .prepare(
-            "SELECT count(*) AS n FROM send_usage WHERE account=? AND month=?",
-          )
-          .get(account, new Date(start).toISOString().slice(0, 7)) as any
-      ).n,
+      this.store.db
+        .prepare(
+          "SELECT count(*) AS n FROM send_usage WHERE account=? AND month=?",
+        )
+        .get(account, new Date().toISOString().slice(0, 7))!.n,
+    );
+  }
+  private cycleUsage(u: any, prefix = "") {
+    return Number(
+      this.store.db
+        .prepare(
+          "SELECT requests FROM billing_usage WHERE user_id=? AND cycle=?",
+        )
+        .get(u.id, prefix + this.usageCycle(u))?.requests ?? 0,
     );
   }
   companyUsage(u: any): number {
+    if (u.owner_access !== 1) return this.cycleUsage(u);
     const archived = this.store.db
       .prepare(
         "SELECT requests FROM removed_number_usage WHERE customer=? AND month=?",
@@ -719,28 +893,93 @@ export class Portal {
     const u = this.customerForAccount(account);
     if (!u) return;
     this.store.transaction(() => {
-      if (!this.entitled(u))
+      const db = this.store.db;
+      if (!this.authorizedFor(u, [account]))
         throw new Error("La cuenta no tiene acceso activo.");
       if (
-        this.store.db
+        db
           .prepare(
             "SELECT request_id FROM send_usage WHERE account=? AND request_id=?",
           )
           .get(account, requestId)
       )
         return;
-      if (u.owner_access !== 1 && this.companyUsage(u) >= 1000)
-        throw new Error(
-          "La cuenta alcanzó 1000 solicitudes de envío este mes.",
-        );
-      this.store.db
-        .prepare("INSERT INTO send_usage VALUES(?,?,?,?)")
-        .run(
-          account,
-          requestId,
-          new Date().toISOString().slice(0, 7),
-          Date.now(),
-        );
+      if (u.owner_access !== 1) {
+        this.reservePace(u, account);
+        if (this.isPaid(u)) this.bump(u, "qr/");
+        else this.reserveReply(u);
+      }
+      db.prepare("INSERT INTO send_usage VALUES(?,?,?,?)").run(
+        account,
+        requestId,
+        new Date().toISOString().slice(0, 7),
+        Date.now(),
+      );
     });
+  }
+  private bump(u: any, prefix = "") {
+    this.store.db
+      .prepare(
+        `INSERT INTO billing_usage VALUES(?,?,1)
+      ON CONFLICT(user_id,cycle) DO UPDATE SET requests=requests+1`,
+      )
+      .run(u.id, prefix + this.usageCycle(u));
+  }
+  // Called in the same transaction that accepts the unique QR/Meta operation.
+  // Authorized review passes share the trial allowance, never the owner's.
+  reserveReply(u: any) {
+    if (u.owner_access === 1) return;
+    const paid = this.isPaid(u);
+    const limit = paid ? plan.officialSendRequests : plan.trialSendRequests;
+    if (this.companyUsage(u) >= limit)
+      throw Object.assign(
+        new Error(
+          paid
+            ? "Alcanzaste las " +
+                limit +
+                " respuestas de los canales oficiales de este período. Puedes seguir recibiendo mensajes."
+            : "Agotaste las " +
+                limit +
+                " solicitudes de prueba compartidas entre tus canales.",
+        ),
+        { status: 429 },
+      );
+    this.bump(u);
+  }
+  private reservePace(u: any, account: string) {
+    const now = Date.now(),
+      cutoff = now - 3600000,
+      db = this.store.db;
+    // Use the linked phone, without the device suffix. Removing a slot or
+    // restarting the process does not reset its rolling limit.
+    const phone =
+      this.store.account(account).selfJid?.replace(/:\d+@/, "@") || account;
+    const key = createHmac("sha256", this.config.masterKey)
+      .update("qr-pacing:" + phone)
+      .digest("hex");
+    db.prepare("DELETE FROM qr_pacing WHERE stamp<=?").run(cutoff);
+    const recent = db
+      .prepare(
+        "SELECT MAX(stamp) last,MIN(stamp) first,COUNT(*) n FROM qr_pacing WHERE user_id=? AND number_key=?",
+      )
+      .get(u.id, key)!;
+    const next = Math.max(
+      recent.last === null
+        ? 0
+        : Number(recent.last) + plan.qrIntervalSeconds * 1000,
+      Number(recent.n) >= plan.qrHourlyRequests
+        ? Number(recent.first) + 3600000
+        : 0,
+    );
+    if (next > now)
+      throw Object.assign(
+        new Error(
+          "Envío pausado para este número. Espera " +
+            Math.ceil((next - now) / 1000) +
+            " s. El mensaje no se envió ni quedó en cola.",
+        ),
+        { status: 429 },
+      );
+    db.prepare("INSERT INTO qr_pacing VALUES(?,?,?)").run(u.id, key, now);
   }
 }

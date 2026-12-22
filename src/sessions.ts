@@ -54,14 +54,39 @@ export class Sessions {
     message: StoredMessage,
     newChat: boolean,
   ) => void;
+  canRun?: (id: string) => boolean;
   async resume(): Promise<void> {
-    for (const a of this.store.accounts())
-      if (a.autoStart) await this.start(a.id).catch(() => {});
+    await this.reconcileAccess(true, true);
+  }
+  // Pause idle sockets without logging the phone out. Remember only already
+  // linked sessions that opted into autostart. A manual pause always wins.
+  async reconcileAccess(allowResume: boolean, startup = false): Promise<void> {
+    for (const { id } of this.store.accounts()) {
+      if (this.stopped) return;
+      if (
+        this.removing.has(id) ||
+        this.starting.has(id) ||
+        this.sendQueues.has(id)
+      )
+        continue;
+      const row = this.store.db
+        .prepare("SELECT state FROM accounts WHERE id=? AND autostart=1")
+        .get(id);
+      if (!row) continue;
+      if (this.canRun && !this.canRun(id)) {
+        if (row.state !== "paused")
+          await this.pause(id, this.hasLinkedSession(id));
+      } else if (allowResume && (startup || row.state === "paused")) {
+        await this.start(id).catch(() => {});
+      }
+    }
   }
   start(nameOrId: string): Promise<Account> {
     const account = this.store.account(nameOrId),
       pending = this.starting.get(account.id);
     this.checkRemoval(account.id);
+    if (this.canRun && !this.canRun(account.id))
+      return Promise.reject(new Error("La cuenta no tiene acceso activo."));
     if (pending) return pending;
     const work = this.connect(account).finally(() =>
       this.starting.delete(account.id),
@@ -456,11 +481,14 @@ export class Sessions {
     return rt.socket;
   }
   async disconnect(id: string): Promise<Account> {
+    return this.pause(id, false);
+  }
+  private async pause(id: string, autoStart: boolean): Promise<Account> {
     const a = this.store.account(id),
       rt = this.active.get(a.id);
     this.active.delete(a.id);
     if (rt?.retry) clearTimeout(rt.retry);
-    this.store.updateAccount(a.id, { autoStart: false, state: "paused" });
+    this.store.updateAccount(a.id, { autoStart, state: "paused" });
     await rt?.socket?.close();
     return this.store.account(a.id);
   }

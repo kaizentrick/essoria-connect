@@ -4,6 +4,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { z } from "zod";
+import { plan } from "./plan.js";
 import type { Request, Response } from "express";
 import type { Portal } from "./portal.js";
 import { hash } from "./store.js";
@@ -420,8 +421,8 @@ export class Accounts {
       salt,
       a.id,
       now,
-      now + 7 * 86400000,
-      "2026-12-19",
+      now + plan.trialDays * 86400000,
+      "2026-12-22",
     );
     this.invalidate(email);
     this.portal.newSession(id, res);

@@ -1,3 +1,5 @@
+import { amountLabel, money, plan, maxQuantity } from "./plan.js";
+
 // The public website uses only the availability flags supplied by the server.
 export type Availability = {
   signupOpen: boolean;
@@ -224,15 +226,29 @@ const guide = `<section class="setup" id="como-funciona" aria-labelledby="setup-
     <p class="eyebrow">Cómo funciona</p><h2 id="setup-heading">De tu teléfono<br>a tu agente.</h2>
     <a class="text-link" href="/docs">Guía paso a paso ${icon("next")}</a>
   </div><ol class="steps">${steps.map(([title, text], i) => `<li data-enter><span>0${i + 1}</span><div><h3>${title}</h3><p>${text}</p></div></li>`).join("")}</ol></div></section>`;
-export function pricing(state: Availability) {
+export function pricing(state: Availability, calculator = false) {
   return `<section class="plan" aria-labelledby="plan-name">
     <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Essoria Inicio</h2></div>
-    <p class="amount"><strong>$10</strong> USD / mes</p>
-    <p>${state.paidPlan ? "Suscripción mensual por número." : "Precio de lanzamiento propuesto. Aún no se realizan cobros."}</p>
+    <p class="amount"><strong>$${plan.price / 100}</strong> USD / mes</p>
+    <p>Primera instancia. Cada adicional cuesta ${money(plan.extraPrice)} al mes.</p>
+    ${state.paidPlan ? "" : "<p>Precio propuesto. Aún no se realizan cobros.</p>"}
     ${startLink(state)}</div>
     <div class="plan-list">
-      <ul>${["1 número de WhatsApp", "Hasta 5 conexiones de agente", "1,000 solicitudes de envío al mes", "Lectura de mensajes sincronizados"].map((s) => `<li>${icon("check")}${s}</li>`).join("")}</ul>
-      <p>Usas tu propio agente. El consumo de IA se paga por separado.</p>
+      <ul>${["Un WhatsApp por QR en cada instancia", "Envíos por QR sin tope mensual", "Hasta 5 conexiones de agente por empresa", "Una sola suscripción para todos tus números"].map((s) => `<li>${icon("check")}${s}</li>`).join("")}</ul>
+      <p>Por número, deja ${plan.qrIntervalSeconds} segundos entre envíos y hasta ${plan.qrHourlyRequests} por hora. No se permiten campañas masivas. Tu agente de IA se paga por separado.</p>
+      ${
+        calculator
+          ? `<div class="plan-calculator" data-base="${plan.price}" data-extra="${plan.extraPrice}">
+        <label for="pricing-qty">Instancias</label>
+        <div class="plan-stepper">
+          <button type="button" aria-label="Quitar una instancia" data-delta="-1">−</button>
+          <input id="pricing-qty" inputmode="numeric" type="number" min="1" max="${maxQuantity}" value="5" step="1">
+          <button type="button" aria-label="Sumar una instancia" data-delta="1">+</button>
+        </div>
+        <output for="pricing-qty" id="estimate" aria-live="polite">${amountLabel(5)} al mes</output>
+      </div>`
+          : ""
+      }
     </div>
   </section>`;
 }
