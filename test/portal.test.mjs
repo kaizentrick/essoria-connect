@@ -1563,3 +1563,265 @@ test("a QR slot meters text and files together, charging only admitted sends, pe
   assert.equal(after.billing.qrUsed, 2);
   assert.deepEqual(after.usage, { requests: 0, monthlyLimit: 5000 });
 });
+
+const operatorGet = (
+  f,
+  path = "/api/operator/users",
+  token = f.service.config.adminToken,
+  headers = {},
+) =>
+  fetch(f.base + path, {
+    headers: { Authorization: "Bearer " + token, ...headers },
+  });
+
+test("only the direct operator credential can read the directory, never delegated grants or a customer session", async (t) => {
+  const f = await portalFixture(t);
+  const { cookie } = await f.register("registered@example.test");
+  const { store, access, oauth } = f.service;
+  store.db.exec("UPDATE customers SET owner_access=1");
+  const account = store.db
+    .prepare("SELECT account FROM customers")
+    .get().account;
+  const path = "/api/operator/users";
+  for (const response of [
+    await f.get(path),
+    await f.get(path, cookie),
+    await operatorGet(f, path, "invalid"),
+    await operatorGet(f, path, undefined, {
+      Origin: "https://elsewhere.example",
+    }),
+  ]) {
+    assert.ok([401, 403].includes(response.status));
+    assert.doesNotMatch(await response.text(), /registered@example/);
+  }
+  const delegated = access.issue(account, ["read", "send", "manage"]).token;
+  const verify = oauth.provider.verifyAccessToken.bind(oauth.provider);
+  oauth.provider.verifyAccessToken = async (token) =>
+    token === "delegated-owner"
+      ? {
+          principal: access.owner(),
+          resource: f.service.config.publicUrl + "/mcp",
+          scopes: ["whatsapp:read", "whatsapp:manage", "whatsapp:send"],
+        }
+      : verify(token);
+  for (const token of [delegated, "delegated-owner"]) {
+    const list = await operatorGet(f, "/api/tools/list", token);
+    assert.equal(list.status, 200);
+    assert.equal((await list.json()).operator, undefined);
+    assert.equal((await operatorGet(f, path, token)).status, 403);
+  }
+  const tools = await (await operatorGet(f, "/api/tools/list")).json();
+  assert.equal(tools.operator, true);
+  assert.ok(
+    tools.tools.every(
+      (name) => !name.includes("operator") && !name.includes("customer"),
+    ),
+  );
+  assert.equal((await f.post(path, {}, cookie)).status, 404);
+  const page = await f.get("/operator", cookie);
+  assert.doesNotMatch(await page.text(), /registered@example/);
+  const response = await operatorGet(f);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control"), /private, no-store/);
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal(
+    (await response.json()).users[0].email,
+    "registered@example.test",
+  );
+});
+
+test("operator reads the same usage and entitlement as customers, with only their installed phone numbers and no secrets", async (t) => {
+  const f = await portalFixture(t);
+  const { store, portal } = f.service,
+    db = store.db;
+  const trial = await f.register("trial@example.test", "Prueba"),
+    paid = await f.register("paid@example.test", "Empresa"),
+    owner = await f.register("owner@example.test", "Propietario"),
+    inactive = await f.register("inactive@example.test", "Sin acceso");
+  const me = async (a) => await (await f.get("/api/app/me", a.cookie)).json();
+  const a = await me(trial),
+    b = await me(paid),
+    c = await me(owner),
+    d = await me(inactive);
+  const end = Date.now() + 86400000,
+    start = Date.now() - 60000;
+  db.prepare(
+    "UPDATE customers SET stripe_customer='cus_private',stripe_subscription='sub_private',billing_state='active',billing_quantity=2,paid_from=?,paid_until=?,cancel_at=?,trial_until=0 WHERE id=?",
+  ).run(start, end, end, b.user.id);
+  db.prepare(
+    "UPDATE customers SET owner_access=1,trial_until=0 WHERE id=?",
+  ).run(c.user.id);
+  const extra = await (
+    await f.post("/api/app/numbers", { label: "Sucursal" }, paid.cookie)
+  ).json();
+  store.updateAccount(b.account.id, {
+    state: "open",
+    selfJid: "15550000017:5@s.whatsapp.net",
+    lastError: "hidden diagnostic",
+  });
+  store.updateAccount(extra.id, {
+    state: "paused",
+    selfJid: "15550000018@s.whatsapp.net",
+  });
+  store.put("auth", extra.id, "creds", {
+    me: { id: "15550000018:6@s.whatsapp.net" },
+    secret: "private-creds",
+  });
+  store.updateAccount(a.account.id, {
+    state: "logged_out",
+    selfJid: "15550000019@s.whatsapp.net",
+  });
+  store.createAccount("Unassigned");
+  const { assetKey } = await import("../dist/meta-graph.js");
+  for (const [kind, id, name, status] of [
+    ["whatsapp", "11", "Tienda · +1 555 000 0020", "CONNECTED"],
+    ["pages", "22", "private-page", null],
+  ]) {
+    const asset = {
+      kind,
+      id,
+      name,
+      status,
+      token: "private-token",
+      parent: "private-parent",
+      actor: "private-actor",
+      expires: end,
+    };
+    store.put("meta-channel", b.user.id, assetKey(asset), asset);
+  }
+  portal.reserveReply(portal.user({ headers: { cookie: trial.cookie } }));
+  portal.checkSend(b.account.id, "ignored-duplicate");
+  portal.checkSend(b.account.id, "ignored-duplicate");
+  portal.checkSend(extra.id, "second");
+  portal.reserveReply(portal.user({ headers: { cookie: paid.cookie } }));
+  portal.checkSend(c.account.id, "owner");
+  db.prepare("INSERT INTO removed_number_usage VALUES(?,?,?)").run(
+    c.user.id,
+    new Date().toISOString().slice(0, 7),
+    6,
+  );
+  const removed = await f.post(
+    "/api/app/numbers/delete",
+    { account: d.account.id, confirm: true },
+    inactive.cookie,
+  );
+  assert.equal(removed.status, 200);
+  db.prepare("UPDATE customers SET trial_until=0 WHERE id=?").run(d.user.id);
+  const before = db.prepare("SELECT total_changes() n").get().n;
+  const response = await operatorGet(f);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(db.prepare("SELECT total_changes() n").get().n, before);
+  assert.equal(result.users.length, 4);
+  assert.equal(result.next, null);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /15550000019|@s\.whatsapp|private-|hidden diagnostic|sub_private|cus_private|password|salt|oauth|Unassigned|request_id|stripe_|tokenHash|ignored-duplicate/,
+  );
+  for (const account of [trial, paid, owner, inactive]) {
+    const report = await me(account);
+    const entry = result.users.find((u) => u.email === report.user.email);
+    assert.ok(entry.created > 0);
+    assert.equal(entry.usage.requests, report.usage.requests);
+    assert.equal(entry.usage.monthlyLimit, report.usage.monthlyLimit);
+    for (const k of [
+      "subscribed",
+      "paid",
+      "state",
+      "quantity",
+      "cancelAt",
+      "paidUntil",
+      "paidFrom",
+      "accessActive",
+      "numberLimit",
+      "qrUsed",
+    ])
+      assert.equal(entry.billing[k], report.billing[k]);
+  }
+  const byName = (name) => result.users.find((u) => u.name === name);
+  assert.deepEqual(byName("Prueba").usage, {
+    cycle: "trial",
+    requests: 1,
+    monthlyLimit: 100,
+  });
+  assert.equal(byName("Prueba").numbers[0].phone, null);
+  assert.equal(byName("Prueba").numbers[0].linked, false);
+  const company = byName("Empresa");
+  assert.equal(company.billing.monthlyPrice, "USD 17.50");
+  assert.equal(company.billing.qrUsed, 2);
+  assert.deepEqual(company.usage, {
+    cycle: "subscription",
+    requests: 1,
+    monthlyLimit: 5000,
+  });
+  assert.deepEqual(company.numbers, [
+    {
+      primary: true,
+      label: null,
+      phone: "+15550000017",
+      linked: true,
+      state: "open",
+    },
+    {
+      primary: false,
+      label: "Sucursal",
+      phone: "+15550000018",
+      linked: true,
+      state: "paused",
+    },
+  ]);
+  assert.deepEqual(company.officialPhones, [
+    { name: "Tienda · +1 555 000 0020", state: "connected" },
+  ]);
+  assert.deepEqual(byName("Propietario").usage, {
+    cycle: "month",
+    requests: 7,
+    monthlyLimit: null,
+  });
+  assert.equal(byName("Propietario").billing.ownerAccess, true);
+  assert.deepEqual(byName("Sin acceso").numbers, []);
+  assert.equal(byName("Sin acceso").billing.accessActive, false);
+  db.prepare("UPDATE customers SET paid_until=? WHERE id=?").run(
+    Date.now() - 1,
+    b.user.id,
+  );
+  const lapsed = (await (await operatorGet(f)).json()).users.find(
+    (u) => u.name === "Empresa",
+  );
+  assert.equal(lapsed.billing.accessActive, false);
+  assert.equal(lapsed.billing.paid, false);
+  assert.equal(lapsed.billing.qrUsed, 2);
+  assert.equal(lapsed.usage.requests, 1);
+});
+
+test("operator pages include registrations with no instance, tied timestamps and concurrent signups", async (t) => {
+  const f = await portalFixture(t);
+  assert.deepEqual(await (await operatorGet(f)).json(), {
+    users: [],
+    next: null,
+  });
+  const insert = f.service.store.db.prepare(
+    "INSERT INTO customers(id,email,name,created,trial_until) VALUES(?,?,?,?,0)",
+  );
+  const now = Date.now();
+  for (let i = 0; i < 53; i++)
+    insert.run(String(i), i + "@example.test", "Persona " + i, now);
+  const first = await (await operatorGet(f)).json();
+  assert.equal(first.users.length, 50);
+  assert.equal(first.users[0].name, "Persona 52");
+  insert.run("new", "new@example.test", "New", now + 1);
+  const next = await (
+    await operatorGet(f, "/api/operator/users?before=" + first.next)
+  ).json();
+  assert.deepEqual(
+    next.users.map((u) => u.name),
+    ["Persona 2", "Persona 1", "Persona 0"],
+  );
+  assert.equal(next.next, null);
+  for (const value of ["oops", "1.0&before=2.1", "3.0&all=true"]) {
+    assert.equal(
+      (await operatorGet(f, "/api/operator/users?before=" + value)).status,
+      400,
+    );
+  }
+});
