@@ -97,13 +97,9 @@ export class Tools {
         "read",
         z.object({}).strict(),
         (_a, p) => ({
-          accounts: this.store
-            .accounts()
-            .filter((a) =>
-              p.accountIds
-                ? p.accountIds.includes(a.id)
-                : !p.accountId || a.id === p.accountId,
-            ),
+          accounts: this.store.accounts(
+            p.accountIds ?? (p.accountId ? [p.accountId] : undefined),
+          ),
         }),
       ),
       spec(
@@ -452,12 +448,7 @@ export class Tools {
           version: "0.3.0",
           status: "ok",
           accounts: this.store
-            .accounts()
-            .filter((a) =>
-              p.accountIds
-                ? p.accountIds.includes(a.id)
-                : !p.accountId || a.id === p.accountId,
-            )
+            .accounts(p.accountIds ?? (p.accountId ? [p.accountId] : undefined))
             .map((a) => ({
               id: a.id,
               state: a.state,

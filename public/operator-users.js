@@ -273,6 +273,12 @@ export function createUserDirectory(states, unauthorized) {
     request = null;
     users = [];
     rows.replaceChildren();
+    byId("qr-availability").hidden = true;
+    byId("qr-free").textContent = byId("qr-detail").textContent = "";
+    byId("qr-load").removeAttribute("value");
+    byId("qr-load").removeAttribute("aria-valuetext");
+    byId("qr-load").removeAttribute("max");
+    delete byId("qr-availability").dataset.low;
     for (const id of ["user-totals", "user-directory", "user-pages"])
       byId(id).hidden = true;
     for (const counter of byId("user-totals").querySelectorAll("dd"))
@@ -302,7 +308,8 @@ export function createUserDirectory(states, unauthorized) {
     status.textContent = "Consultando usuarios…";
     try {
       const data = [];
-      let next = null;
+      let next = null,
+        capacity;
       do {
         const response = await fetch(
           "/api/operator/users" +
@@ -321,6 +328,7 @@ export function createUserDirectory(states, unauthorized) {
         if (!response.ok) throw new Error();
         const batch = await response.json();
         if (signal.aborted) return;
+        if (!next) capacity = batch.capacity;
         data.push(...batch.users);
         next = batch.next;
       } while (next);
@@ -337,6 +345,32 @@ export function createUserDirectory(states, unauthorized) {
         users.reduce((n, u) => n + links(u).length, 0),
       );
       byId("user-totals").hidden = false;
+      if (capacity) {
+        const { used, devices, available, limit, diskReady } = capacity;
+        byId("qr-free").textContent = !diskReady
+          ? "Espacio de almacenamiento bajo"
+          : available === 1
+            ? "Una plaza QR libre"
+            : format(available) + " plazas QR libres";
+        byId("qr-detail").textContent =
+          format(used) +
+          " de " +
+          format(limit) +
+          " ocupadas · " +
+          format(devices) +
+          " en uso o vinculación · " +
+          format(used - devices) +
+          " apartadas para planes y pagos";
+        const meter = byId("qr-load");
+        meter.max = limit;
+        meter.value = used;
+        meter.setAttribute(
+          "aria-valuetext",
+          format(used) + " de " + format(limit),
+        );
+        byId("qr-availability").dataset.low = String(available <= limit * 0.2);
+        byId("qr-availability").hidden = false;
+      }
       render(expanded);
     } catch {
       if (!signal.aborted) {

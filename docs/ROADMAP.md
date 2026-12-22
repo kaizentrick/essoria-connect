@@ -4,7 +4,7 @@
 
 Transporte propio de WhatsApp QR con Baileys, cuentas y credenciales separadas, búsquedas/recibos/envíos idempotentes, MCP HTTP/OAuth/stdio, Code Mode opcional, web multipágina y panel de instancias, agentes, mensajes y cuenta. Stripe permite contratar varias instancias en una sola suscripción mensual, con gestión de cantidades y cancelación. El despliegue mantiene el control independiente del registro y de las ventas.
 
-## Aceptación de la beta
+## Verificación antes de ampliar una instalación
 
 1. Vincular dos teléfonos de prueba como dispositivos nuevos, uno por cuenta. Mantener Evolution mientras se valida la nueva base.
 2. Probar uno a otro en ambos sentidos, envío a uno mismo, número nuevo con WhatsApp, grupos permitidos y archivos. Confirmar recepción en los teléfonos y recibos.

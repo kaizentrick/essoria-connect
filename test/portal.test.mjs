@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
 import { initialize, loadConfig } from "../dist/config.js";
 import { fakeDriver } from "./helpers.mjs";
-export async function portalFixture(t, { signupOpen = true } = {}) {
+export async function portalFixture(t, { signupOpen = true, ...limits } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
   initialize(dir);
   const config = loadConfig({
@@ -19,6 +19,7 @@ export async function portalFixture(t, { signupOpen = true } = {}) {
     fake = fakeDriver(),
     service = new Service(config, fake.factory, {
       signupOpen,
+      ...limits,
       commercialReady: false,
     });
   await service.start();
@@ -1824,4 +1825,170 @@ test("operator pages include registrations with no instance, tied timestamps and
       400,
     );
   }
+});
+
+test("open enrollment can pass 10 and 25 without taking a QR seat, and direct operator status stays private", async (t) => {
+  const f = await portalFixture(t, { maxCustomers: 0, maxNumbers: 2 });
+  const db = f.service.store.db;
+  const create = db.prepare(
+    "INSERT INTO customers(id,email,created,trial_until) VALUES(?,?,?,?)",
+  );
+  for (let i = 1; i <= 40; i++)
+    create.run(
+      "fixture-" + i,
+      "fixture-" + i + "@example.test",
+      Date.now(),
+      Date.now() + 1800000,
+    );
+  const one = await f.register("public-a@example.test");
+  const two = await f.register("public-b@example.test");
+  const three = await f.register("public-c@example.test");
+  const operator = async () => (await (await operatorGet(f)).json()).capacity;
+  assert.equal((await operator()).used, 0);
+  const response = await f.get("/api/app/config"),
+    config = await response.json();
+  assert.equal(config.signupOpen, true);
+  assert.equal(config.beta, false);
+  assert.equal(config.channels[0].state, "available");
+  assert.ok(config.channels.slice(1).every((c) => c.state !== "public"));
+  assert.equal(config.capacity, undefined);
+  const me = async (user) =>
+    await (await f.get("/api/app/me", user.cookie)).json();
+  assert.equal((await me(one)).capacity, undefined);
+  const pair = async (user) =>
+    await (
+      await f.post(
+        "/api/app/tools",
+        { name: "whatsapp_pairing_start" },
+        user.cookie,
+      )
+    ).json();
+  const results = await Promise.all([one, two, three].map(pair));
+  assert.equal(results.filter((r) => r.isError).length, 1);
+  assert.equal(f.fake.sockets.length, 2);
+  assert.deepEqual(await operator(), {
+    used: 2,
+    devices: 2,
+    available: 0,
+    limit: 2,
+    diskReady: true,
+  });
+  const blocked = [one, two, three][results.findIndex((r) => r.isError)];
+  const linked = [one, two, three].filter((x) => x !== blocked);
+  assert.equal((await me(blocked)).billing.maxQuantity, 0);
+  assert.equal((await me(linked[0])).billing.maxQuantity, 1);
+  const registration = async () => (await f.get("/registro")).text();
+  assert.match(await registration(), /no hay plazas QR libres/);
+  assert.doesNotMatch(
+    await (await f.get("/entrar")).text(),
+    /no hay plazas QR libres/,
+  );
+  await f.post(
+    "/api/app/tools",
+    { name: "whatsapp_account_disconnect" },
+    linked[1].cookie,
+  );
+  assert.equal((await operator()).available, 1);
+  assert.doesNotMatch(await registration(), /no hay plazas QR libres/);
+  assert.equal((await pair(blocked)).isError, undefined);
+  assert.equal((await operator()).available, 0);
+  assert.equal(
+    (await operatorGet(f, "/api/operator/users", one.cookie)).status,
+    401,
+  );
+});
+test("abandoned QR offers free up while linked, manually paused and paid places remain protected", async (t) => {
+  const f = await portalFixture(t, { maxCustomers: 0, maxNumbers: 2 });
+  const { sessions, store, portal } = f.service,
+    db = store.db;
+  const first = await f.register("first@example.test"),
+    second = await f.register("second@example.test");
+  const a = (await (await f.get("/api/app/me", first.cookie)).json()).account
+    .id;
+  const b = (await (await f.get("/api/app/me", second.cookie)).json()).account
+    .id;
+  await sessions.start(a);
+  await sessions.start(b);
+  const [x, y] = f.fake.sockets;
+  await x.emit({ "connection.update": { qr: "synthetic-unused" } });
+  await y.emit({
+    "creds.update": { me: { id: y.self } },
+    "connection.update": { connection: "open" },
+  });
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 360000);
+  await sessions.reconcileAccess(true);
+  assert.equal(x.closed, true);
+  assert.equal(y.closed, false);
+  assert.equal(store.account(a).autoStart, false);
+  assert.equal(portal.capacity.status().used, 1);
+  await sessions.disconnect(b);
+  assert.equal(portal.capacity.status().used, 1);
+  db.prepare("UPDATE customers SET trial_until=0 WHERE account=?").run(b);
+  assert.equal(portal.capacity.status().used, 0);
+  await sessions.reconcileAccess(true);
+  assert.equal(f.fake.sockets.length, 2);
+});
+test("a storage reserve prevents new QR work before a customer can pay, without locking their account", async (t) => {
+  const f = await portalFixture(t, {
+    maxCustomers: 0,
+    maxNumbers: 30,
+    minFreeMiB: 10 ** 10,
+  });
+  const { cookie } = await f.register("disk@example.test");
+  const me = await (await f.get("/api/app/me", cookie)).json();
+  assert.equal(me.billing.maxQuantity, 0);
+  const result = await (
+    await f.post("/api/app/tools", { name: "whatsapp_pairing_start" }, cookie)
+  ).json();
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /espacio/);
+  assert.equal(f.fake.sockets.length, 0);
+  assert.equal((await (await operatorGet(f)).json()).capacity.diskReady, false);
+  assert.equal((await f.post("/api/app/logout", {}, cookie)).status, 200);
+});
+test("an explicit account cap and closed registration are still honored on private installations", async (t) => {
+  const f = await portalFixture(t, { maxCustomers: 1 });
+  await f.register("cap@example.test");
+  const second = await f.post("/api/app/register", {
+    email: "other@example.test",
+    password: "fictional-pass",
+    name: "Other",
+    acceptedTerms: true,
+  });
+  assert.equal(second.status, 400);
+  assert.match((await second.json()).error, /capacidad de registro/);
+  const closed = await portalFixture(t, { signupOpen: false, maxCustomers: 0 });
+  const r = await closed.post("/api/app/register", {
+    email: "other@example.test",
+    password: "fictional-pass",
+    name: "Test",
+    acceptedTerms: true,
+  });
+  assert.match((await r.json()).error, /registro está cerrado/);
+});
+
+test("brief sign-in bursts queue work without waiving authentication or creating a second identity", async (t) => {
+  const f = await portalFixture(t, { maxCustomers: 0 });
+  const email = "example@example.test";
+  await f.register(email);
+  const results = await Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      f.post("/api/app/login", {
+        email,
+        password: i === 6 ? "incorrect-example" : "long-fictional-password-123",
+      }),
+    ),
+  );
+  assert.equal(results.filter((r) => r.status === 200).length, 9);
+  assert.equal(results[6].status, 400);
+  assert.equal(results[6].headers.get("set-cookie"), null);
+  const cookies = new Set(
+    results.filter((r) => r.ok).map((r) => r.headers.get("set-cookie")),
+  );
+  assert.equal(cookies.size, 9);
+  assert.equal(
+    f.service.store.db.prepare("SELECT count(*) n FROM customers").get().n,
+    1,
+  );
 });

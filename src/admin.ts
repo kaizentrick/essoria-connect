@@ -9,9 +9,9 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <link rel="icon" href="${brand}/mark-light.svg">
     <link rel="stylesheet" href="/assets/essoria.css?v=4.0">
     <link rel="stylesheet" href="/admin.css?v=3.0">
-    <link rel="stylesheet" href="/assets/operator-users.css?v=1.0">
+    <link rel="stylesheet" href="/assets/operator-users.css?v=1.1">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
-    <script src="/admin.js?v=3.0" type="module"></script>
+    <script src="/admin.js?v=3.1" type="module"></script>
   </head>
   <body>
     <main>
@@ -39,6 +39,10 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
             <div><dt>Con plan pagado</dt><dd id="paid-count"></dd></div>
             <div><dt>Números vinculados</dt><dd id="linked-count"></dd></div>
           </dl>
+          <div id="qr-availability" hidden>
+            <div><strong id="qr-free"></strong><p id="qr-detail"></p></div>
+            <progress id="qr-load" aria-label="Plazas QR ocupadas"></progress>
+          </div>
           <div class="user-actions">
             <label class="user-search">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -114,7 +118,7 @@ footer{color:#516068;font-size:.86rem;margin-top:28px}
 `;
 
 export const adminJs = `
-import { createUserDirectory } from "/assets/operator-users.js?v=1.0";
+import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
 (() => {
   let key = "",
     allowed = new Set(),

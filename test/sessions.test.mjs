@@ -286,3 +286,130 @@ test("agent reads mark only the returned incoming messages on opted-in numbers a
   assert(socket.reads.every((k) => !k.fromMe && k.remoteJid === chat));
   assert.equal(other.socket.reads.length, 0);
 });
+
+test("concurrent history batches yield, preserve live events and receipts, and stay per phone", async (t) => {
+  const f = fixture(t),
+    one = await connected(f, "First"),
+    two = await connected(f, "Second", "15550000008");
+  const phone = "15550000002@s.whatsapp.net",
+    lid = "10101010@lid";
+  const notify = [];
+  f.sessions.onIncoming = (account, m) => notify.push([account, m.id]);
+  const rows = Array.from({ length: 250 }, (_, i) =>
+    message("synced" + i, phone, false, "private one"),
+  );
+  const importFirst = one.socket.emit({
+    "messaging-history.set": {
+      isLatest: true,
+      progress: 100,
+      messages: rows,
+      contacts: [
+        { id: phone, lid, name: "Only one" },
+        { id: "15550000003@s.whatsapp.net", name: "Other" },
+      ],
+      chats: [{ id: phone }, { id: "15550000003@s.whatsapp.net" }],
+    },
+  });
+  const importSecond = two.socket.emit({
+    "messaging-history.set": {
+      isLatest: true,
+      progress: 100,
+      messages: rows.map((_, i) =>
+        message("synced" + i, phone, false, "private two"),
+      ),
+    },
+  });
+  const live = one.socket.emit({
+    "messages.upsert": {
+      type: "notify",
+      messages: [message("once", phone), message("once", phone)],
+    },
+    "message-receipt.update": [
+      {
+        key: { id: "synced1", remoteJid: phone },
+        receipt: { readTimestamp: 1000 },
+        userJid: phone,
+      },
+    ],
+  });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(f.store.account(one.account.id).syncStatus, "syncing");
+  assert.equal(f.store.db.isTransaction, false);
+  await Promise.all([importFirst, importSecond, live]);
+  const count = f.store.db.prepare(
+    "select count(*) n from messages where account=? and chat=? and text=?",
+  );
+  assert.equal(count.get(one.account.id, lid, "private one").n, 250);
+  assert.equal(count.get(two.account.id, phone, "private two").n, 250);
+  assert.equal(
+    f.store.account(one.account.id).syncStatus,
+    "latest_batch_received",
+  );
+  assert.equal(f.store.account(two.account.id).syncProgress, 100);
+  assert.deepEqual(notify, [[one.account.id, "once"]]);
+  assert.equal(
+    f.store.db
+      .prepare(
+        "SELECT count(*) n FROM receipts WHERE account=? AND id='synced1' AND status='READ'",
+      )
+      .get(one.account.id).n,
+    1,
+  );
+});
+test("a paused import cannot write into a resumed generation", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f);
+  const pending = socket.emit({
+    "messaging-history.set": {
+      messages: Array.from({ length: 500 }, (_, i) => message("stale" + i)),
+      isLatest: true,
+    },
+  });
+  await new Promise((done) => setImmediate(done));
+  await f.sessions.disconnect(account.id);
+  await f.sessions.start(account.id);
+  const before = f.store.db.prepare("select count(*) n from messages").get().n;
+  assert.ok(before < 500);
+  await pending;
+  assert.equal(
+    f.store.db.prepare("select count(*) n from messages").get().n,
+    before,
+  );
+  assert.notEqual(
+    f.store.account(account.id).syncStatus,
+    "latest_batch_received",
+  );
+});
+test("discovery queries only the authorized subset, including an empty or duplicate list", async (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("Zulu"),
+    b = f.store.createAccount("Alpha"),
+    other = f.store.createAccount("Invisible");
+  for (const tool of ["whatsapp_account_list", "whatsapp_health_get"]) {
+    for (const [rights, expected] of [
+      [
+        [a.id, b.id, a.id],
+        [b.id, a.id],
+      ],
+      [[], []],
+      [[b.id], [b.id]],
+    ]) {
+      const r = await f.tools.execute(
+        tool,
+        {},
+        {
+          ...f.access.owner(),
+          role: "account",
+          accountIds: rights,
+          accountId: a.id,
+        },
+      );
+      const accounts = JSON.parse(r.content[0].text).accounts;
+      assert.deepEqual(
+        accounts.map((a) => a.id),
+        expected,
+      );
+      assert.ok(!accounts.some((a) => a.id === other.id));
+    }
+  }
+});

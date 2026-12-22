@@ -51,6 +51,35 @@
 #registered-count {
   color: var(--teal);
 }
+#qr-availability:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin: -8px 0 26px;
+  padding: 0 2px;
+}
+#qr-availability strong {
+  font-size: 0.98rem;
+  font-weight: 620;
+}
+#qr-detail {
+  margin: 3px 0 0;
+  font-size: 0.88rem;
+  color: var(--body);
+}
+#qr-load {
+  flex: 1 1 140px;
+  max-width: 320px;
+  height: 10px;
+  accent-color: var(--teal);
+}
+#qr-availability[data-low="true"] #qr-load {
+  accent-color: #aa4d10;
+}
+#qr-availability[data-low="true"] strong {
+  color: #964311;
+}
 .user-actions {
   display: flex;
   gap: 12px;

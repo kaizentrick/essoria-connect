@@ -7,6 +7,7 @@ export type Availability = {
   google?: boolean;
   mail?: boolean;
   diagnostics?: boolean;
+  qrAvailable?: () => boolean;
 };
 export const brand = "/assets/brand/essoria/v2";
 const platforms = "/assets/platforms";
@@ -235,7 +236,7 @@ export function pricing(state: Availability, calculator = false) {
     ${startLink(state)}</div>
     <div class="plan-list">
       <ul>${["Un WhatsApp por QR en cada instancia", "Envíos por QR sin tope mensual", "Hasta 5 conexiones de agente por empresa", "Una sola suscripción para todos tus números"].map((s) => `<li>${icon("check")}${s}</li>`).join("")}</ul>
-      <p>Por número, deja ${plan.qrIntervalSeconds} segundos entre envíos y hasta ${plan.qrHourlyRequests} por hora. No se permiten campañas masivas. Tu agente de IA se paga por separado.</p>
+      <p>Por número, deja ${plan.qrIntervalSeconds} segundos entre envíos y hasta ${plan.qrHourlyRequests} por hora. No se permiten campañas masivas. Tu agente de IA se paga por separado.${calculator && state.qrAvailable ? " Confirmamos la disponibilidad antes de abrir el pago." : ""}</p>
       ${
         calculator
           ? `<div class="plan-calculator" data-base="${plan.price}" data-extra="${plan.extraPrice}">

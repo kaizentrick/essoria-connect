@@ -25,9 +25,18 @@ const profile = z.object({
   acceptedTerms: z.literal(true),
 });
 let hashing = 0;
+const pendingHashes: Array<() => void> = [];
 export async function passwordHash(password: string, salt: string) {
-  if (hashing >= 2) throw new Error("Intenta de nuevo en unos segundos.");
-  hashing++;
+  // Keep the memory budget of two concurrent hashes. Let a short burst of
+  // legitimate sign-ins share them without weakening the per-IP throttles.
+  if (hashing < 2) hashing++;
+  else {
+    if (pendingHashes.length >= 16)
+      throw Object.assign(new Error("Intenta de nuevo en unos segundos."), {
+        status: 429,
+      });
+    await new Promise<void>((ready) => pendingHashes.push(ready));
+  }
   try {
     return (
       await new Promise<Buffer>((resolve, reject) =>
@@ -41,7 +50,9 @@ export async function passwordHash(password: string, salt: string) {
       )
     ).toString("hex");
   } finally {
-    hashing--;
+    const next = pendingHashes.shift();
+    if (next) next();
+    else hashing--;
   }
 }
 export async function checkPassword(value: string, user: any) {
@@ -402,11 +413,14 @@ export class Accounts {
         "No se pudo crear la cuenta. Si ya tienes acceso, inicia sesión.",
       );
     const max = options.maxCustomers ?? 25;
-    if (!Number.isSafeInteger(max) || max < 1 || max > 10000)
+    if (!Number.isSafeInteger(max) || max < 0)
       throw new Error("La capacidad de registro está mal configurada.");
-    if (Number(db.prepare("SELECT count(*) n FROM customers").get()!.n) >= max)
+    if (
+      max &&
+      Number(db.prepare("SELECT count(*) n FROM customers").get()!.n) >= max
+    )
       throw new Error(
-        "La beta alcanzó su capacidad actual. Contacta al equipo para solicitar acceso.",
+        "Se alcanzó la capacidad de registro. Contacta al equipo para solicitar acceso.",
       );
     const id = randomUUID(),
       a = store.createAccount("Cuenta-" + id.slice(0, 12)),

@@ -121,7 +121,15 @@ volume across replicas or mount its WAL database on a network filesystem.
 
 ## Nueva app y operación comercial
 
-La web y las cuentas de cliente están en `/` y `/app`. `/operator` es una consola global separada y requiere la clave del operador; no la entregues a clientes. `/registro` crea una cuenta y un número si `ESSORIA_SIGNUP_OPEN=true`; por defecto está cerrado. `ESSORIA_MAX_CUSTOMERS` limita la capacidad de la beta (25 por defecto). El despliegue pequeño de Kaizen Core usa 10 plazas y memoria máxima de 600 MiB. Nunca presentes ese límite como capacidad medida de clientes simultáneos.
+La web y las cuentas de cliente están en `/` y `/app`. La consola global `/operator` requiere una clave exclusiva del operador. El registro se abre con `ESSORIA_SIGNUP_OPEN=true`. De forma predeterminada permanece cerrado. `ESSORIA_MAX_CUSTOMERS` acepta un límite de registros para instalaciones privadas (25 por defecto). Usa `0` para quitar ese tope. El alta crea un perfil de número vacío. Solo iniciar la vinculación o reservar un plan consume espacio QR.
+
+### Capacidad de los números
+
+Kaizen Core usa `ESSORIA_MAX_CUSTOMERS=0`, `ESSORIA_MAX_QR_SLOTS=40` y `ESSORIA_QR_MIN_FREE_MIB=8192`. Las 40 plazas son un presupuesto inicial para toda la instalación. Una empresa con cinco instancias ocupa cinco plazas. Los perfiles sin actividad ni reservas y los canales oficiales de Meta no las consumen. Consulta las [reglas de reserva](billing.md#reservas-de-números-qr).
+
+- El presupuesto QR y la reserva de disco están desactivados por defecto. Para usar una reserva de disco se exige un presupuesto positivo. Por debajo del mínimo de espacio libre, o si no se puede leer el volumen de datos, se detienen las altas de números que necesiten plazas nuevas. Se mantienen las plazas contratadas y la gestión de la cuenta. El registro avisa de la falta de plazas antes de empezar la prueba.
+- Con el presupuesto activo, cada minuto se revisan las vinculaciones. Los QR sin escanear se pausan tras cinco minutos y el usuario puede solicitar otro. Los dispositivos vinculados conservan sus credenciales. Pausar una conexión con acceso vigente sigue ocupando la plaza.
+- En **Usuarios** de `/operator`, revisa el indicador al llegar a 32 de 40 plazas. Antes de ampliar, mide el uso de memoria, los reinicios y el espacio de las bases y respaldos. Valida carga de consultas e importaciones en una red aislada con datos ficticios. Una simulación de conexiones locales no certifica el máximo de teléfonos reales. Mantén un solo escritor para cada base.
 
 `ESSORIA_COMMERCIAL_READY` es falso por defecto. Los secretos y verificaciones de la marca se describen en [billing.md](billing.md). Al caducar una prueba se pausan las conexiones y los envíos. La persona puede consultar su estado, revocar agentes, contratar un plan o eliminar su cuenta. El portal de Stripe sigue disponible para gestionar suscripciones existentes aunque se cierren las ventas. Las autorizaciones de agentes respetan la duración elegida durante el consentimiento. Con Purelymail, el alta requiere confirmar el correo. También admite Google y enlaces de acceso de un solo uso. Consulta [Acceso y bandeja empresarial](identidad-y-canales.md). Las consultas de acceso se reciben en /contacto.
 
