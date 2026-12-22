@@ -131,3 +131,29 @@ test("receipts are monotonic, survive arriving first, and target outgoing identi
     "participant@lid",
   );
 });
+
+test("grant lookup follows a changed primary, rollback and revocation without crossing accounts", (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("One"),
+    b = f.store.createAccount("Two");
+  const g = f.access.issue(a.id, ["read"], 1, "Test", [a.id, b.id]);
+  assert.equal(f.access.tokens(a.id).length, 1);
+  assert.equal(f.access.tokens(b.id).length, 0);
+  assert.throws(
+    () =>
+      f.store.transaction(() => {
+        f.access.removeNumber(a.id);
+        assert.equal(f.access.tokens(a.id).length, 0);
+        assert.equal(f.access.tokens(b.id).length, 1);
+        throw new Error("Rollback");
+      }),
+    /Rollback/,
+  );
+  assert.equal(f.access.tokens(a.id).length, 1);
+  assert.equal(f.access.tokens(b.id).length, 0);
+  f.access.removeNumber(a.id);
+  assert.equal(f.access.tokens(a.id).length, 0);
+  assert.deepEqual(f.access.tokens(b.id)[0].numberIds, [b.id]);
+  f.access.revoke(g.id);
+  assert.equal(f.access.tokens(b.id).length, 0);
+});

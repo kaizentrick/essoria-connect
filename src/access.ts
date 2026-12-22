@@ -23,6 +23,18 @@ export class Access {
     readonly store: Store,
     private config: Config,
   ) {
+    // Cache only the lookup hint in this SQLite connection. The encrypted
+    // grant, current epochs and permissions remain authoritative. A re-anchor,
+    // rewrite or revocation invalidates the hint in the same transaction.
+    store.db.exec(`
+      CREATE TEMP TABLE IF NOT EXISTS grant_anchor(id TEXT PRIMARY KEY,account TEXT NOT NULL);
+      CREATE TEMP TRIGGER IF NOT EXISTS invalidate_written_grant
+        AFTER INSERT ON main.slots WHEN NEW.kind='access-key'
+        BEGIN DELETE FROM grant_anchor WHERE id=NEW.id; END;
+      CREATE TEMP TRIGGER IF NOT EXISTS invalidate_removed_grant
+        AFTER DELETE ON main.slots WHEN OLD.kind='access-key'
+        BEGIN DELETE FROM grant_anchor WHERE id=OLD.id; END;
+    `);
     this.ownerProfileId =
       store.get<string>("meta", "", "owner-profile") ?? randomUUID();
     store.put("meta", "", "owner-profile", this.ownerProfileId);
@@ -175,10 +187,17 @@ export class Access {
       out = [];
     for (const r of this.store.db
       .prepare(
-        "SELECT id,expires FROM slots WHERE kind='access-key' AND (expires=0 OR expires>?)",
+        `SELECT s.id,s.expires,g.account AS anchor FROM slots s
+          LEFT JOIN grant_anchor g ON g.id=s.id
+          WHERE s.kind='access-key' AND s.account='' AND (s.expires=0 OR s.expires>?)
+          AND (g.account IS NULL OR g.account=?)`,
       )
-      .all(Date.now()) as any[]) {
+      .all(Date.now(), account.id) as any[]) {
       const v = this.store.get<any>("access-key", "", r.id);
+      if (v?.accountId && !r.anchor)
+        this.store.db
+          .prepare("INSERT OR REPLACE INTO grant_anchor VALUES(?,?)")
+          .run(r.id, v.accountId);
       if (
         v?.accountId === account.id &&
         !v.pendingOAuth &&

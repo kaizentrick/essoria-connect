@@ -6,9 +6,10 @@ import { plan, maxQuantity, monthlyTotal } from "../dist/plan.js";
 import { Billing } from "../dist/billing.js";
 import { fixture } from "./helpers.mjs";
 // All identifiers, keys and provider responses below are synthetic fixtures. No network or charge occurs.
-function billingFixture(t) {
+function billingFixture(t, maxNumbers = 0) {
   const f = fixture(t),
     options = {
+      maxNumbers,
       signupOpen: true,
       commercialReady: true,
       stripeKey: "sk_test_synthetic_fixture",
@@ -706,4 +707,179 @@ test("live checkout is restricted to the Essoria HTTPS site and a test key to lo
   assert.equal(f.billing.publicState().enabled, true);
   f.options.stripeKey = "rk_test_placeholder";
   assert.equal(f.billing.publicState().enabled, false);
+});
+
+test("competing buyers cannot reserve the same last place and signed expiration releases it once", async (t) => {
+  const f = billingFixture(t, 2);
+  f.store.db.exec("UPDATE customers SET stripe_subscription=NULL");
+  f.store.db.exec(
+    "INSERT INTO customers(id,email,trial_until,stripe_customer) VALUES('other','other@example.test',0,'cus_other')",
+  );
+  const second = { id: "other" },
+    initial = Date.now();
+  const results = await Promise.allSettled([
+    f.billing.checkout(f.user(), 2),
+    f.billing.checkout(second, 2),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.match(
+    results.find((r) => r.status === "rejected").reason.message,
+    /espacio/,
+  );
+  assert.equal(f.sessions.size, 1);
+  assert.equal(f.portal.capacity.status().available, 0);
+  const body = f.calls.find((x) => x.body).body;
+  assert.ok(
+    body.expires_at * 1000 >= initial + 30 * 60000 &&
+      body.expires_at * 1000 < initial + 40 * 60000,
+  );
+  const winner = { id: body.client_reference_id },
+    loser = winner.id === second.id ? f.user() : second;
+  const resumed = new Billing(f.portal, f.options, f.client);
+  await resumed.checkout(winner, 2);
+  assert.equal(f.sessions.size, 1);
+  const session = [...f.sessions.values()][0];
+  await resumed.process(
+    f.event("evt_unknown", "checkout.session.expired", { id: "different" }),
+  );
+  assert.equal(f.portal.capacity.maximum(loser.id), 0);
+  session.status = "expired";
+  const event = f.event("evt_release", "checkout.session.expired", {
+    id: session.id,
+  });
+  const payload = JSON.stringify(event);
+  const signature = Stripe.webhooks.generateTestHeaderString({
+    payload,
+    secret: f.options.stripeWebhook,
+  });
+  for (let i = 0; i < 2; i++)
+    await resumed.webhook({
+      headers: { "stripe-signature": signature },
+      body: Buffer.from(payload),
+    });
+  assert.equal(f.portal.capacity.status().available, 2);
+  await resumed.checkout(loser, 2);
+  assert.equal(f.portal.capacity.status().used, 2);
+});
+test("a trial phone and its future paid quantity share one allocation, unused paid seats are protected", async (t) => {
+  const f = billingFixture(t, 4);
+  f.store.db
+    .prepare("UPDATE customers SET stripe_subscription=NULL,trial_until=?")
+    .run(Date.now() + 120000);
+  const account = f.user().account;
+  await f.portal.sessions.start(account);
+  assert.equal(f.portal.capacity.status().used, 1);
+  assert.equal(f.portal.capacity.maximum(f.user().id), 4);
+  await f.billing.checkout(f.user(), 4);
+  assert.equal(f.portal.capacity.status().used, 4);
+  assert.equal(f.portal.numberLimit(f.user()), 1);
+  const other = f.store.createAccount("Control");
+  await assert.rejects(f.portal.sessions.start(other.id), /espacio/);
+  const sub = f.subs.get("sub_current");
+  sub.items.data[0].quantity = 4;
+  await f.billing.process(f.event("evt_verified", "invoice.paid"));
+  assert.equal(f.portal.numberLimit(f.user()), 4);
+  assert.equal(f.portal.capacity.status().used, 4);
+  assert.equal(f.portal.capacity.status().devices, 1);
+  const extra = f.store.createAccount("Extra");
+  f.store.db
+    .prepare("INSERT INTO company_numbers VALUES(?,?)")
+    .run(f.user().id, extra.id);
+  await f.portal.sessions.start(extra.id);
+  assert.equal(f.portal.capacity.status().used, 4);
+  assert.equal(f.portal.capacity.status().devices, 2);
+  await f.portal.sessions.disconnect(extra.id);
+  assert.equal(f.portal.capacity.status().used, 4);
+  sub.items.data[0].quantity = 2;
+  await f.billing.process(f.event("evt_smaller", "invoice.paid"));
+  assert.equal(f.portal.capacity.status().available, 2);
+  sub.status = "canceled";
+  await f.billing.process(
+    f.event("evt_done", "customer.subscription.deleted", {
+      customer: "cus_test",
+      id: "sub_current",
+    }),
+  );
+  await f.portal.sessions.reconcileAccess(true);
+  assert.equal(f.portal.capacity.status().used, 0);
+});
+test("portal increase holds capacity without activating units and a failed handoff restores the previous hold", async (t) => {
+  const f = billingFixture(t, 6),
+    sub = f.subs.get("sub_current");
+  sub.items.data[0].quantity = 2;
+  await f.billing.process(f.event("evt_sub", "invoice.paid"));
+  let calls = 0;
+  f.client.billingPortal = {
+    sessions: {
+      create: async () => {
+        if (++calls === 2) throw new Error("Fixture offline");
+        return { url: "https://billing.stripe.com/synthetic" };
+      },
+    },
+  };
+  await assert.rejects(f.billing.customerPortal(f.user(), 7), /espacio/);
+  assert.equal(calls, 0);
+  await f.billing.customerPortal(f.user(), 4);
+  assert.equal(f.portal.capacity.status().used, 4);
+  await assert.rejects(f.billing.customerPortal(f.user(), 6), /offline/);
+  assert.equal(f.portal.capacity.status().used, 4);
+  await f.billing.customerPortal(f.user(), 3);
+  assert.equal(f.portal.capacity.status().used, 4);
+  assert.equal(f.portal.numberLimit(f.user()), 2);
+  f.store.db.exec("UPDATE qr_commitments SET expires=0");
+  assert.equal(f.portal.capacity.status().used, 2);
+  await f.billing.customerPortal(f.user(), 6);
+  sub.items.data[0].quantity = 6;
+  sub.latest_invoice.status = "open";
+  await f.billing.process(
+    f.event("evt_wait", "invoice.payment_action_required"),
+  );
+  assert.equal(f.portal.capacity.status().used, 6);
+  assert.equal(f.portal.numberLimit(f.user()), 2);
+  await f.billing.customerPortal(f.user(), undefined, true);
+  assert.equal(calls, 5);
+  sub.latest_invoice.status = "paid";
+  await f.billing.process(f.event("evt_paid", "invoice.paid"));
+  assert.equal(f.portal.numberLimit(f.user()), 6);
+  sub.status = "canceled";
+  await f.billing.process(
+    f.event("evt_closed", "customer.subscription.deleted", {
+      id: sub.id,
+      customer: sub.customer,
+    }),
+  );
+  assert.equal(f.portal.capacity.status().used, 0);
+});
+test("a failed checkout with no saved session is retryable and cannot tie up seats forever", async (t) => {
+  const f = billingFixture(t, 3);
+  f.store.db.exec("UPDATE customers SET stripe_subscription=NULL");
+  const create = f.client.checkout.sessions.create;
+  f.client.checkout.sessions.create = async (data, params) => {
+    f.calls.push({ data, params });
+    throw new Error("Fixture offline");
+  };
+  await assert.rejects(f.billing.checkout(f.user(), 3), /offline/);
+  await assert.rejects(f.billing.checkout(f.user(), 3), /offline/);
+  const attempts = f.calls.filter((c) => c.data);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(f.portal.capacity.status().used, 3);
+  f.store.db.exec("UPDATE billing_attempts SET created=1");
+  assert.equal(f.portal.capacity.status().used, 0);
+  f.client.checkout.sessions.create = create;
+  await f.billing.checkout(f.user(), 1);
+  assert.equal(f.portal.capacity.status().used, 1);
+  // A real session ID needs confirmation from Stripe, even when a local clock advances.
+  f.store.db.exec("UPDATE billing_attempts SET created=1");
+  assert.equal(f.portal.capacity.status().used, 1);
+  await f.billing.recoverExpiredCheckout();
+  assert.equal(f.portal.capacity.status().used, 1);
+  const session = [...f.sessions.values()][0];
+  session.status = "expired";
+  session.customer = "cus_different";
+  await assert.rejects(f.billing.recoverExpiredCheckout(), /confirmar/);
+  assert.equal(f.portal.capacity.status().used, 1);
+  session.customer = "cus_test";
+  await f.billing.recoverExpiredCheckout();
+  assert.equal(f.portal.capacity.status().used, 0);
+  assert.equal(f.portal.numberLimit(f.user()), 0);
 });

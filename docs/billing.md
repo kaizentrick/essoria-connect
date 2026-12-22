@@ -21,6 +21,14 @@ La empresa contrata una sola suscripción mensual. El precio final se muestra en
 - Eliminar un número libera espacio para otro y conserva el consumo acumulado. Para reducir la suscripción hay que retirar primero las instancias sobrantes y luego confirmar la cantidad en Stripe. Stripe calcula el ajuste proporcional y puede aplicar un saldo a favor a las próximas facturas. Cancelar la renovación conserva el acceso hasta el fin del período pagado. Eliminar la cuenta cancela inmediatamente la suscripción antes de borrar sus datos locales.
 - Al vencer el acceso se pausan las sesiones QR sin cerrar la sesión en el teléfono. El servicio respeta las pausas manuales. Los propietarios ya autorizados conservan su acceso permanente y el medidor histórico independiente.
 
+## Reservas de números QR
+
+Cuando se configura un presupuesto QR, Essoria calcula por empresa cuántas plazas ocupan las conexiones en uso o vinculadas con acceso vigente, cuántas requiere la suscripción y cuántas se reservaron durante el pago. Toma la mayor de las tres cantidades y suma los resultados de todas las empresas. Así una prueba con un QR que pasa a un plan de cinco consume cinco plazas en total. Las instancias contratadas conservan su espacio aunque todavía no se haya escaneado el código.
+
+Una única transacción comprueba las plazas disponibles y las aparta antes de entregar el enlace. En instalaciones con presupuesto, las nuevas sesiones de [Stripe Checkout](https://docs.stripe.com/api/checkout/sessions/create) vencen a los 35 minutos. Un evento firmado o la lectura del estado vencido en Stripe permite recuperar el espacio. Si falta el evento, el servidor consulta por turnos una sesión atrasada por minuto. Un intento sin enlace guardado deja de reservar tras 36 minutos.
+
+Al solicitar un aumento en el [portal del cliente](https://docs.stripe.com/customer-management), se reserva durante 24 horas la mayor cantidad solicitada o hasta que se confirme esa cantidad. Un error al generar el enlace revierte la nueva reserva. Solo la verificación del pago concede acceso. Una suscripción pendiente de cobro o en disputa mantiene el espacio hasta que se resuelva. Con el cupo completo se conserva la gestión de pagos, la reducción de instancias elegibles y la cancelación.
+
 ## Configuración en el servidor
 
 Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, el dominio HTTPS de la marca, el estado del producto y el precio. En producción comprueba que Stripe permita cobros y depósitos. Mantén los secretos en la configuración privada del servidor, fuera de Git, del navegador y de los registros.

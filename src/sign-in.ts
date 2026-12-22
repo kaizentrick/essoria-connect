@@ -58,8 +58,10 @@ export function signInBody(mode: LoginPage, state: Availability) {
     login || mode === "restablecer" || (enroll && mode !== "alta-google");
   const email = register || login || recovery;
   const action = register && state.mail ? "Continuar con correo" : submit;
+  const full = (enroll || register) && state.qrAvailable?.() === false;
   return `<div class="auth-layout sign-in"><div>
-    <h1>${title}</h1><p class="lead">${info}</p>
+    <h1>${title}</h1><p class="lead">${full ? "Ahora mismo no hay plazas QR libres. Los siete días de prueba empiezan al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar." : info}</p>
+    ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}
     ${register ? `<p class="access-note">${icon("lock")} Tu cuenta es privada. Tú decides qué conectar.</p>` : recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} El enlace es de un solo uso y dura 15 minutos.</p>` : ""}
     </div>
     <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}">

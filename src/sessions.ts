@@ -32,6 +32,7 @@ type Runtime = {
   queue: Promise<void>;
   retry?: NodeJS.Timeout;
   attempts: number;
+  started: number;
 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Provider operation failed";
@@ -40,6 +41,7 @@ export class Sessions {
   private starting = new Map<string, Promise<Account>>();
   private sending = new Map<string, Promise<unknown>>();
   private sendQueues = new Map<string, Promise<unknown>>();
+  private importQueue = Promise.resolve();
   private removing = new Set<string>();
   private stopped = false;
   constructor(
@@ -55,13 +57,17 @@ export class Sessions {
     newChat: boolean,
   ) => void;
   canRun?: (id: string) => boolean;
+  beforePairing?: (id: string) => void;
   async resume(): Promise<void> {
     await this.reconcileAccess(true, true);
   }
   // Pause idle sockets without logging the phone out. Remember only already
   // linked sessions that opted into autostart. A manual pause always wins.
   async reconcileAccess(allowResume: boolean, startup = false): Promise<void> {
-    for (const { id } of this.store.accounts()) {
+    for (const account of this.store.db
+      .prepare("SELECT id FROM accounts WHERE autostart=1 ORDER BY name")
+      .all()) {
+      const id = String(account.id);
       if (this.stopped) return;
       if (
         this.removing.has(id) ||
@@ -73,6 +79,20 @@ export class Sessions {
         .prepare("SELECT state FROM accounts WHERE id=? AND autostart=1")
         .get(id);
       if (!row) continue;
+      const rt = this.active.get(id);
+      // An abandoned QR must not reconnect forever. Never time out a linked
+      // device, an active socket, or a pairing that already received credentials.
+      if (
+        this.beforePairing &&
+        rt &&
+        !rt.creds?.me?.id &&
+        Date.now() - rt.started >= 5 * 60000 &&
+        row.state !== "open" &&
+        !this.hasLinkedSession(id)
+      ) {
+        await this.pause(id, false);
+        continue;
+      }
       if (this.canRun && !this.canRun(id)) {
         if (row.state !== "paused")
           await this.pause(id, this.hasLinkedSession(id));
@@ -105,7 +125,11 @@ export class Sessions {
       if (this.active.get(account.id) !== old || this.stopped)
         throw new Error("Pairing was cancelled");
     }
+    // No await between admission and recording autostart. The single writer
+    // sees a new slot before a concurrent pairing can consume it.
+    this.beforePairing?.(account.id);
     const rt: Runtime = {
+      started: old?.started ?? Date.now(),
       creds: this.store.get("auth", account.id, "creds") ?? initAuthCreds(),
       closed: false,
       generation: (old?.generation ?? 0) + 1,
@@ -211,6 +235,40 @@ export class Sessions {
       lastError: errorText(error).slice(0, 300),
     });
   }
+  // Share one short synchronous turn between all phones. Yielding separately
+  // on each socket still allows a burst of imports to starve HTTP and the lease.
+  private async writeBatch(
+    id: string,
+    rt: Runtime,
+    rows: any[],
+    apply: (row: any) => void,
+  ): Promise<void> {
+    const valid = () =>
+      !this.stopped && this.active.get(id) === rt && !rt.closed;
+    if (!rows.length || !valid()) return;
+    if (rows.length === 1) {
+      this.store.assertLease();
+      apply(rows[0]);
+      return;
+    }
+    let offset = 0;
+    while (offset < rows.length && valid()) {
+      const work = this.importQueue.then(async () => {
+        await yieldTurn();
+        if (!valid()) return;
+        this.store.assertLease();
+        this.store.transaction(() => {
+          const end = Math.min(rows.length, offset + 64);
+          const until = performance.now() + 8;
+          do {
+            apply(rows[offset++]);
+          } while (offset < end && performance.now() < until);
+        });
+      });
+      this.importQueue = work.catch(() => {});
+      await work;
+    }
+  }
   private async events(
     id: string,
     rt: Runtime,
@@ -269,64 +327,72 @@ export class Sessions {
       this.store.put("auth", id, "creds", rt.creds);
     }
     const history = events["messaging-history.set"];
-    if (history) {
+    if (history) this.store.updateAccount(id, { syncStatus: "syncing" });
+    await this.writeBatch(
+      id,
+      rt,
+      [
+        ...(history?.contacts ?? []),
+        ...(events["contacts.upsert"] ?? []),
+        ...(events["contacts.update"] ?? []),
+      ],
+      (contact) => {
+        if (!contact.id) return;
+        this.store.saveContact(
+          id,
+          contact.id,
+          contact.name ?? contact.notify ?? contact.verifiedName ?? null,
+          contact.phoneNumber ?? null,
+          contact.lid ?? (contact.id.endsWith("@lid") ? contact.id : null),
+        );
+      },
+    );
+    await this.writeBatch(
+      id,
+      rt,
+      events["lid-mapping.update"] ? [events["lid-mapping.update"]].flat() : [],
+      (mapping) => {
+        if (mapping.pn && mapping.lid)
+          this.store.alias(id, mapping.pn, mapping.lid);
+      },
+    );
+    await this.writeBatch(
+      id,
+      rt,
+      [
+        ...(history?.chats ?? []),
+        ...(events["chats.upsert"] ?? []),
+        ...(events["chats.update"] ?? []),
+      ],
+      (chat) => {
+        if (chat.id)
+          this.store.saveChat(
+            id,
+            chat.id,
+            chat.name ?? null,
+            Number(chat.conversationTimestamp ?? 0),
+            chat.unreadCount ?? 0,
+          );
+      },
+    );
+    await this.writeBatch(id, rt, history?.messages ?? [], (row) =>
+      this.ingest(id, row),
+    );
+    await this.writeBatch(
+      id,
+      rt,
+      events["messages.upsert"]?.messages ?? [],
+      (row) =>
+        this.ingest(id, row, events["messages.upsert"]?.type === "notify"),
+    );
+    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
+    if (history)
       this.store.updateAccount(id, {
         syncStatus: history.isLatest ? "latest_batch_received" : "syncing",
         syncProgress:
           typeof history.progress === "number" ? history.progress : null,
       });
-    }
-    for (const contact of [
-      ...(history?.contacts ?? []),
-      ...(events["contacts.upsert"] ?? []),
-      ...(events["contacts.update"] ?? []),
-    ]) {
-      if (!contact.id) continue;
-      this.store.saveContact(
-        id,
-        contact.id,
-        contact.name ?? contact.notify ?? contact.verifiedName ?? null,
-        contact.phoneNumber ?? null,
-        contact.lid ?? (contact.id.endsWith("@lid") ? contact.id : null),
-      );
-    }
-    for (const mapping of events["lid-mapping.update"]
-      ? [events["lid-mapping.update"]].flat()
-      : [])
-      if (mapping.pn && mapping.lid)
-        this.store.alias(id, mapping.pn, mapping.lid);
-    for (const chat of [
-      ...(history?.chats ?? []),
-      ...(events["chats.upsert"] ?? []),
-      ...(events["chats.update"] ?? []),
-    ])
-      if (chat.id)
-        this.store.saveChat(
-          id,
-          chat.id,
-          chat.name ?? null,
-          Number(chat.conversationTimestamp ?? 0),
-          chat.unreadCount ?? 0,
-        );
-    const messages = [
-      ...(history?.messages ?? []),
-      ...(events["messages.upsert"]?.messages ?? []),
-    ];
-    for (let i = 0; i < messages.length; i++) {
-      if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
-      this.ingest(
-        id,
-        messages[i],
-        i >= (history?.messages?.length ?? 0) &&
-          events["messages.upsert"]?.type === "notify",
-      );
-      if (i % 100 === 99) {
-        await yieldTurn();
-        this.store.assertLease();
-      }
-    }
-    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
-    for (const update of events["messages.update"] ?? []) {
+    await this.writeBatch(id, rt, events["messages.update"] ?? [], (update) => {
       if (update.update?.status !== undefined)
         this.store.receipt(
           id,
@@ -335,30 +401,40 @@ export class Sessions {
             Number(update.update.status)
           ] ?? String(update.update.status),
         );
-    }
-    for (const receipt of events["message-receipt.update"] ?? [])
-      if (receipt.receipt?.readTimestamp)
-        this.store.receipt(
-          id,
-          receipt.key,
-          "READ",
-          receipt.receipt.userJid ?? "",
-        );
-      else if (receipt.receipt?.receiptTimestamp)
-        this.store.receipt(
-          id,
-          receipt.key,
-          "DELIVERY_ACK",
-          receipt.receipt.userJid ?? "",
-        );
-    for (const group of [
-      ...(events["groups.upsert"] ?? []),
-      ...(events["groups.update"] ?? []),
-    ])
-      if (group.id) {
-        this.store.remove("group", id, group.id);
-        this.store.saveChat(id, group.id, group.subject ?? null);
-      }
+    });
+    await this.writeBatch(
+      id,
+      rt,
+      events["message-receipt.update"] ?? [],
+      (receipt) => {
+        if (receipt.receipt?.readTimestamp)
+          this.store.receipt(
+            id,
+            receipt.key,
+            "READ",
+            receipt.receipt.userJid ?? "",
+          );
+        else if (receipt.receipt?.receiptTimestamp)
+          this.store.receipt(
+            id,
+            receipt.key,
+            "DELIVERY_ACK",
+            receipt.receipt.userJid ?? "",
+          );
+      },
+    );
+    await this.writeBatch(
+      id,
+      rt,
+      [...(events["groups.upsert"] ?? []), ...(events["groups.update"] ?? [])],
+      (group) => {
+        if (group.id) {
+          this.store.remove("group", id, group.id);
+          this.store.saveChat(id, group.id, group.subject ?? null);
+        }
+      },
+    );
+    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
     if (events["group-participants.update"]?.id)
       this.store.remove("group", id, events["group-participants.update"].id);
     if (connection?.connection === "close") {

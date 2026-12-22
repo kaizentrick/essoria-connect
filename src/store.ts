@@ -64,6 +64,7 @@ export class Store {
     this.db
       .exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,self_jid TEXT,label TEXT,state TEXT NOT NULL DEFAULT 'disconnected',autostart INTEGER NOT NULL DEFAULT 0,epoch INTEGER NOT NULL DEFAULT 0,profile_id TEXT NOT NULL,sync_status TEXT NOT NULL DEFAULT 'unknown',sync_progress REAL,last_error TEXT);
+      CREATE INDEX IF NOT EXISTS account_resume ON accounts(name) WHERE autostart=1;
       CREATE TABLE IF NOT EXISTS slots(kind TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,data BLOB NOT NULL,expires INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL,PRIMARY KEY(kind,account,id));
       CREATE TABLE IF NOT EXISTS aliases(account TEXT,alias TEXT,canonical TEXT,PRIMARY KEY(account,alias));
       CREATE TABLE IF NOT EXISTS chats(account TEXT,jid TEXT,name TEXT,kind TEXT,ts INTEGER DEFAULT 0,unread INTEGER DEFAULT 0,PRIMARY KEY(account,jid));
@@ -75,13 +76,17 @@ export class Store {
       CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY CHECK(id=1),owner TEXT,expires INTEGER,fence INTEGER);`);
   }
   transaction<T>(fn: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
+    // A history chunk may itself contain an atomic alias migration.
+    const nested = this.db.isTransaction;
+    this.db.exec(nested ? "SAVEPOINT inner_write" : "BEGIN IMMEDIATE");
     try {
       const r = fn();
-      this.db.exec("COMMIT");
+      this.db.exec(nested ? "RELEASE inner_write" : "COMMIT");
       return r;
     } catch (e) {
-      this.db.exec("ROLLBACK");
+      this.db.exec(
+        nested ? "ROLLBACK TO inner_write; RELEASE inner_write" : "ROLLBACK",
+      );
       throw e;
     }
   }
@@ -155,6 +160,9 @@ export class Store {
       .prepare("SELECT * FROM accounts WHERE id=? OR name=?")
       .get(nameOrId, nameOrId) as Row | undefined;
     if (!r) throw new Error("Account not found");
+    return this.accountFromRow(r);
+  }
+  private accountFromRow(r: Row): Account {
     return {
       id: String(r.id),
       name: String(r.name),
@@ -169,10 +177,15 @@ export class Store {
       lastError: r.last_error as string | null,
     };
   }
-  accounts(): Account[] {
-    return (
-      this.db.prepare("SELECT id FROM accounts ORDER BY name").all() as Row[]
-    ).map((r) => this.account(String(r.id)));
+  accounts(ids?: string[]): Account[] {
+    const rows = ids
+      ? this.db
+          .prepare(
+            "SELECT * FROM accounts WHERE id IN (SELECT value FROM json_each(?)) ORDER BY name",
+          )
+          .all(JSON.stringify(ids))
+      : this.db.prepare("SELECT * FROM accounts ORDER BY name").all();
+    return rows.map((r) => this.accountFromRow(r));
   }
   updateAccount(id: string, patch: Partial<Account>): void {
     const fields: Record<string, string> = {

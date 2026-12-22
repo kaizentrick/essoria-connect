@@ -17,6 +17,7 @@ import type { Tools } from "./mcp.js";
 import type { Config } from "./config.js";
 import Stripe from "stripe";
 import { Billing, InvalidWebhook } from "./billing.js";
+import { QrCapacity } from "./capacity.js";
 import {
   amountLabel,
   plan,
@@ -31,6 +32,8 @@ export type PortalOptions = IdentityOptions & {
   signupOpen: boolean;
   commercialReady: boolean;
   maxCustomers?: number;
+  maxNumbers?: number;
+  minFreeMiB?: number;
   stripeKey?: string;
   stripeWebhook?: string;
   stripePrice?: string;
@@ -41,7 +44,9 @@ export type PortalOptions = IdentityOptions & {
 export const portalOptions = (env = process.env): PortalOptions => ({
   signupOpen: env.ESSORIA_SIGNUP_OPEN === "true",
   commercialReady: env.ESSORIA_COMMERCIAL_READY === "true",
-  maxCustomers: Number(env.ESSORIA_MAX_CUSTOMERS ?? 25),
+  maxCustomers: Number(env.ESSORIA_MAX_CUSTOMERS?.trim() || 25),
+  maxNumbers: Number(env.ESSORIA_MAX_QR_SLOTS ?? 0),
+  minFreeMiB: Number(env.ESSORIA_QR_MIN_FREE_MIB ?? 0),
   stripeKey: env.ESSORIA_STRIPE_SECRET_KEY,
   stripeWebhook: env.ESSORIA_STRIPE_WEBHOOK_SECRET,
   stripePrice: env.ESSORIA_STRIPE_PRICE_ID,
@@ -52,6 +57,7 @@ export const portalOptions = (env = process.env): PortalOptions => ({
 export class Portal {
   readonly router = express.Router();
   readonly billing: Billing;
+  readonly capacity: QrCapacity;
   readonly accounts: Accounts;
   readonly meta: Meta;
   readonly wake: Wake;
@@ -68,7 +74,10 @@ export class Portal {
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,email TEXT UNIQUE,name TEXT,password TEXT,salt TEXT,account TEXT UNIQUE,created INTEGER,trial_until INTEGER,stripe_customer TEXT UNIQUE,stripe_subscription TEXT,billing_state TEXT DEFAULT 'beta',paid_until INTEGER DEFAULT 0,terms_version TEXT);
   CREATE TABLE IF NOT EXISTS company_numbers(customer TEXT REFERENCES customers(id) ON DELETE CASCADE, account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE);
+  CREATE INDEX IF NOT EXISTS company_by_owner ON company_numbers(customer);
+  CREATE INDEX IF NOT EXISTS customer_by_created ON customers(created);
   CREATE TABLE IF NOT EXISTS web_sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,expires INTEGER);
+  CREATE INDEX IF NOT EXISTS browser_expiry ON web_sessions(expires);
   CREATE TABLE IF NOT EXISTS billing_events(id TEXT PRIMARY KEY,processed INTEGER);
   CREATE TABLE IF NOT EXISTS billing_holds(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,subscription TEXT,reason TEXT,created INTEGER);
   CREATE TABLE IF NOT EXISTS billing_checkouts(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT,created INTEGER);
@@ -118,6 +127,16 @@ export class Portal {
         store.put("meta", "", "trial-meter-v1", true);
       }
     });
+    this.capacity = new QrCapacity(
+      store,
+      config.dataDir,
+      options.maxNumbers,
+      options.minFreeMiB,
+    );
+    if (this.capacity.limit) {
+      sessions.beforePairing = (id) =>
+        this.capacity.beforePairing(id, this.customerForAccount(id)?.id);
+    }
     this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
     sessions.canRun = (id) => {
@@ -217,10 +236,10 @@ export class Portal {
         brand: "Essoria",
         auth: { google: !!options.google, email: this.accounts.outbox.enabled },
         signupOpen: options.signupOpen,
-        beta: true,
+        beta: false,
         billing: this.billing.publicState(),
         channels: [
-          { id: "whatsapp", name: "WhatsApp", state: "beta", mode: "qr" },
+          { id: "whatsapp", name: "WhatsApp", state: "available", mode: "qr" },
           ...["Instagram", "Messenger", "WhatsApp Business"].map((name, i) => ({
             id: ["instagram", "facebook", "whatsapp_cloud"][i],
             name,
@@ -343,6 +362,7 @@ export class Portal {
         })),
         billing: {
           ...plan,
+          maxQuantity: this.capacity.maximum(u.id),
           metaAvailable: this.meta.allowed(u),
           ...(ownerAccess && {
             ownerAccess: true,
@@ -649,6 +669,7 @@ export class Portal {
     const last = records[size - 1];
     return {
       users,
+      capacity: before ? undefined : this.capacity.status(),
       next:
         records.length > size && last ? last.created + "." + last.rowid : null,
     };

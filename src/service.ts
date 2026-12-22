@@ -166,6 +166,9 @@ export class Service {
     this.app.use(
       siteRouter(config, {
         signupOpen: options.signupOpen,
+        qrAvailable: this.portal.capacity.limit
+          ? () => this.portal.capacity.status()!.available > 0
+          : undefined,
         paidPlan: plan.enabled && plan.mode === "live",
         mail: !!options.mailer,
         google: !!options.google,
@@ -418,6 +421,9 @@ export class Service {
       this.heartbeat.unref();
       if (this.config.autoStart) await this.sessions.resume();
       this.sessionCheck = setInterval(() => {
+        void this.portal.billing.recoverExpiredCheckout().catch(() => {
+          if (!this.closing) this.diagnostics.failure("portal", "Provider");
+        });
         void this.sessions
           .reconcileAccess(this.config.autoStart)
           .catch((error) => {

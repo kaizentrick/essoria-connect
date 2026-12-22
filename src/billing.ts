@@ -1,3 +1,4 @@
+import { checkoutWindow } from "./capacity.js";
 import Stripe from "stripe";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Request } from "express";
@@ -54,6 +55,7 @@ export class Billing {
   private reconciliation: Promise<void> = Promise.resolve();
   private operations = new Map<string, Promise<void>>();
   private deleting = new Set<string>();
+  private checkedAttempt = "";
 
   constructor(
     private portal: Portal,
@@ -97,7 +99,7 @@ export class Billing {
     return {
       ...plan,
       mode,
-      maxQuantity,
+      maxQuantity: this.options.maxNumbers || maxQuantity,
       enabled: ready,
       manageable,
       reason: ready
@@ -202,9 +204,56 @@ export class Billing {
     }
   }
   private attempt(id: string): Attempt | undefined {
-    return this.portal.store.db
+    const attempt = this.portal.store.db
       .prepare("SELECT * FROM billing_attempts WHERE user_id=?")
       .get(id) as Attempt | undefined;
+    // No link was handed out without saving its session ID first. Its
+    // provider-side expiration has passed as well. A known session requires
+    // a signed expiry or a read from Stripe, not just our local clock.
+    if (
+      attempt &&
+      !attempt.session &&
+      attempt.id.startsWith("essoria-qr-") &&
+      attempt.created + checkoutWindow + 60_000 <= Date.now()
+    ) {
+      this.forget(attempt.id);
+      return;
+    }
+    return attempt;
+  }
+  // If Stripe could not deliver an expiry, confirm it with a read. Check at
+  // most one overdue link per minute, rotating past any unresolved payments.
+  async recoverExpiredCheckout() {
+    if (!this.portal.capacity.limit || !this.publicState().manageable) return;
+    const { store } = this.portal;
+    const row = store.db
+      .prepare(
+        `
+      SELECT a.id, a.user_id, a.session, c.stripe_customer
+      FROM billing_attempts a JOIN customers c ON c.id=a.user_id
+      WHERE a.session IS NOT NULL AND a.created+CASE WHEN a.id LIKE 'essoria-qr-%' THEN ? ELSE 86400000 END < ?
+      ORDER BY a.id<=?,a.id LIMIT 1
+    `,
+      )
+      .get(checkoutWindow, Date.now() - 60_000, this.checkedAttempt);
+    if (!row) return;
+    this.checkedAttempt = String(row.id);
+    const stripe = await this.verified(false);
+    const s = await stripe.checkout.sessions.retrieve(String(row.session));
+    if (s.status !== "expired" || !store.db.isOpen) return;
+    if (
+      s.id !== row.session ||
+      s.mode !== "subscription" ||
+      s.livemode !== (this.publicState().mode === "live") ||
+      !row.stripe_customer ||
+      idOf(s.customer) !== row.stripe_customer ||
+      s.client_reference_id !== row.user_id
+    )
+      throw new Error("No se pudo confirmar la sesión vencida de Stripe.");
+    store.assertLease();
+    store.db
+      .prepare("DELETE FROM billing_attempts WHERE id=? AND session=?")
+      .run(String(row.id), s.id);
   }
   private forget(id: string) {
     this.portal.store.db
@@ -221,6 +270,10 @@ export class Billing {
       : await stripe.checkout.sessions.create(
           {
             mode: "subscription",
+            // Fixed once per attempt, including idempotent retries and restarts.
+            ...(a.id.startsWith("essoria-qr-") && {
+              expires_at: Math.ceil((a.created + checkoutWindow) / 1000),
+            }),
             adaptive_pricing: { enabled: false },
             automatic_tax: { enabled: false },
             customer: u.stripe_customer,
@@ -285,6 +338,7 @@ export class Billing {
       throw new Error(
         "Retira primero las instancias que ya no necesites. No borraremos tus datos automáticamente.",
       );
+    this.portal.capacity.checkOrder(u.id, quantity);
   }
   async checkout(user: any, quantity = 1): Promise<string> {
     return this.forUser(user.id, async (u) => {
@@ -354,7 +408,9 @@ export class Billing {
           throw new Error("El pedido anterior sigue pendiente.");
         this.forget(previous.id);
       }
-      const id = "essoria-checkout-" + randomUUID(),
+      const id =
+          (this.portal.capacity.limit ? "essoria-qr-" : "essoria-checkout-") +
+          randomUUID(),
         identifier =
           "essoria-subscribe-" +
           Array.from(randomBytes(8), (b) =>
@@ -367,6 +423,7 @@ export class Billing {
           .get(u.id);
         if (!latest || isSubscriptionOpen(latest))
           throw new Error("Revisa la suscripción de tu cuenta.");
+        this.portal.capacity.checkOrder(u.id, quantity);
         db.prepare("INSERT INTO billing_checkouts VALUES(?,?,?,?)").run(
           id,
           u.id,
@@ -394,6 +451,7 @@ export class Billing {
   ): Promise<string> {
     return this.forUser(user.id, async (u) => {
       const changing = quantity !== undefined;
+      let undoReservation: (() => void) | undefined;
       if (cancel && changing) throw new Error("Elige una sola operación.");
       const stripe = await this.verified(changing);
       if (!u.stripe_customer || u.owner_access === 1)
@@ -454,6 +512,8 @@ export class Billing {
             "Actualiza la página para ver la cantidad y el estado de pago actuales.",
           );
         params.configuration = config;
+        if (quantity > u.billing_quantity)
+          undoReservation = this.portal.capacity.reserveChange(u.id, quantity);
         params.flow_data = {
           type: "subscription_update_confirm",
           subscription_update_confirm: {
@@ -466,7 +526,12 @@ export class Billing {
           },
         };
       }
-      return (await stripe.billingPortal.sessions.create(params)).url;
+      try {
+        return (await stripe.billingPortal.sessions.create(params)).url;
+      } catch (error) {
+        undoReservation?.();
+        throw error;
+      }
     });
   }
   private itemFor(sub: Stripe.Subscription, u: any) {
@@ -799,6 +864,10 @@ export class Billing {
       );
       if (!finished(sub.status))
         db.prepare("DELETE FROM billing_attempts WHERE user_id=?").run(u.id);
+      this.portal.capacity.reconcile(
+        u.id,
+        finished(sub.status) ? 0 : item.quantity!,
+      );
       this.record(eventId);
     });
   }

@@ -22,7 +22,7 @@ const date = (t) =>
 const paymentStateText = (state, trialUntil) =>
   state === "beta"
     ? trialUntil > Date.now()
-      ? "Prueba beta"
+      ? "Prueba gratuita"
       : "Prueba finalizada"
     : {
         active: "Suscripción activa",
@@ -641,12 +641,7 @@ function billingBlock() {
   const trial = b.trial && active;
   const usageNote = trial
     ? "Tu saldo se comparte entre todos tus canales habilitados durante los siete días de prueba."
-    : b.paid
-      ? "Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger." +
-        (b.metaAvailable
-          ? ""
-          : " El acceso público sigue en revisión por Meta.")
-      : "";
+    : "Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger.";
   const quotaTitle = trial
     ? "Envíos de prueba disponibles"
     : "Respuestas oficiales disponibles";
@@ -665,19 +660,31 @@ function billingBlock() {
         : ""
     }
     ${
-      !owner && active && limit > 0
-        ? `<div class="${trial ? "billing-usage" : "official-balance"}">
+      !owner && b.paid && !b.metaAvailable
+        ? `<div class="official-balance"><h3>Canales oficiales en revisión</h3><p>Cuando Meta apruebe el acceso, tu empresa podrá compartir ${fmt(b.officialSendRequests)} respuestas al mes entre WhatsApp Business, Instagram y Messenger.</p></div>`
+        : !owner && active && limit > 0
+          ? `<div class="${trial ? "billing-usage" : "official-balance"}">
       <h3 id="usage-label">${quotaTitle}</h3>
       <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
       <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
       <p>${usageNote}</p>
       ${threshold ? `<p class="quota-notice">${remaining ? "Queda el " + Math.ceil((100 * remaining) / limit) + " % de tu saldo." : "Llegaste al límite. " + (trial ? "Activa un plan para seguir enviando." : "Los envíos QR siguen disponibles.")} No hay cargos por excedentes.</p>` : ""}</div>`
-        : ""
+          : ""
     }
     ${trial ? `<div class="plan-details"><strong>Fin de la prueba</strong><span>${end(b.state === "trialing" ? b.paidUntil : me.user.trialUntil)}</span></div>` : ""}
     ${!owner && !b.enabled && !b.subscribed ? `<p class="billing-note">${icon("shield")} Los cobros están desactivados.</p>` : ""}
     ${
-      buying || change
+      (buying || change) &&
+      (b.maxQuantity < min ||
+        (change && b.maxQuantity <= b.quantity) ||
+        (add && b.maxQuantity < initial))
+        ? '<p class="access-info">Por ahora no hay espacio para más números QR. Puedes <a href="/contacto">contactarnos</a> o volver a consultar la disponibilidad más tarde.</p>'
+        : ""
+    }
+    ${
+      (buying || change) &&
+      b.maxQuantity >= min &&
+      (buying || b.maxQuantity > min)
         ? `<form id="billing-form" class="billing-form">
       <div class="billing-choice">
         <div><label for="instance-quantity">${buying ? "¿Cuántas instancias necesitas?" : "Cambiar cantidad contratada"}</label><p>Un número QR por instancia.</p></div>
@@ -727,7 +734,11 @@ function bindBilling() {
         valid = Number.isInteger(q) && qty.validity.valid;
       byId("monthly-total").textContent = valid
         ? formatPrice(q)
-        : "Elige una cantidad válida";
+        : q > Number(qty.max)
+          ? Number(qty.max) === 1
+            ? "Solo queda una instancia para tu cuenta"
+            : "Puedes contratar hasta " + qty.max + " instancias en total"
+          : "Elige una cantidad válida";
       byId("checkout").disabled =
         !valid || (me.billing.paid && q === me.billing.quantity);
       for (const el of form.querySelectorAll("button[data-step]"))
@@ -1307,7 +1318,7 @@ async function pollQR() {
             "El código venció. Esperando uno nuevo…";
         }, remaining);
         byId("pairing-state").textContent =
-          "El código se renueva automáticamente. No lo compartas.";
+          "El QR se renueva durante unos minutos. Si vence, puedes solicitar otro. No lo compartas.";
         byId("pairing-output").scrollIntoView({ block: "nearest" });
       }
       updateStatus("qr");
