@@ -1,4 +1,4 @@
-import { brand, logo } from "./home.js";
+import { brand, icon, logo } from "./home.js";
 
 export const adminHtml = (diagnostics = false) => `<!doctype html>
 <html lang="es">
@@ -7,39 +7,82 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <meta name="robots" content="noindex">
     <title>Consola del operador · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
-    <link rel="stylesheet" href="/assets/essoria.css?v=2.2">
-    <link rel="stylesheet" href="/admin.css?v=2.2">
+    <link rel="stylesheet" href="/assets/essoria.css?v=4.0">
+    <link rel="stylesheet" href="/admin.css?v=3.0">
+    <link rel="stylesheet" href="/assets/operator-users.css?v=1.0">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
-    <script src="/admin.js?v=2.2" defer></script>
+    <script src="/admin.js?v=3.0" type="module"></script>
   </head>
   <body>
     <main>
       <header>
         <a href="/" aria-label="Essoria, inicio">${logo()}</a>
-        <button id="operator-exit" class="secondary" hidden>Cerrar sesión</button>
+        <button id="operator-exit" class="secondary" hidden>${icon("exit")}Cerrar sesión</button>
       </header>
       <h1>Consola del operador</h1>
       <p id="notice" role="status" class="app-notice"></p>
       <form id="login" class="app-form block" method="post">
-        <p>Usa tu clave de operador para gestionar las instancias autorizadas.</p>
-        <label>Clave de acceso<input id="access-key" type="password" autocomplete="off" required></label>
+        <p>Ingresa con tu clave de operador.</p>
+        <label>Clave de acceso<input id="access-key" type="password" autocomplete="current-password" required></label>
         <button>Entrar</button>
         <a href="/entrar">Iniciar sesión como cliente</a>
       </form>
       <section id="workspace" hidden>
-        <form id="create" class="block" method="post">
-          <label>Nombre de la instancia<input id="account-name" maxlength="64" required></label>
-          <button>Crear instancia</button>
-        </form>
-        <div class="section-bar"><h2>Instancias</h2><button id="refresh" class="secondary">Actualizar estados</button></div>
-        <section id="pairing" class="block" hidden>
-          <h2 id="pairing-title"></h2>
-          <p id="pairing-state" role="status"></p>
-          <img id="qr" alt="Código QR de vinculación" hidden>
-          <p>En WhatsApp, abre Dispositivos vinculados y pulsa Vincular un dispositivo. Mantén el código en privado.</p>
-          <button id="close-pairing" class="secondary">Cerrar</button>
+        <nav id="operator-nav" aria-label="Consola del operador" hidden>
+          <button id="show-users" aria-controls="users" aria-pressed="true">${icon("user")}Usuarios</button>
+          <button id="show-instances" aria-controls="instances" aria-pressed="false">${icon("grid")}Instancias</button>
+        </nav>
+        <section id="users" aria-labelledby="show-users" hidden>
+          <dl id="user-totals" hidden>
+            <div><dt>Registrados</dt><dd id="registered-count"></dd></div>
+            <div><dt>En prueba</dt><dd id="trial-count"></dd></div>
+            <div><dt>Con plan pagado</dt><dd id="paid-count"></dd></div>
+            <div><dt>Números vinculados</dt><dd id="linked-count"></dd></div>
+          </dl>
+          <div class="user-actions">
+            <label class="user-search">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+              <input id="user-search" type="search" aria-label="Buscar por nombre, correo o teléfono" placeholder="Nombre, correo o teléfono" autocomplete="off" spellcheck="false">
+            </label>
+            <select id="user-filter" aria-label="Filtrar por acceso">
+              <option value="all">Todos los accesos</option>
+              <option value="trial">En prueba</option>
+              <option value="paid">Plan pagado</option>
+              <option value="owner">Propietario</option>
+              <option value="inactive">Sin acceso activo</option>
+            </select>
+            <button id="refresh-users" class="secondary">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v6h-6m6-1a8.5 8.5 0 1 0 0 6"/></svg>Actualizar
+            </button>
+          </div>
+          <p id="users-status" role="status"></p>
+          <div id="user-directory" hidden>
+            <div class="directory-columns" aria-hidden="true">
+              <span>Usuario</span><span>Registro</span><span>Suscripción</span><span>Consumo</span><span>WhatsApp</span>
+            </div>
+            <div id="user-rows"></div>
+          </div>
+          <div id="user-pages" hidden>
+            <button class="secondary" id="previous-users">Anterior</button>
+            <span id="page-count"></span>
+            <button class="secondary" id="next-users">Siguiente</button>
+          </div>
         </section>
-        <div id="accounts"></div>
+        <section id="instances" hidden>
+          <form id="create" class="block" method="post">
+            <label>Nombre de la instancia<input id="account-name" maxlength="64" required></label>
+            <button>Crear instancia</button>
+          </form>
+          <div class="section-bar"><h2>Instancias</h2><button id="refresh" class="secondary">Actualizar estados</button></div>
+          <section id="pairing" class="block" hidden>
+            <h2 id="pairing-title"></h2>
+            <p id="pairing-state" role="status"></p>
+            <img id="qr" alt="Código QR de vinculación" hidden>
+            <p>En WhatsApp, abre Dispositivos vinculados y pulsa Vincular un dispositivo. Mantén el código en privado.</p>
+            <button id="close-pairing" class="secondary">Cerrar</button>
+          </section>
+          <div id="accounts"></div>
+        </section>
       </section>
       <footer>Essoria en tu servidor · <a href="/estado">Estado del servicio</a></footer>
     </main>
@@ -48,7 +91,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
 
 export const adminCss = `
 body{padding:0;background:#f6f9f9}
-main{width:min(100% - 40px,850px)}
+main{width:min(100% - 40px,1160px);padding:36px 0 48px}
 main:has(#login:not([hidden])){max-width:480px}
 header,.account-title{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 h1{font-size:clamp(1.9rem,5vw,2.35rem);margin:40px 0 24px}
@@ -71,6 +114,7 @@ footer{color:#516068;font-size:.86rem;margin-top:28px}
 `;
 
 export const adminJs = `
+import { createUserDirectory } from "/assets/operator-users.js?v=1.0";
 (() => {
   let key = "",
     allowed = new Set(),
@@ -106,9 +150,31 @@ export const adminJs = `
     reconnecting:"Reconectando",connection_rejected:"Conexión rechazada",paused:"Pausado",logged_out:"Desvinculado",
     error:"Requiere atención",identity_mismatch:"Número diferente",replaced:"Conexión reemplazada"
   };
+  const directory = createUserDirectory(states, () => {
+    clearSession();
+    notice("Tu acceso terminó. Vuelve a ingresar con tu clave.");
+  });
+  function showSection(users) {
+    notice("");
+    el("users").hidden = !users;
+    el("instances").hidden = users;
+    el("show-users").setAttribute("aria-pressed", String(users));
+    el("show-instances").setAttribute("aria-pressed", String(!users));
+    if (users) {
+      stopPair();
+      el("accounts").replaceChildren();
+      void directory.load(key);
+    } else {
+      directory.clear();
+      void refresh().catch(e => notice(e.message));
+    }
+  }
+  el("show-users").onclick = () => showSection(true);
+  el("show-instances").onclick = () => showSection(false);
+  el("refresh-users").onclick = () => directory.load(key);
   async function refresh() {
     const rows = data(await call("whatsapp_account_list")).accounts;
-    if (!key) return;
+    if (!key || el("instances").hidden) return;
     el("accounts").replaceChildren();
     if(!rows.length) el("accounts").textContent="No hay instancias disponibles para esta clave.";
     for (const a of rows) {
@@ -126,7 +192,8 @@ export const adminJs = `
       const state = document.createElement("p");
       state.textContent = [
         a.label ? a.name : "",
-        a.selfJid ? "+"+a.selfJid.split("@")[0].split(":")[0] : "Sin teléfono vinculado",
+        a.selfJid && !["logged_out","identity_mismatch","qr"].includes(a.state)
+          ? "+"+a.selfJid.split("@")[0].split(":")[0] : "Sin teléfono vinculado",
         ({latest_batch_received:"Último lote de historial recibido",syncing:"Sincronizando mensajes",partial:"Sincronización parcial"})[a.syncStatus] || "Historial sin sincronizar"
       ].filter(Boolean).join(" · ");
       row.append(heading, state);
@@ -248,20 +315,23 @@ export const adminJs = `
     const submit=el("login").querySelector("button");
     if (submit.disabled) return;
     submit.disabled=true;
-    key = el("access-key").value;
+    key = el("access-key").value.trim();
+    el("access-key").value = "";
     try {
       const r = await fetch("/api/tools/list", {
         headers: { Authorization: "Bearer " + key },
+        cache: "no-store", credentials: "omit", redirect: "error",
       });
       if (!r.ok) throw new Error("La clave de acceso no es válida.");
-      allowed = new Set((await r.json()).tools);
-      await refresh();
+      const access = await r.json();
+      if (!key) return;
+      allowed = new Set(access.tools);
+      el("operator-nav").hidden = !access.operator;
       el("workspace").hidden = false;
       el("operator-exit").hidden = false;
       el("login").hidden = true;
-      el("access-key").value = "";
       el("create").hidden = !allowed.has("whatsapp_account_create");
-      notice("");
+      showSection(access.operator === true);
     } catch (e) {
       key = "";
       allowed.clear();
@@ -284,6 +354,10 @@ export const adminJs = `
   function clearSession(){
     key = "";
     allowed.clear();
+    directory.clear();
+    el("operator-nav").hidden = true;
+    el("users").hidden = true;
+    el("instances").hidden = true;
     stopPair();
     el("login").reset();
     el("create").reset();

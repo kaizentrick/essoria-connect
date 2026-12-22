@@ -1,0 +1,366 @@
+const byId = (id) => document.getElementById(id);
+const format = (n) => n.toLocaleString("es-MX");
+const date = (value, time = false) =>
+  value
+    ? new Date(value).toLocaleString("es-MX", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        ...(time && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+      })
+    : "Sin fecha";
+const subscriptionStates = {
+  active: "Activa",
+  trialing: "En prueba",
+  past_due: "Pago pendiente",
+  unpaid: "Pago pendiente",
+  awaiting_payment: "Pago pendiente",
+  incomplete: "Pago incompleto",
+  incomplete_expired: "Pago vencido",
+  canceled: "Cancelada",
+  paused: "Pausada",
+  disputed: "Pago en revisión",
+  refunded: "Reembolsada",
+  fraud_warning: "Pago en revisión",
+};
+const officialStates = {
+  pending: "Registro pendiente",
+  expired: "Acceso vencido",
+  connected: "Vinculado",
+  unconfirmed: "Por confirmar",
+};
+function el(type, className, text) {
+  const node = document.createElement(type);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function field(label, value) {
+  const group = el("div");
+  group.append(el("dt", "", label), el("dd", "", value));
+  return group;
+}
+function access({ billing: b }) {
+  if (b.ownerAccess) return "owner";
+  if (!b.accessActive) return "inactive";
+  return b.paid ? "paid" : "trial";
+}
+function billingLabel({ billing: b }) {
+  if (b.ownerAccess) return "Propietario";
+  if (b.state === "beta" || b.state === "trialing")
+    return b.accessActive ? "En prueba" : "Prueba vencida";
+  if (b.state === "active") {
+    if (!b.accessActive) return "Sin acceso activo";
+    if (b.cancelAt) return "Fin programado";
+  }
+  return subscriptionStates[b.state] || "Por confirmar";
+}
+function trialEnd(user) {
+  return user.billing.state === "trialing"
+    ? user.billing.paidUntil
+    : user.trialUntil;
+}
+function period(user) {
+  const b = user.billing;
+  if (b.ownerAccess) return "Sin vencimiento";
+  if (b.paid && b.cancelAt) return "Fin el " + date(b.cancelAt);
+  if (b.paid) return "Hasta el " + date(b.paidUntil);
+  if (access(user) === "trial") return "Hasta el " + date(trialEnd(user));
+  return "Acceso inactivo";
+}
+function links(user) {
+  return [
+    ...user.numbers.filter((n) => n.linked).map((n) => n.phone || "Vinculado"),
+    ...user.officialPhones
+      .filter((n) => n.state === "connected")
+      .map((n) => n.name),
+  ];
+}
+function quota(u) {
+  return (
+    format(u.requests) +
+    (u.monthlyLimit > 0 ? " de " + format(u.monthlyLimit) : "")
+  );
+}
+function usageLines({ billing: b, usage: u }) {
+  const meter = quota(u);
+  if (u.cycle === "month") return [meter + " por QR", "Este mes · UTC"];
+  if (u.cycle === "subscription")
+    return [format(b.qrUsed) + " por QR", meter + " oficiales"];
+  return [meter, "Solicitudes de prueba"];
+}
+function userDetails(user, states) {
+  const b = user.billing,
+    u = user.usage;
+  const body = el("div", "user-detail");
+  const account = el("dl", "user-facts");
+  account.append(field("Fecha de registro", date(user.created, true)));
+  account.append(
+    field(
+      "Acceso",
+      b.ownerAccess ? "Permanente" : b.accessActive ? "Activo" : "Inactivo",
+    ),
+  );
+  const subscription = [b.plan, b.monthlyPrice && b.monthlyPrice + " al mes"]
+    .filter(Boolean)
+    .join(" · ");
+  account.append(field("Suscripción", subscription || "Sin suscripción"));
+  if (u.cycle === "subscription") {
+    account.append(field("Inicio del ciclo", date(b.paidFrom, true)));
+    if (b.paidUntil)
+      account.append(field("Período cubierto hasta", date(b.paidUntil, true)));
+    if (b.cancelAt)
+      account.append(field("Cancelación programada", date(b.cancelAt, true)));
+    if (b.quantity)
+      account.append(field("Instancias contratadas", format(b.quantity)));
+    account.append(
+      field(
+        "Solicitudes por QR",
+        format(b.qrUsed) + (b.paid ? " · Sin tope mensual" : ""),
+      ),
+    );
+    account.append(field("Respuestas oficiales", quota(u)));
+  } else if (u.cycle === "month") {
+    account.append(
+      field(
+        "Solicitudes por QR del mes UTC",
+        format(u.requests) + " · Sin límite",
+      ),
+    );
+  } else {
+    if (b.trial || b.state === "trialing")
+      account.append(field("Fin de la prueba", date(trialEnd(user), true)));
+    account.append(field("Solicitudes de prueba", quota(u)));
+  }
+  const numbers = el("div", "user-numbers");
+  numbers.append(el("h3", "", "Números de WhatsApp"));
+  function line(name, description, state, badge) {
+    const row = el("div", "user-line");
+    const number = el("div");
+    number.append(el("strong", "", name), el("small", "", description));
+    const status = el("span", "wa-status", badge);
+    status.dataset.state = state;
+    row.append(number, status);
+    numbers.append(row);
+  }
+  user.numbers.forEach((n, i) => {
+    const label =
+      n.label || (n.primary ? "Instancia principal" : "Instancia " + (i + 1));
+    line(
+      n.phone || (n.linked ? "Número no disponible" : "Sin número vinculado"),
+      label + (n.primary && n.label ? " · Principal" : "") + " · QR",
+      n.state,
+      states[n.state] || "Por confirmar",
+    );
+  });
+  for (const n of user.officialPhones)
+    line(
+      n.name,
+      "WhatsApp Business Platform",
+      n.state === "connected" ? "open" : "paused",
+      officialStates[n.state],
+    );
+  if (!user.numbers.length && !user.officialPhones.length)
+    numbers.append(el("p", "", "Sin instancias ni números vinculados."));
+  body.append(account, numbers);
+  return body;
+}
+function userRow(user, states) {
+  const row = el("details", "user-row");
+  const summary = el("summary", "directory-columns");
+  const person = el("span", "user-identity");
+  const name = user.name || "Sin nombre";
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+  const avatar = el("span", "user-initials", initials);
+  avatar.setAttribute("aria-hidden", "true");
+  const identity = el("span");
+  identity.append(el("strong", "", name), el("small", "", user.email));
+  person.append(avatar, identity);
+  const registration = el("span", "user-registration");
+  registration.append(
+    el("span", "column-label", "Registro "),
+    date(user.created),
+  );
+  const plan = el("span", "user-subscription");
+  const badge = el("span", "user-badge", billingLabel(user));
+  badge.dataset.access = access(user);
+  plan.append(badge, el("small", "", period(user)));
+  const used = el("span", "user-usage");
+  const [first, second] = usageLines(user);
+  used.append(
+    el("span", "column-label", "Consumo "),
+    el("strong", "", first),
+    el("small", "", second),
+  );
+  const phones = el("span", "user-phones");
+  const linked = links(user);
+  phones.append(
+    el("span", "column-label", "WhatsApp "),
+    el("strong", "", linked[0] || "Sin vincular"),
+  );
+  if (linked.length > 1)
+    phones.append(el("small", "", "+ " + format(linked.length - 1) + " más"));
+  summary.append(person, registration, plan, used, phones);
+  row.append(summary, userDetails(user, states));
+  return row;
+}
+const normalize = (text) =>
+  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const digits = (text) => text.replace(/\D/g, "");
+function matches(user, query) {
+  if (!query || normalize(user.name + " " + user.email).includes(query))
+    return true;
+  const phone = digits(query);
+  if (!phone || !/^[+\d\s().-]+$/.test(query)) return false;
+  return (
+    user.numbers.some((n) => n.phone && digits(n.phone).includes(phone)) ||
+    user.officialPhones.some((n) =>
+      digits(n.name.split(" · ").at(-1)).includes(phone),
+    )
+  );
+}
+
+export function createUserDirectory(states, unauthorized) {
+  const search = byId("user-search"),
+    filter = byId("user-filter"),
+    refresh = byId("refresh-users"),
+    status = byId("users-status"),
+    rows = byId("user-rows"),
+    size = 20;
+  let users = [],
+    page = 0,
+    request = null,
+    updated = "";
+  function render(previouslyOpen = new Set()) {
+    const query = normalize(search.value.trim());
+    const found = users.filter(
+      (u) =>
+        (filter.value === "all" || access(u) === filter.value) &&
+        matches(u, query),
+    );
+    const pages = Math.ceil(found.length / size);
+    page = Math.max(0, Math.min(page, pages - 1));
+    const start = page * size;
+    rows.replaceChildren(
+      ...found.slice(start, start + size).map((u) => {
+        const row = userRow(u, states);
+        row.open = previouslyOpen.has(u.email);
+        return row;
+      }),
+    );
+    byId("user-directory").hidden = !found.length;
+    byId("user-pages").hidden = pages < 2;
+    byId("previous-users").disabled = page === 0;
+    byId("next-users").disabled = page + 1 >= pages;
+    byId("page-count").textContent = page + 1 + " de " + pages;
+    const result = !users.length
+      ? "Todavía no hay usuarios registrados."
+      : !found.length
+        ? "No hay usuarios que coincidan con la búsqueda."
+        : query || filter.value !== "all"
+          ? format(found.length) + " de " + format(users.length) + " usuarios"
+          : "Registros más recientes primero";
+    status.textContent = result + " · Actualizado a las " + updated;
+  }
+  function reset() {
+    request?.abort();
+    request = null;
+    users = [];
+    rows.replaceChildren();
+    for (const id of ["user-totals", "user-directory", "user-pages"])
+      byId(id).hidden = true;
+    for (const counter of byId("user-totals").querySelectorAll("dd"))
+      counter.textContent = "";
+    status.textContent = "";
+    byId("page-count").textContent = "";
+    search.disabled = filter.disabled = refresh.disabled = false;
+  }
+  function clear() {
+    reset();
+    search.value = "";
+    filter.value = "all";
+    page = 0;
+  }
+  async function load(key) {
+    const expanded = new Set(
+      Array.from(
+        rows.querySelectorAll("details[open] .user-identity small"),
+        (node) => node.textContent,
+      ),
+    );
+    reset();
+    const controller = new AbortController();
+    request = controller;
+    const { signal } = controller;
+    search.disabled = filter.disabled = refresh.disabled = true;
+    status.textContent = "Consultando usuarios…";
+    try {
+      const data = [];
+      let next = null;
+      do {
+        const response = await fetch(
+          "/api/operator/users" +
+            (next ? "?before=" + encodeURIComponent(next) : ""),
+          {
+            headers: { Authorization: "Bearer " + key },
+            signal,
+            cache: "no-store",
+            credentials: "omit",
+            redirect: "error",
+          },
+        );
+        if (signal.aborted) return;
+        if (response.status === 401 || response.status === 403)
+          return unauthorized();
+        if (!response.ok) throw new Error();
+        const batch = await response.json();
+        if (signal.aborted) return;
+        data.push(...batch.users);
+        next = batch.next;
+      } while (next);
+      users = data;
+      updated = new Date().toLocaleTimeString("es-MX", { hourCycle: "h23" });
+      byId("registered-count").textContent = format(users.length);
+      byId("trial-count").textContent = format(
+        users.filter((u) => access(u) === "trial").length,
+      );
+      byId("paid-count").textContent = format(
+        users.filter((u) => access(u) === "paid").length,
+      );
+      byId("linked-count").textContent = format(
+        users.reduce((n, u) => n + links(u).length, 0),
+      );
+      byId("user-totals").hidden = false;
+      render(expanded);
+    } catch {
+      if (!signal.aborted) {
+        reset();
+        status.textContent =
+          "No se pudieron consultar los usuarios. Pulsa Actualizar para reintentar.";
+      }
+    } finally {
+      if (request === controller) {
+        request = null;
+        search.disabled = filter.disabled = refresh.disabled = false;
+      }
+    }
+  }
+  search.oninput = filter.onchange = () => {
+    page = 0;
+    if (users.length) render();
+  };
+  function move(step) {
+    page += step;
+    render();
+    rows.querySelector("summary")?.focus();
+  }
+  byId("previous-users").onclick = () => move(-1);
+  byId("next-users").onclick = () => move(1);
+  return { load, clear };
+}

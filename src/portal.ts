@@ -17,7 +17,13 @@ import type { Tools } from "./mcp.js";
 import type { Config } from "./config.js";
 import Stripe from "stripe";
 import { Billing, InvalidWebhook } from "./billing.js";
-import { plan, maxQuantity, isSubscriptionOpen } from "./plan.js";
+import {
+  amountLabel,
+  plan,
+  maxQuantity,
+  isSubscriptionOpen,
+  validQuantity,
+} from "./plan.js";
 
 export type PortalOptions = IdentityOptions & {
   meta?: MetaConfig;
@@ -310,9 +316,7 @@ export class Portal {
     route("get", "/api/app/me", (req, res) => {
       const u = this.user(req),
         ownerAccess = u.owner_access === 1,
-        plan = this.billing.publicState(),
-        monthlyLimit = this.requestLimit(u),
-        numberLimit = this.numberLimit(u);
+        plan = this.billing.publicState();
       res.json({
         identity: {
           googleEnabled: !!options.google,
@@ -346,25 +350,10 @@ export class Portal {
             reason: null,
             monthlySendRequests: null,
           }),
-          numberLimit,
-          paid: !ownerAccess && this.isPaid(u),
-          qrUsed: this.isPaid(u) ? this.cycleUsage(u, "qr/") : undefined,
-          trial:
-            !ownerAccess &&
-            !u.paid_from &&
-            (u.trial_until > Date.now() ||
-              u.billing_state === "trialing" ||
-              u.billing_state === "beta"),
-          quantity: u.billing_quantity,
-          cancelAt: u.cancel_at,
-          paidFrom: u.paid_from,
-          state: u.billing_state,
-          accessActive: this.entitled(u),
-          paidUntil: u.paid_until,
-          subscribed: isSubscriptionOpen(u),
+          ...this.billingStatus(u),
           hasCustomer: !!u.stripe_customer,
         },
-        usage: { requests: this.companyUsage(u), monthlyLimit },
+        usage: this.usageStatus(u),
       });
     });
     route("post", "/api/app/tools", async (req, res) => {
@@ -561,6 +550,108 @@ export class Portal {
         .all(u.id)
         .map((r) => this.store.account(String(r.account))),
     ];
+  }
+  private billingStatus(u: any) {
+    const paid = this.isPaid(u);
+    return {
+      numberLimit: this.numberLimit(u),
+      paid: u.owner_access !== 1 && paid,
+      qrUsed: paid ? this.cycleUsage(u, "qr/") : undefined,
+      trial:
+        u.owner_access !== 1 &&
+        !u.paid_from &&
+        (u.trial_until > Date.now() ||
+          u.billing_state === "trialing" ||
+          u.billing_state === "beta"),
+      quantity: u.billing_quantity,
+      cancelAt: u.cancel_at,
+      paidFrom: u.paid_from,
+      state: u.billing_state,
+      accessActive: this.entitled(u),
+      paidUntil: u.paid_until,
+      subscribed: isSubscriptionOpen(u),
+    };
+  }
+  private usageStatus(u: any) {
+    return {
+      requests: this.companyUsage(u),
+      monthlyLimit: this.requestLimit(u),
+    };
+  }
+  operatorUsers(before?: string) {
+    // Bound synchronous work on the WhatsApp writer. A newer registration
+    // cannot shift users across pages while the operator loads the directory.
+    const size = 50;
+    const [created, row] = before?.split(".").map(Number) ?? [];
+    const records = this.store.db
+      .prepare(
+        `SELECT rowid, id, name, email, created, account, owner_access,
+          trial_until, billing_state, stripe_subscription, paid_from, paid_until,
+          billing_quantity, cancel_at
+         FROM customers WHERE (created, rowid) < (?, ?)
+         ORDER BY created DESC, rowid DESC LIMIT ?`,
+      )
+      .all(
+        created ?? Number.MAX_SAFE_INTEGER,
+        row ?? Number.MAX_SAFE_INTEGER,
+        size + 1,
+      );
+    const users = records.slice(0, size).map((u) => {
+      const ownerAccess = u.owner_access === 1;
+      const billing = this.billingStatus(u);
+      const cycle = ownerAccess
+        ? "month"
+        : u.paid_from
+          ? "subscription"
+          : "trial";
+      return {
+        name: u.name,
+        email: u.email,
+        created: u.created,
+        trialUntil: u.trial_until,
+        billing: {
+          ...billing,
+          ownerAccess,
+          plan: billing.subscribed ? plan.name : null,
+          monthlyPrice:
+            billing.paid && validQuantity(u.billing_quantity)
+              ? amountLabel(u.billing_quantity)
+              : null,
+          // Preserve the last cycle's QR count after the paid term lapses.
+          qrUsed:
+            cycle === "subscription"
+              ? (billing.qrUsed ?? this.cycleUsage(u, "qr/"))
+              : undefined,
+        },
+        usage: { ...this.usageStatus(u), cycle },
+        numbers: this.numbers(u).map((a) => {
+          // A logged-out device can retain its previous JID for identity checks.
+          const linked =
+            a.state === "open" ||
+            (!["logged_out", "identity_mismatch", "qr"].includes(a.state) &&
+              this.sessions.hasLinkedSession(a.id));
+          const phone =
+            linked &&
+            a.selfJid?.match(
+              /^(\d+)(?::\d+)?@(?:s\.whatsapp\.net|c\.us)$/,
+            )?.[1];
+          return {
+            label: a.label,
+            primary: a.id === u.account,
+            phone: phone ? "+" + phone : null,
+            linked,
+            state: a.state,
+          };
+        }),
+        officialPhones: this.meta.operatorPhones(String(u.id)),
+      };
+    });
+    const last = records[size - 1];
+    return {
+      users,
+      next:
+        records.length > size && last ? last.created + "." + last.rowid : null,
+    };
   }
   private removeNumber(customer: string, account: string) {
     if (this.customerForAccount(account)?.id !== customer)

@@ -190,6 +190,9 @@ export class Service {
           ? req.headers.authorization.slice(7)
           : "";
         let principal = token ? this.access.identify(token) : null;
+        // A delegated OAuth grant must never unlock the customer directory,
+        // even when its WhatsApp profile carries the owner role.
+        res.locals.operator = principal?.role === "owner";
         if (!principal && token) {
           try {
             const auth = await this.oauth.provider.verifyAccessToken(token);
@@ -342,8 +345,28 @@ export class Service {
     this.app.get("/api/tools/list", requireAuth, (_req, res) =>
       res.json({
         tools: this.tools.visible(res.locals.principal).map((t) => t.name),
+        ...(res.locals.operator && { operator: true }),
       }),
     );
+    this.app.get("/api/operator/users", requireAuth, (req, res) => {
+      if (!res.locals.operator)
+        return void res
+          .status(403)
+          .json({ error: "Acceso de operador requerido." });
+      const cursor = z
+        .object({
+          before: z
+            .string()
+            .regex(/^\d{1,15}\.\d{1,15}$/)
+            .optional(),
+        })
+        .strict()
+        .safeParse(req.query);
+      if (!cursor.success)
+        return void res.status(400).json({ error: "Página no válida." });
+      res.set("Cache-Control", "private, no-store, no-transform");
+      res.json(this.portal.operatorUsers(cursor.data.before));
+    });
     this.app.post("/api/tools/call", requireAuth, body, async (req, res) => {
       if (typeof req.body?.name !== "string")
         return void res.status(400).json({ error: "Tool name required" });

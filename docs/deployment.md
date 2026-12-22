@@ -127,6 +127,15 @@ La web y las cuentas de cliente están en `/` y `/app`. `/operator` es una conso
 
 El formulario de contacto guarda consultas reales en `support_requests`; no envía correo. El operador debe revisar esa tabla privada con su referencia, correo y mensaje. Los registros no se publican ni se ofrecen a herramientas de cliente.
 
+### Usuarios en la consola del operador
+
+Abre `/operator` e introduce la clave del operador en **Clave de acceso**. La sección **Usuarios** muestra las cuentas registradas de la instalación, incluidas las que no tienen instancias. Busca por nombre, correo o teléfono, filtra por acceso y abre una fila para consultar el detalle. **Actualizar** vuelve a leer la base local de Essoria. La consola muestra el último estado de facturación conciliado y no inicia operaciones con Stripe ni con WhatsApp.
+
+- La prueba comparte solicitudes entre canales. El plan pagado separa las solicitudes QR y las respuestas oficiales de su ciclo. Para propietarios se muestra el consumo QR del mes UTC, incluido el de instancias eliminadas.
+- Los números QR pausados pueden seguir vinculados. Un teléfono anterior de una sesión desvinculada no se cuenta como vínculo activo. Los números de WhatsApp Business Platform se identifican por separado, con el último estado guardado.
+- La consulta requiere la clave directa de operador. Las sesiones web de cliente, el acceso permanente de propietario de una empresa, las claves de agente y los permisos OAuth no dan acceso al directorio. Las acciones sobre conexiones siguen en **Instancias**.
+- La búsqueda se hace en el navegador. Cierra sesión al terminar para retirar los datos de la vista y descartar la clave de la sesión.
+
 ## Procedimiento de publicación en Kaizen Core
 
 Conserva el inventario, el bundle Git del producto anterior y su recuperación cifrada antes de reemplazarlo. El nuevo servicio tiene usuario, releases y datos propios; no usa los volúmenes PostgreSQL/MinIO del producto de reclutamiento ni las sesiones de Evolution. El túnel propio de Essoria apunta al puerto loopback 4030. No se cambia el origen ni el túnel de Evolution hasta la aceptación de los teléfonos.

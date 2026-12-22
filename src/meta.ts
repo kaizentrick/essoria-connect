@@ -158,6 +158,22 @@ export class Meta {
       .all(customer)
       .map((o) => this.asset(customer, String(o.id)));
   }
+  // Only installed WhatsApp assets, never pending grants or provider credentials.
+  operatorPhones(customer: string) {
+    return this.channels(customer)
+      .filter((a) => a.kind === "whatsapp")
+      .map((a) => ({
+        name: a.name,
+        state:
+          a.expires <= Date.now()
+            ? "expired"
+            : a.status === "PENDING"
+              ? "pending"
+              : a.status === "CONNECTED"
+                ? "connected"
+                : "unconfirmed",
+      }));
+  }
   private all<T>(kind: string) {
     return this.store.db
       .prepare("SELECT account,id FROM slots WHERE kind=?")
