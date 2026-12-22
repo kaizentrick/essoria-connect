@@ -45,12 +45,13 @@ encrypted with a key derived from the master key and authenticated to the record
 identity. Native account-key revocation is rechecked for OAuth requests. The
 owner access key is checked by digest in existing owner grants after rotation.
 
-`src/service.ts` serves stateless Streamable HTTP MCP requests, the operator page
-and OAuth metadata. Stateless HTTP requests still share the persistent session
-manager. `src/cli.ts stdio` is a protocol bridge to that service. Standard MCP
-clients do not need an OpenAI, Anthropic, Google or other model API key here.
+`src/service.ts` serves stateless Streamable HTTP MCP requests, the dashboard at
+`/dashboard` and OAuth metadata. Stateless HTTP requests still share the
+persistent session manager. `src/cli.ts stdio` is a protocol bridge to that
+service. Standard MCP clients do not need an OpenAI, Anthropic, Google or other
+model API key here.
 
-The operator page keeps its access key in memory, uses same-origin requests and
+The dashboard keeps its access key in memory, uses same-origin requests and
 checks response generation/expiry before displaying a QR. It contains no message
 composer, campaign editor or bot configuration.
 

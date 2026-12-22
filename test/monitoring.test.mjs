@@ -91,7 +91,7 @@ test("same-origin reporting accepts only locations in our own static files, dedu
     "/app",
     "/app/mensajes",
     "/app/whatsapp",
-    "/operator",
+    "/dashboard",
   ]) {
     const html = await page(route);
     assert.match(html, /diagnostics\.js\?v=/);

@@ -149,15 +149,17 @@ export class Service {
         res.status(503).json({ status: "unavailable" });
       }
     });
-    this.app.get(["/operator", "/admin"], (_req, res) => {
-      res.set(
-        "Content-Security-Policy",
-        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      );
-      res
-        .set("Cache-Control", "no-store, no-transform")
-        .type("html")
-        .send(adminHtml(this.diagnostics.enabled));
+    this.app.get(["/dashboard", "/operator", "/admin"], (req, res) => {
+      res.set({
+        "X-Robots-Tag": "noindex",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store, no-transform",
+        "Content-Security-Policy":
+          "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      });
+      if (req.path !== "/dashboard")
+        return void res.redirect(308, "/dashboard");
+      res.type("html").send(adminHtml(this.diagnostics.enabled));
     });
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));

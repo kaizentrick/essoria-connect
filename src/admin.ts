@@ -5,12 +5,12 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
   <head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="robots" content="noindex">
-    <title>Consola del operador · Essoria</title>
+    <title>Dashboard · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
     <link rel="stylesheet" href="/assets/essoria.css?v=4.0">
     <link rel="stylesheet" href="/admin.css?v=3.0">
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.1">
-    ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}
+    ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}
     <script src="/admin.js?v=3.1" type="module"></script>
   </head>
   <body>
@@ -19,7 +19,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
         <a href="/" aria-label="Essoria, inicio">${logo()}</a>
         <button id="operator-exit" class="secondary" hidden>${icon("exit")}Cerrar sesión</button>
       </header>
-      <h1>Consola del operador</h1>
+      <h1>Dashboard</h1>
       <p id="notice" role="status" class="app-notice"></p>
       <form id="login" class="app-form block" method="post">
         <p>Ingresa con tu clave de operador.</p>
@@ -28,7 +28,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
         <a href="/entrar">Iniciar sesión como cliente</a>
       </form>
       <section id="workspace" hidden>
-        <nav id="operator-nav" aria-label="Consola del operador" hidden>
+        <nav id="operator-nav" aria-label="Dashboard" hidden>
           <button id="show-users" aria-controls="users" aria-pressed="true">${icon("user")}Usuarios</button>
           <button id="show-instances" aria-controls="instances" aria-pressed="false">${icon("grid")}Instancias</button>
         </nav>
