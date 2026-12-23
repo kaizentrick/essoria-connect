@@ -122,6 +122,7 @@ const access = z.object({
   access_token: z.string().min(5),
   expires_in: z.number().positive().optional(),
 });
+export const conversationId = z.string().regex(/^[a-zA-Z0-9_:+\/=-]{2,1024}$/);
 const msgId = z.string().min(1).max(512);
 const template = z.object({
   id: graphId,
@@ -439,6 +440,47 @@ export class MetaGraph {
       },
     );
     return sent.message_id;
+  }
+  // Provider IDs and paging URLs remain server-side. Rebuild each GET against
+  // the configured Graph origin, even if the response includes a full URL.
+  async historyPage(
+    a: Asset,
+    platform: "messenger" | "instagram",
+    after?: string,
+    conversation?: string,
+  ) {
+    if (a.kind !== "pages" || (platform === "instagram" && !a.instagram))
+      throw new GraphError(200);
+    if (
+      conversation !== undefined &&
+      !conversationId.safeParse(conversation).success
+    )
+      throw new GraphError(100);
+    const result = await this.call(
+      conversation
+        ? encodeURIComponent(conversation) + "/messages"
+        : graphId.parse(a.id) + "/conversations",
+      list,
+      a.token,
+      {
+        ...(conversation
+          ? { fields: "id,created_time,from,to,message" }
+          : { fields: "id,updated_time,participants", platform }),
+        limit: "20",
+        ...(after ? { after } : {}),
+      },
+    );
+    const cursor = result.paging?.cursors?.after;
+    const more = !!result.paging?.next;
+    const next =
+      more &&
+      cursor &&
+      cursor !== after &&
+      cursor.length <= 4096 &&
+      result.data.length
+        ? cursor
+        : undefined;
+    return { data: result.data, next, incomplete: more && !next };
   }
   async templates(a: Asset) {
     const rows = await this.all(

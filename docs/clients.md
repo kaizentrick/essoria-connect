@@ -102,5 +102,5 @@ codex mcp add essoria-cuenta-1 --url https://TU-DOMINIO/mcp
 codex mcp add essoria-cuenta-2 --url https://TU-DOMINIO/mcp
 ```
 
-El cliente descubre el recurso automáticamente. Usa `codex mcp login essoria-cuenta-1` para renovar el acceso del primer servidor. Si el cliente restringe los permisos, solicita `whatsapp:read whatsapp:send meta:read meta:reply` para ambos tipos de conexión, o solo `meta:read meta:reply` para las oficiales. Comprueba `meta_channel_list` y, si autorizaste QR, `whatsapp_account_list` antes de enviar. Reinicia o abre un chat de Codex cuando sea necesario para
+El cliente descubre el recurso automáticamente. Usa `codex mcp login essoria-cuenta-1` para renovar el acceso del primer servidor. Si el cliente restringe los permisos, solicita `whatsapp:read whatsapp:send meta:read meta:reply` para ambos tipos de conexión, o solo `meta:read meta:reply` para las oficiales. Para el historial de Messenger e Instagram, añade `meta:history` y marca la opción de historial al autorizar. Comprueba `meta_channel_list` y, si autorizaste QR, `whatsapp_account_list` antes de enviar. Reinicia o abre un chat de Codex cuando sea necesario para
 cargar los nuevos servidores.

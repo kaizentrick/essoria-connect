@@ -5,6 +5,7 @@ import type { Principal } from "./access.js";
 import { hash } from "./store.js";
 import { beginFlow, cookie, finishFlow, opaque } from "./identity.js";
 import { MetaInbox, matches, signedUser, validHook } from "./meta-inbox.js";
+import { MetaHistory } from "./meta-history.js";
 import {
   assetDisplay,
   assetKey,
@@ -62,6 +63,7 @@ const group = (a: Asset) => hash(a.kind + ":" + a.parent);
 const day = 86400000;
 export class Meta {
   private readonly inbox: MetaInbox;
+  readonly history: MetaHistory;
   private readonly graph?: MetaGraph;
   private timer?: NodeJS.Timeout;
   private busy = new Set<string>();
@@ -88,6 +90,31 @@ export class Meta {
       },
     );
     if (config) this.graph = new MetaGraph(config, portal.config.publicUrl);
+    this.history = new MetaHistory(
+      (p, channel) => {
+        const ctx = this.agentInbox(p);
+        const selected = ctx.find(channel);
+        if (
+          !p.tokenHash ||
+          !this.graph ||
+          !ctx.canReadHistory ||
+          selected.kind === "whatsapp"
+        )
+          throw missing();
+        return {
+          grant: p.tokenHash,
+          customer: ctx.customer,
+          channel,
+          kind: selected.kind,
+          route: selected.route,
+          canReply: ctx.canReply,
+          graph: this.graph,
+          asset: this.asset(ctx.customer, selected.key),
+        };
+      },
+      this.inbox,
+      (customer) => this.portal.count("meta:history:" + customer, 60, 60000),
+    );
     this.callbacks();
     this.api(route);
   }
@@ -100,6 +127,7 @@ export class Meta {
   }
   stop() {
     clearInterval(this.timer);
+    this.history.close();
   }
   allowed(u: { email: string }) {
     return (
@@ -180,7 +208,7 @@ export class Meta {
       const { key, channels } = assetDisplay(asset);
       return channels.flatMap(({ kind, name, key: route }) => {
         const id = this.inbox.channelId(user.id, key, route);
-        return id ? [{ id, kind, name, route }] : [];
+        return id ? [{ id, kind, name, route, key }] : [];
       });
     });
   }
@@ -223,6 +251,7 @@ export class Meta {
       customer,
       inbox: this.inbox,
       canReply,
+      canReadHistory: current.permissions.includes("meta:history"),
       reply: async (
         channel: string,
         thread: string,
@@ -338,11 +367,11 @@ export class Meta {
         this.store.transaction(() => {
           const fresh = check();
           const old = this.store.get<Asset>("meta-channel", customer, selected);
-          if (old)
-            this.portal.access.removeChannels(
-              customer,
-              this.inbox.forget(customer, old, a),
-            );
+          if (old) {
+            const removed = this.inbox.forget(customer, old, a);
+            this.history.forget(removed);
+            this.portal.access.removeChannels(customer, removed);
+          }
           this.inbox.bind(customer, selected, a);
           this.store.put("meta-channel", customer, selected, a);
           const rest = fresh.assets.filter((row) => assetKey(row) !== selected);
@@ -366,7 +395,9 @@ export class Meta {
   }
   private clear(customer: string, a: Asset) {
     const id = assetKey(a);
-    this.portal.access.removeChannels(customer, this.inbox.forget(customer, a));
+    const removed = this.inbox.forget(customer, a);
+    this.history.forget(removed);
+    this.portal.access.removeChannels(customer, removed);
     this.store.remove("meta-channel", customer, id);
     this.store.clear("meta-operation", id);
     this.store.clear("meta-grant", customer);

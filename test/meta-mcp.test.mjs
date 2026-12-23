@@ -106,6 +106,7 @@ async function authorize(
     numbers = [],
     reply = false,
     send = false,
+    history = false,
     duration = "30",
   } = {}) {
     const body = new URLSearchParams({
@@ -118,6 +119,7 @@ async function authorize(
     for (const id of numbers) body.append("number", id);
     if (reply) body.set("reply", "yes");
     if (send) body.set("send", "yes");
+    if (history) body.set("history", "yes");
     return form("/oauth/consent", body);
   }
   const exchange = (approval) =>
@@ -836,4 +838,348 @@ test("consolidated inboxes preserve send receipts and prevent duplicate replies 
   assert.equal(repeat.message.id, prior.message.id);
   assert.equal(f.replyCount(), 1);
   assert.equal((await me(f, destination)).usage.requests, 0);
+});
+
+// These fixtures contain invented participant IDs and provider-only metadata.
+// The agent should receive text and temporary references, even over Code Mode.
+const historyList = "meta_history_thread_list",
+  historyMessages = "meta_history_message_list";
+function historyResponse(path, params) {
+  assert.equal(params.get("limit"), "20");
+  const after = params.get("after");
+  const paging = {
+    next: "https://ignored.example.test/private-page-grant",
+    cursors: { after: "private-continuation" },
+  };
+  if (after) assert.equal(after, "private-continuation");
+  const prior = "2024-04-05T13:22:44+0000";
+  if (path === "12345/conversations") {
+    assert.equal(params.get("fields"), "id,updated_time,participants");
+    const ig = params.get("platform") === "instagram";
+    const person = ig ? "9033003820566101" : "7021003210566001";
+    const thread = (self, peer, id) => ({
+      id,
+      updated_time: prior,
+      participants: {
+        data: [
+          { id: self },
+          {
+            id: peer,
+            name: "Comercio de ejemplo",
+            email: "private@example.test",
+          },
+        ],
+      },
+    });
+    const good = thread(
+      ig ? "99001" : "12345",
+      after ? "44551001" : person,
+      ig ? "private-ig-equal=" : "private-fb-thread",
+    );
+    return Response.json(
+      after
+        ? { data: [good] }
+        : {
+            data: [
+              good,
+              thread("88888", person, "wrong-channel"),
+              thread("12345", person, "../wrong-path"),
+            ],
+            paging,
+          },
+    );
+  }
+  const ig = path === "private-ig-equal%3D/messages";
+  assert.ok(ig || path === "private-fb-thread/messages");
+  assert.equal(params.get("fields"), "id,created_time,from,to,message");
+  const me = ig ? "99001" : "12345",
+    peer = ig ? "9033003820566101" : "7021003210566001";
+  const item = (a, b, text, at = prior) => ({
+    id: "private-mid",
+    created_time: at,
+    from: { id: a },
+    to: { data: [{ id: b }] },
+    message: text,
+    attachments: [{ url: "private-content" }],
+  });
+  if (ig && after)
+    return Response.json({
+      data: [item(peer, me, "Siguiente página")],
+      paging,
+    });
+  if (ig)
+    return Response.json({
+      data: Array.from({ length: 21 }, (_, i) =>
+        item(me, peer, "Mensaje " + i),
+      ),
+      paging,
+    });
+  if (after) return Response.json({ data: [item(peer, me, "Más antiguo")] });
+  return Response.json({
+    data: [
+      item(me, peer, "Respuesta de ejemplo", "2024-04-05T13:22:45+0000"),
+      item(peer, me, "Consulta de ejemplo"),
+      item("88888", me, "private-other"),
+      item(peer, "77777", "private-other"),
+      item(me, peer, undefined),
+    ],
+    paging,
+  });
+}
+
+test("live Instagram and Messenger history is optional, scoped, paginated and leaves the synchronized inbox untouched", async (t) => {
+  let requests = 0;
+  const f = await fixture(t, {}, (path, params) => {
+    requests++;
+    return historyResponse(path, params);
+  });
+  await install(f);
+  const ordinary = await authorize(f);
+  assert.match(ordinary.html, /name="history"/);
+  assert.doesNotMatch(ordinary.html, /name="history"[^>]*checked/);
+  const basic = agent(f, (await ordinary.token()).access_token);
+  const channels = (await basic.read("meta_channel_list")).channels;
+  const fbId = channels.find((c) => c.kind === "messenger").id;
+  const igId = channels.find((c) => c.kind === "instagram").id;
+  const waId = channels.find((c) => c.kind === "whatsapp").id;
+  assert.ok(channels.every((c) => !c.canReadHistory));
+  denied(await basic.call(historyList, { channel: fbId }));
+  const limited = await authorize(f, { scope: "meta:read" });
+  assert.doesNotMatch(limited.html, /name="history"/);
+  assert.equal((await limited.token({ history: true })).scope, "meta:read");
+  const phoneOnly = await authorize(f);
+  assert.equal(
+    (await phoneOnly.token({ ids: [waId], history: true })).scope,
+    "meta:read",
+  );
+  assert.equal(requests, 0);
+  const flow = await authorize(f);
+  const issued = await flow.token({ history: true, reply: true });
+  assert.equal(issued.scope, "meta:read meta:reply meta:history");
+  const client = agent(f, issued.access_token, true);
+  assert.deepEqual(
+    await client.names(),
+    [...allNames, historyList, historyMessages].sort(),
+  );
+  const allowed = (await client.read("meta_channel_list")).channels;
+  assert.ok(allowed.every((c) => c.canReadHistory === (c.kind !== "whatsapp")));
+  const tool = (await client.list()).find((s) => s.name === historyMessages);
+  assert.equal(tool.annotations.readOnlyHint, true);
+  assert.equal(tool.annotations.openWorldHint, true);
+  assert.deepEqual(tool._meta.securitySchemes[0].scopes, [
+    "meta:read",
+    "meta:history",
+  ]);
+  const snapshot = await client.read("meta_thread_list");
+  const baseline = f.service.store.db
+    .prepare("select count(*) n from meta_messages")
+    .get().n;
+  denied(await client.call(historyList, { channel: waId }));
+  denied(
+    await client.call(historyList, { channel: fbId, cursor: "0".repeat(64) }),
+  );
+  assert.equal(requests, 0);
+  const first = await client.read(historyList, { channel: fbId });
+  assert.ok(first.nextCursor && first.incomplete);
+  assert.equal(first.items.length, 1);
+  const row = first.items[0];
+  assert.equal(row.label, "Comercio de ejemplo");
+  assert.equal(row.canReply, true);
+  assert.equal(
+    row.thread,
+    snapshot.items.find((item) => item.channel === fbId).thread,
+  );
+  const target = { channel: fbId, historyThread: row.historyThread };
+  const older = await client.read(historyList, {
+    channel: fbId,
+    cursor: first.nextCursor,
+  });
+  assert.equal(older.nextCursor, null);
+  assert.equal(older.items[0].thread, null);
+  assert.equal(older.items[0].canReply, false);
+  const messages = await client.read(historyMessages, target);
+  assert.deepEqual(
+    messages.items.map((m) => m.text),
+    [
+      "Mensaje sin texto disponible.",
+      "Consulta de ejemplo",
+      "Respuesta de ejemplo",
+    ],
+  );
+  assert.deepEqual(
+    messages.items.map((m) => m.outgoing),
+    [true, false, true],
+  );
+  assert.ok(messages.incomplete && messages.more);
+  const more = await client.read(historyMessages, {
+    ...target,
+    cursor: messages.nextCursor,
+  });
+  assert.equal(more.items[0].text, "Más antiguo");
+  assert.equal(more.more, false);
+  const ig = await client.read(historyList, { channel: igId });
+  const igMessages = await client.read(historyMessages, {
+    channel: igId,
+    historyThread: ig.items[0].historyThread,
+  });
+  assert.equal(igMessages.items.length, 21);
+  assert.ok(!igMessages.incomplete && igMessages.nextCursor);
+  assert.equal(ig.unavailable, 2);
+  assert.equal(messages.unavailable, 2);
+  const lastIg = await client.read(historyMessages, {
+    channel: igId,
+    historyThread: ig.items[0].historyThread,
+    cursor: igMessages.nextCursor,
+  });
+  assert.equal(lastIg.items[0].text, "Siguiente página");
+  assert.equal(lastIg.nextCursor, null);
+  assert.ok(lastIg.incomplete);
+  assert.doesNotMatch(
+    JSON.stringify({ first, messages, older, more, ig, igMessages }),
+    /private|@example|7021003210566001|9033003820566101|wrong-channel|ignored\.example/,
+  );
+  const reads = requests;
+  denied(await client.call(historyMessages, { ...target, channel: igId }));
+  denied(
+    await client.call(historyList, { channel: igId, cursor: first.nextCursor }),
+  );
+  denied(
+    await client.call(historyList, {
+      channel: fbId,
+      cursor: messages.nextCursor,
+    }),
+  );
+  denied(
+    await client.call(historyMessages, { ...target, cursor: first.nextCursor }),
+  );
+  denied(
+    await client.call(historyMessages, {
+      ...target,
+      historyThread: older.items[0].historyThread,
+      cursor: messages.nextCursor,
+    }),
+  );
+  denied(
+    await client.call("meta_message_reply", {
+      channel: fbId,
+      thread: row.historyThread,
+      requestId: randomUUID(),
+      text: "No enviar",
+    }),
+  );
+  const another = agent(
+    f,
+    (await (await authorize(f)).token({ ids: [fbId], history: true }))
+      .access_token,
+  );
+  denied(await another.call(historyMessages, target));
+  denied(await another.call(historyList, { channel: igId }));
+  assert.equal(requests, reads);
+  assert.equal(f.replyCount(), 0);
+  assert.equal((await me(f)).usage.requests, 0);
+  assert.equal(
+    f.service.store.db.prepare("select count(*) n from meta_messages").get().n,
+    baseline,
+  );
+  assert.deepEqual(await client.read("meta_thread_list"), snapshot);
+  const resp = await flow.refresh(issued, "meta:read");
+  assert.equal(resp.status, 200);
+  const next = await resp.json();
+  assert.deepEqual(await client.names(), readNames);
+  denied(await client.call(historyMessages, target));
+  assert.equal(
+    (await flow.refresh(next, "meta:read meta:history")).status,
+    400,
+  );
+});
+
+test("a live history request loses access during disconnection, including the old channel after re-link", async (t) => {
+  let entered, release;
+  const blocked = new Promise((r) => (release = r)),
+    started = new Promise((r) => (entered = r));
+  const f = await fixture(t, {}, async (path, params) => {
+    if (path.endsWith("/messages")) {
+      entered();
+      await blocked;
+    }
+    return historyResponse(path, params);
+  });
+  const { page } = await install(f);
+  const flow = await authorize(f);
+  const issued = await flow.token({ history: true });
+  const client = agent(f, issued.access_token);
+  const channel = (await client.read("meta_channel_list")).channels.find(
+    (c) => c.kind === "messenger",
+  ).id;
+  const result = await client.read(historyList, { channel });
+  const target = { channel, historyThread: result.items[0].historyThread };
+  assert.equal(result.items[0].canReply, false);
+  const pending = client.call(historyMessages, target);
+  await started;
+  try {
+    assert.equal(
+      (await f.api("disconnect", { key: page.key, confirm: true })).status,
+      200,
+    );
+    await f.connect("pages");
+  } finally {
+    release();
+  }
+  const answer = await pending;
+  denied(answer);
+  assert.doesNotMatch(
+    JSON.stringify(answer),
+    /Consulta de ejemplo|Respuesta de ejemplo/,
+  );
+  assert.deepEqual(await client.names(), readNames);
+  denied(await client.call(historyMessages, target));
+});
+
+test("Code Mode reads authorized history without exposing provider errors or an expired reference", async (t) => {
+  let deny = false;
+  const f = await fixture(t, {}, (path, params) =>
+    deny
+      ? Response.json(
+          { error: { code: 190, message: "private-page-grant" } },
+          { status: 400 },
+        )
+      : historyResponse(path, params),
+  );
+  await install(f);
+  const path = "/mcp/code";
+  const issued = await (
+    await authorize(f, { path, scope: "meta:read meta:history" })
+  ).token({ history: true });
+  const client = agent(f, issued.access_token, false, path);
+  const execute = (op, body = {}) => ({
+    code:
+      "async()=>await codemode.request({method:'POST',path:'/tools/" +
+      op +
+      "',body:" +
+      JSON.stringify(body) +
+      "})",
+  });
+  const { channels } = await client.read(
+    "execute",
+    execute("meta_channel_list"),
+  );
+  const channel = channels.find((c) => c.kind === "messenger").id;
+  const { items } = await client.read(
+    "execute",
+    execute(historyList, { channel }),
+  );
+  const request = execute(historyMessages, {
+    channel,
+    historyThread: items[0].historyThread,
+  });
+  assert.equal((await client.read("execute", request)).items.length, 3);
+  deny = true;
+  const response = await client.call("execute", request);
+  denied(response);
+  assert.doesNotMatch(JSON.stringify(response), /private-page-grant/);
+  deny = false;
+  const original = Date.now();
+  t.mock.method(Date, "now", () => original + 16 * 60000);
+  denied(await client.call("execute", request));
+  assert.equal(f.replyCount(), 0);
 });

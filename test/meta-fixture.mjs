@@ -64,7 +64,7 @@ const signed = (actor = "42424", at = Date.now()) => {
   ).toString("base64url");
   return digest(data).toString("base64url") + "." + data;
 };
-async function fixture(t, more = {}) {
+async function fixture(t, more = {}, historyRead) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-official-"));
   initialize(dir);
   const calls = [];
@@ -165,6 +165,15 @@ async function fixture(t, more = {}) {
           });
         templateCount++;
         return Response.json({ id: "52122", status: "PENDING" });
+      }
+      if (
+        historyRead &&
+        method === "GET" &&
+        (path.endsWith("/conversations") || path.endsWith("/messages"))
+      ) {
+        assert.equal(bearer, "Bearer private-page-grant");
+        assert.equal(body, undefined);
+        return historyRead(path, url.searchParams);
       }
       if (path.endsWith("/messages")) {
         replyCount++;

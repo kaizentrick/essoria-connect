@@ -3,7 +3,7 @@ import type { Config } from "./config.js";
 import { Store, hash } from "./store.js";
 
 export type Permission =
-  "read" | "send" | "manage" | "meta:read" | "meta:reply";
+  "read" | "send" | "manage" | "meta:read" | "meta:reply" | "meta:history";
 export const oauthScope = (permission: string) =>
   permission.startsWith("meta:") ? permission : "whatsapp:" + permission;
 type NumberGrant = { id: string; epoch: number };
@@ -113,6 +113,7 @@ export class Access {
     numbers: string[],
     metaIds: string[],
     name: string,
+    historyAvailable = false,
   ) {
     if (!metaIds.length) throw new Error("Selecciona un canal.");
     const id = hash(randomUUID());
@@ -130,6 +131,7 @@ export class Access {
         : ["meta:read", "meta:reply"],
       pendingOAuth: true,
     };
+    if (historyAvailable) record.permissions.push("meta:history");
     this.store.put(
       "access-key",
       "",
