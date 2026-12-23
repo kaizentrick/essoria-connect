@@ -1,6 +1,7 @@
 import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { GraphError } from "./meta-graph.js";
 import { Meta } from "./meta.js";
+import { metaTools } from "./meta-tools.js";
 import type { MetaConfig } from "./meta-graph.js";
 import { AgentEvents } from "./events.js";
 import { Wake, wakeSettings } from "./wake.js";
@@ -231,6 +232,7 @@ export class Portal {
     );
     this.accounts = new Accounts(this, route);
     this.meta = new Meta(this, options.meta, route);
+    tools.specs.push(...metaTools(this.meta));
     route("get", "/api/app/config", (_req, res) =>
       res.json({
         brand: "Essoria",
@@ -334,6 +336,7 @@ export class Portal {
     });
     route("get", "/api/app/me", (req, res) => {
       const u = this.user(req),
+        agentChannels = this.meta.agentChannels(u),
         ownerAccess = u.owner_access === 1,
         plan = this.billing.publicState();
       res.json({
@@ -356,8 +359,15 @@ export class Portal {
           readReceipts:
             store.get("preferences", a.id, "read-receipts") === true,
         })),
-        agents: this.agentGroups(u).map(({ members, ...agent }) => ({
+        agentChannelCount: agentChannels.length,
+        agents: this.agentGroups(u).map(({ members, metaIds, ...agent }) => ({
           ...agent,
+          numberIds: agent.permissions.includes("read") ? agent.numberIds : [],
+          channels: agent.permissions.includes("meta:read")
+            ? agentChannels
+                .filter((c) => metaIds?.includes(c.id))
+                .map(({ name, kind }) => ({ name, kind }))
+            : [],
           events: this.events.status(members),
         })),
         billing: {
@@ -415,7 +425,12 @@ export class Portal {
         .strict()
         .parse(req.body);
       const group = this.agentGroups(u).find((a) => a.id === v.id);
-      if (!group) throw new Error("Conexión no disponible");
+      if (
+        !group ||
+        !group.numberIds.length ||
+        !group.permissions.includes("read")
+      )
+        throw new Error("Conexión no disponible");
       const target =
         group.members.find((member) => this.wake.settings(member)) ?? group.id;
       this.wake.configure(target, v.settings);
@@ -500,6 +515,7 @@ export class Portal {
           if (unlink === "requested") unlinkRequested = true;
         }
         store.transaction(() => {
+          for (const key of access.channelTokens(u.id)) access.revoke(key.id);
           this.meta.forgetAccount(u.id);
           this.accounts.invalidate(u.email, true);
           store.db.prepare("DELETE FROM customers WHERE id=?").run(u.id);
@@ -715,6 +731,7 @@ export class Portal {
   private agentGroups(u: any) {
     const tokens = this.numbers(u)
       .flatMap((a) => this.access.tokens(a.id))
+      .concat(this.access.channelTokens(u.id))
       .sort(
         (a, b) =>
           (b.expiresAt || Infinity) - (a.expiresAt || Infinity) ||
@@ -726,6 +743,7 @@ export class Portal {
       const key = JSON.stringify([
         token.connection ?? token.id,
         [...token.numberIds].sort(),
+        [...(token.metaIds ?? [])].sort(),
         [...token.permissions].sort(),
       ]);
       const group = groups.get(key) ?? [];
@@ -752,6 +770,18 @@ export class Portal {
       };
     });
   }
+  resolveAgent(principal: Principal) {
+    const current = this.access.resolve(principal);
+    if (!current?.customerId) return current;
+    // Keep the consent snapshot intact for subsequent checks in the same call.
+    // Only the intersection with current bindings is ever exposed by agentInbox.
+    const active = this.meta.selected(current).length > 0;
+    const permissions = current.permissions.filter(
+      (v) => active || !v.startsWith("meta:"),
+    );
+    if (!permissions.length) return null;
+    return { ...current, permissions };
+  }
   activateConnection(
     p: Principal,
     info: { connection: string; provider?: string; permissions: Permission[] },
@@ -761,7 +791,10 @@ export class Portal {
     if (!p.tokenHash || !p.accountIds) return;
     const id = p.tokenHash,
       key = this.store.get("access-key", "", id);
-    if (!key) return;
+    if (!key) {
+      if (!legacy) throw new Error("Conexión no disponible.");
+      return;
+    }
     if (legacy && key.connection) {
       const permissions = key.permissions.filter((v: Permission) =>
         info.permissions.includes(v),
@@ -796,8 +829,19 @@ export class Portal {
         expires * 1000,
       );
       if (legacy) return;
-      const customer = this.customerForAccount(p.accountId!);
-      if (!customer) return;
+      const customer = p.customerId
+        ? this.store.db
+            .prepare("SELECT * FROM customers WHERE id=?")
+            .get(p.customerId)
+        : this.customerForAccount(p.accountId!);
+      if (
+        !customer ||
+        (p.customerId &&
+          (!p.metaIds?.length ||
+            !info.permissions.includes("meta:read") ||
+            this.meta.selected(p).length !== p.metaIds.length))
+      )
+        throw new Error("Vuelve a autorizar los canales.");
       if (!this.authorizedFor(customer, p.accountIds!))
         throw new Error("Revisa la facturación de los números seleccionados.");
       const groups = this.agentGroups(customer);
@@ -816,7 +860,13 @@ export class Portal {
           const sameOrNarrower = p.accountIds!.every((n) =>
             group.numberIds.includes(n),
           );
-          if (wake && sameOrNarrower && !this.store.get("wake", "", id)) {
+          if (
+            wake &&
+            p.accountIds!.length &&
+            info.permissions.includes("read") &&
+            sameOrNarrower &&
+            !this.store.get("wake", "", id)
+          ) {
             this.store.put("wake", "", id, wake);
             this.store.db
               .prepare(
@@ -836,11 +886,20 @@ export class Portal {
     days = 30,
     pending = false,
     connection?: string,
+    metaIds: string[] = [],
   ) {
     const u = this.user(req),
       owned = this.numbers(u);
-    if (!ids.length || ids.some((id) => !owned.some((a) => a.id === id)))
-      throw new Error("Selecciona números de tu empresa");
+    if (
+      (!ids.length && !metaIds.length) ||
+      ids.some((id) => !owned.some((a) => a.id === id))
+    )
+      throw new Error("Selecciona conexiones de tu empresa.");
+    if (metaIds.length) {
+      const available = new Set(this.meta.agentChannels(u).map((c) => c.id));
+      if (!pending || !connection || metaIds.some((id) => !available.has(id)))
+        throw new Error("Selecciona canales de tu empresa.");
+    }
     if (!this.authorizedFor(u, ids))
       throw new Error("Revisa la facturación de los números seleccionados.");
     if ((!pending || connection) && u.owner_access !== 1) {
@@ -855,6 +914,8 @@ export class Portal {
           { code: "agent_limit" },
         );
     }
+    if (metaIds.length)
+      return this.access.issueChannels(u.id, ids, metaIds, name);
     const issued = this.access.issue(
       ids[0]!,
       ["read", "send"],
@@ -906,7 +967,8 @@ export class Portal {
       .get(account, account);
   }
   guard(name: string, p: Principal): void {
-    if (p.role === "owner" || !p.accountId) return;
+    // Meta rechecks the customer, binding, enrollment and quota independently.
+    if (name.startsWith("meta_") || p.role === "owner" || !p.accountId) return;
     const u = this.customerForAccount(p.accountId);
     if (!u || u.owner_access === 1) return;
     if (

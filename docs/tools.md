@@ -1,5 +1,9 @@
 # MCP tools
 
+For official Meta inboxes, see the [five OAuth tools and examples](mcp.md#bandejas-oficiales-de-meta). The `meta:read` and `meta:reply` permissions apply only to selected inboxes. Existing QR grants keep their original scope.
+
+## WhatsApp QR
+
 Every account operation requires `account`, an account ID or exact name. An
 account credential can access only its own account, including when a caller
 manually supplies another account's name. Default pagination is 25, maximum 100.

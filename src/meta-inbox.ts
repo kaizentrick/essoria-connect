@@ -1,7 +1,8 @@
 import type { Failure } from "./diagnostics.js";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { hash, type Store } from "./store.js";
 import {
+  assetKey,
   assetRoutes,
   routeKey,
   GraphError,
@@ -10,7 +11,12 @@ import {
   type Kind,
 } from "./meta-graph.js";
 
-type Binding = { customer: string; key: string; since: number };
+type Binding = {
+  customer: string;
+  key: string;
+  since: number;
+  generation?: string;
+};
 type Body = { peer: string; label: string; text: string };
 type Row = Record<string, unknown>;
 const day = 86400000;
@@ -112,7 +118,7 @@ export class MetaInbox {
     this.store.db
       .prepare(
         `DELETE FROM slots WHERE expires>0 AND expires<=? AND kind IN
-      ('meta-grant','meta-body','meta-operation','meta-confirmation','meta-receipt','meta-removal','browser-flow','auth-enroll','auth-link')`,
+      ('meta-grant','meta-body','meta-operation','meta-confirmation','meta-receipt','meta-removal','meta-request-alias','browser-flow','auth-enroll','auth-link')`,
       )
       .run(now);
   }
@@ -124,6 +130,15 @@ export class MetaInbox {
     if (!bound || bound.customer !== customer) throw unavailable();
     return bound;
   }
+  // A consent is for one continuous installation, never a future re-link of
+  // the same provider ID. Keep the original timestamp for pre-generation rows.
+  channelId(customer: string, key: string, route: string) {
+    const bound = this.linked(route);
+    if (!bound || bound.customer !== customer || bound.key !== key) return;
+    return hash(
+      JSON.stringify([customer, key, route, bound.generation ?? bound.since]),
+    );
+  }
   bind(customer: string, key: string, a: Asset) {
     for (const channel of assetRoutes(a)) {
       const route = routeKey(channel.kind, channel.id),
@@ -134,10 +149,12 @@ export class MetaInbox {
         customer,
         key,
         since: old?.since ?? Date.now(),
+        generation: old ? old.generation : randomUUID(),
       });
     }
   }
   forget(customer: string, a: Asset, keep: Asset | undefined = undefined) {
+    const removed: string[] = [];
     const preserved = new Set(
       keep ? assetRoutes(keep).map((c) => routeKey(c.kind, c.id)) : [],
     );
@@ -145,6 +162,8 @@ export class MetaInbox {
       const route = routeKey(c.kind, c.id);
       if (preserved.has(route) || this.linked(route)?.customer !== customer)
         continue;
+      const id = this.channelId(customer, assetKey(a), route);
+      if (id) removed.push(id);
       this.store.remove("meta-route", "", route);
       this.store.clear("meta-body", route);
       this.store.clear("meta-receipt", route);
@@ -152,6 +171,7 @@ export class MetaInbox {
         .prepare("DELETE FROM meta_messages WHERE customer=? AND route=?")
         .run(customer, route);
     }
+    return removed;
   }
   private receive(route: string, mid: string, stamp: number, body: Body) {
     const bound = this.linked(route);
@@ -285,6 +305,9 @@ export class MetaInbox {
             );
             const text =
               msg.text?.body ??
+              msg.image?.caption ??
+              msg.video?.caption ??
+              msg.document?.caption ??
               msg.button?.text ??
               msg.interactive?.button_reply?.title ??
               msg.interactive?.list_reply?.title;
@@ -370,22 +393,37 @@ export class MetaInbox {
       status: row.status,
     };
   }
-  threads(customer: string, route: string, offset: number) {
-    this.requireRoute(customer, route);
+  threads(
+    customer: string,
+    route: string | string[],
+    offset: number,
+    limit = 50,
+    unreadOnly = false,
+  ) {
+    const routes = Array.isArray(route) ? route : [route];
+    for (const key of routes) this.requireRoute(customer, key);
     const rows = this.store.db
       .prepare(
         `SELECT * FROM (
-      SELECT *, SUM(1-seen) OVER(PARTITION BY thread) AS unread,
-      MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY thread) AS last_in,
-      ROW_NUMBER() OVER(PARTITION BY thread ORDER BY stamp DESC,rowid DESC) AS rank
-      FROM meta_messages WHERE customer=? AND route=? AND stamp>?
-    ) WHERE rank=1 ORDER BY stamp DESC,thread LIMIT 51 OFFSET ?`,
+      SELECT *, SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
+      MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
+      ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,rowid DESC) AS rank
+      FROM meta_messages WHERE customer=? AND route IN (SELECT value FROM json_each(?)) AND stamp>?
+    ) WHERE rank=1 AND (?=0 OR unread>0) ORDER BY stamp DESC,thread LIMIT ? OFFSET ?`,
       )
-      .all(customer, route, Date.now() - expiry, offset);
+      .all(
+        customer,
+        JSON.stringify(routes),
+        Date.now() - expiry,
+        Number(unreadOnly),
+        limit + 1,
+        offset,
+      );
     return {
-      more: rows.length > 50,
-      items: rows.slice(0, 50).map((row) => ({
+      more: rows.length > limit,
+      items: rows.slice(0, limit).map((row) => ({
         ...this.show(row),
+        route: String(row.route),
         unread: row.unread,
         until: row.last_in ? Number(row.last_in) + openWindow : 0,
       })),
@@ -396,18 +434,19 @@ export class MetaInbox {
     route: string,
     thread: string,
     offset: number,
+    limit = 100,
   ) {
     this.requireRoute(customer, route);
     const rows = this.store.db
       .prepare(
         `SELECT * FROM meta_messages WHERE customer=? AND route=? AND thread=? AND stamp>?
-      ORDER BY stamp DESC,rowid DESC LIMIT 101 OFFSET ?`,
+      ORDER BY stamp DESC,rowid DESC LIMIT ? OFFSET ?`,
       )
-      .all(customer, route, thread, Date.now() - expiry, offset);
+      .all(customer, route, thread, Date.now() - expiry, limit + 1, offset);
     return {
-      more: rows.length > 100,
+      more: rows.length > limit,
       items: rows
-        .slice(0, 100)
+        .slice(0, limit)
         .map((r) => this.show(r))
         .reverse(),
     };
@@ -419,6 +458,40 @@ export class MetaInbox {
         "UPDATE meta_messages SET seen=1 WHERE customer=? AND route=? AND thread=? AND stamp<=?",
       )
       .run(customer, route, thread, Math.min(Date.now(), until));
+  }
+  private previousRequest(customer: string, requestId: string) {
+    // A consolidated inbox keeps the original receipt IDs until they expire.
+    // Never search another customer's rows or allow the alias to grant access.
+    const previous = this.store.get<string>(
+      "meta-request-alias",
+      customer,
+      "previous",
+    );
+    const key = hash(customer + ":out:" + requestId);
+    const old = previous ? hash(previous + ":out:" + requestId) : key;
+    const row = this.store.db
+      .prepare(
+        "SELECT * FROM meta_messages WHERE customer=? AND outgoing=1 AND id IN (?,?) ORDER BY id=? DESC LIMIT 1",
+      )
+      .get(customer, key, old, key);
+    return { key, row };
+  }
+  replyStatus(
+    customer: string,
+    route: string,
+    thread: string,
+    requestId: string,
+  ) {
+    this.requireRoute(customer, route);
+    const { row } = this.previousRequest(customer, requestId);
+    if (
+      !row ||
+      row.route !== route ||
+      row.thread !== thread ||
+      Number(row.stamp) <= Date.now() - expiry
+    )
+      return null;
+    return this.show(row);
   }
   async send(
     graph: MetaGraph,
@@ -433,10 +506,7 @@ export class MetaInbox {
     if (!a || a.expires <= Date.now())
       throw new Error("Vuelve a conectar el canal para responder.");
     const { db } = this.store,
-      key = hash(customer + ":out:" + requestId);
-    const prior = db
-      .prepare("SELECT * FROM meta_messages WHERE customer=? AND id=?")
-      .get(customer, key);
+      { key, row: prior } = this.previousRequest(customer, requestId);
     if (prior) {
       if (
         prior.route !== route ||

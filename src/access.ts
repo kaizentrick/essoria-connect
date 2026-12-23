@@ -2,7 +2,21 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Config } from "./config.js";
 import { Store, hash } from "./store.js";
 
-export type Permission = "read" | "send" | "manage";
+export type Permission =
+  "read" | "send" | "manage" | "meta:read" | "meta:reply";
+export const oauthScope = (permission: string) =>
+  permission.startsWith("meta:") ? permission : "whatsapp:" + permission;
+type NumberGrant = { id: string; epoch: number };
+type ChannelGrant = {
+  customerId: string;
+  accountId: string;
+  metaIds: string[];
+  numbers: NumberGrant[];
+  permissions: Permission[];
+  name: string;
+  pendingOAuth: boolean;
+};
+const customerAnchor = (id: string) => "customer:" + id;
 export type Principal = {
   role: "owner" | "account";
   profileId: string;
@@ -10,6 +24,8 @@ export type Principal = {
   permissions: Permission[];
   accountId?: string;
   accountIds?: string[];
+  customerId?: string;
+  metaIds?: string[];
   epoch?: number;
   tokenHash?: string;
   credentialHash?: string;
@@ -90,11 +106,97 @@ export class Access {
     );
     return { token, id, expiresAt };
   }
+  // Official inboxes belong to the customer, even when there is no QR slot.
+  // These pending records have no reusable native key. Only OAuth activates them.
+  issueChannels(
+    customerId: string,
+    numbers: string[],
+    metaIds: string[],
+    name: string,
+  ) {
+    if (!metaIds.length) throw new Error("Selecciona un canal.");
+    const id = hash(randomUUID());
+    const record: ChannelGrant = {
+      customerId,
+      accountId: customerAnchor(customerId),
+      metaIds,
+      name,
+      numbers: numbers.map((id) => ({
+        id,
+        epoch: this.store.account(id).epoch,
+      })),
+      permissions: numbers.length
+        ? ["read", "send", "meta:read", "meta:reply"]
+        : ["meta:read", "meta:reply"],
+      pendingOAuth: true,
+    };
+    this.store.put(
+      "access-key",
+      "",
+      id,
+      {
+        ...record,
+        consentVersion: "2026-12-23",
+        createdAt: Date.now(),
+        lastUsedAt: null,
+      },
+      Date.now() + 125000,
+    );
+    return this.channelPrincipal(id, record);
+  }
+  private currentNumbers(record: ChannelGrant) {
+    const valid = this.store.db
+      .prepare(`SELECT 1 FROM accounts a JOIN customers c ON c.id=?
+      WHERE a.id=? AND a.epoch=? AND (c.account=a.id OR EXISTS
+      (SELECT 1 FROM company_numbers n WHERE n.customer=c.id AND n.account=a.id))`);
+    return record.numbers.filter((n) =>
+      valid.get(record.customerId, n.id, n.epoch),
+    );
+  }
+  private channelPrincipal(
+    id: string,
+    record: ChannelGrant,
+    original?: Principal,
+  ): Principal | null {
+    const customer = record.customerId;
+    if (
+      record.accountId !== customerAnchor(customer) ||
+      !this.store.db
+        .prepare("SELECT 1 FROM customers WHERE id=?")
+        .get(customer) ||
+      (original &&
+        (original.customerId !== customer ||
+          record.metaIds.some((m) => !original.metaIds?.includes(m))))
+    )
+      return null;
+    const numbers = this.currentNumbers(record);
+    if (original && numbers.some((n) => !original.accountIds?.includes(n.id)))
+      return null;
+    if (record.pendingOAuth && numbers.length !== record.numbers.length)
+      return null;
+    const permissions = record.permissions.filter(
+      (p) =>
+        (numbers.length || p.startsWith("meta:")) &&
+        (!original || original.permissions.includes(p)),
+    );
+    return {
+      role: "account",
+      profileId: hash("profile:" + customer),
+      name: record.name,
+      customerId: customer,
+      metaIds: record.metaIds,
+      permissions,
+      tokenHash: id,
+      accountIds: numbers.map((n) => n.id),
+      accountId: numbers[0]?.id,
+      epoch: numbers[0]?.epoch,
+    };
+  }
   identify(token: string): Principal | null {
     if (equalSecret(token, this.config.adminToken)) return this.owner();
     const id = hash(token),
       record = this.store.get<any>("access-key", "", id);
-    if (!record) return null;
+    if (!record || record.customerId) return null;
     try {
       const account = this.store.account(record.accountId);
       if (
@@ -105,15 +207,7 @@ export class Access {
       )
         return null;
       if (account.epoch !== record.epoch) return null;
-      const row = this.store.db
-        .prepare(
-          "SELECT expires FROM slots WHERE kind='access-key' AND account='' AND id=?",
-        )
-        .get(id) as any;
-      if (!record.lastUsedAt || record.lastUsedAt < Date.now() - 10000) {
-        record.lastUsedAt = Date.now();
-        this.store.put("access-key", "", id, record, Number(row.expires));
-      }
+      this.touch(id, record);
       return {
         role: "account",
         profileId: account.profileId,
@@ -128,6 +222,24 @@ export class Access {
       return null;
     }
   }
+  touch(id: string, record = this.store.get("access-key", "", id)) {
+    const now = Date.now();
+    if (!record || record.pendingOAuth || record.lastUsedAt > now - 10000)
+      return;
+    const row = this.store.db
+      .prepare(
+        "SELECT expires FROM slots WHERE kind='access-key' AND account='' AND id=?",
+      )
+      .get(id);
+    if (row)
+      this.store.put(
+        "access-key",
+        "",
+        id,
+        { ...record, lastUsedAt: now },
+        Number(row.expires),
+      );
+  }
   resolve(principal: Principal): Principal | null {
     if (principal.role === "owner")
       return principal.credentialHash === hash(this.config.adminToken)
@@ -136,6 +248,9 @@ export class Access {
     if (!principal.tokenHash) return null;
     const record = this.store.get<any>("access-key", "", principal.tokenHash);
     if (!record) return null;
+    if (record.customerId)
+      return this.channelPrincipal(principal.tokenHash, record, principal);
+    if (principal.customerId || principal.metaIds) return null;
     try {
       const account = this.store.account(record.accountId);
       if (
@@ -171,9 +286,20 @@ export class Access {
       return null;
     }
   }
-  tokens(accountId: string): {
+  tokens(accountId: string) {
+    const account = this.store.account(accountId);
+    return this.grants(account.id, account.epoch);
+  }
+  channelTokens(customer: string) {
+    return this.grants(customerAnchor(customer));
+  }
+  private grants(
+    anchor: string,
+    epoch?: number,
+  ): {
     id: string;
     numberIds: string[];
+    metaIds?: string[];
     unconfirmed: boolean;
     connection?: string;
     provider?: string;
@@ -183,8 +309,7 @@ export class Access {
     expiresAt: number;
     lastUsedAt: number | null;
   }[] {
-    const account = this.store.account(accountId),
-      out = [];
+    const out = [];
     for (const r of this.store.db
       .prepare(
         `SELECT s.id,s.expires,g.account AS anchor FROM slots s
@@ -192,17 +317,18 @@ export class Access {
           WHERE s.kind='access-key' AND s.account='' AND (s.expires=0 OR s.expires>?)
           AND (g.account IS NULL OR g.account=?)`,
       )
-      .all(Date.now(), account.id) as any[]) {
+      .all(Date.now(), anchor) as any[]) {
       const v = this.store.get<any>("access-key", "", r.id);
       if (v?.accountId && !r.anchor)
         this.store.db
           .prepare("INSERT OR REPLACE INTO grant_anchor VALUES(?,?)")
           .run(r.id, v.accountId);
       if (
-        v?.accountId === account.id &&
+        v?.accountId === anchor &&
         !v.pendingOAuth &&
-        v.epoch === account.epoch &&
-        (!v.numbers ||
+        v.epoch === epoch &&
+        (v.customerId ||
+          !v.numbers ||
           v.numbers.every((n: { id: string; epoch: number }) =>
             this.store.db
               .prepare("SELECT 1 FROM accounts WHERE id=? AND epoch=?")
@@ -211,9 +337,10 @@ export class Access {
       )
         out.push({
           id: r.id,
-          numberIds: v.numbers?.map((n: { id: string }) => n.id) ?? [
-            account.id,
-          ],
+          numberIds: v.customerId
+            ? this.currentNumbers(v).map((n) => n.id)
+            : (v.numbers?.map((n: NumberGrant) => n.id) ?? [anchor]),
+          metaIds: v.metaIds,
           unconfirmed: !!v.numbers && !v.connection && v.pendingOAuth !== false,
           connection: v.connection,
           provider: v.provider,
@@ -229,6 +356,43 @@ export class Access {
   revoke(id: string): void {
     this.store.remove("wake", "", id);
     this.store.remove("access-key", "", id);
+  }
+  // Disconnecting the last authorized route must also free the agent seat.
+  removeChannels(customer: string, removed: string[]) {
+    if (!removed.length) return;
+    const revoked = new Set(removed);
+    for (const {
+      id,
+      metaIds,
+      numberIds,
+      permissions,
+      expiresAt,
+    } of this.channelTokens(customer)) {
+      if (!metaIds?.some((m) => revoked.has(m))) continue;
+      const remaining = metaIds.filter((m) => !revoked.has(m));
+      if (
+        !remaining.length &&
+        (!numberIds.length || !permissions.includes("read"))
+      ) {
+        this.revoke(id);
+        continue;
+      }
+      const grant = this.store.get("access-key", "", id);
+      if (grant?.customerId === customer)
+        this.store.put(
+          "access-key",
+          "",
+          id,
+          {
+            ...grant,
+            metaIds: remaining,
+            permissions: remaining.length
+              ? permissions
+              : permissions.filter((v) => !v.startsWith("meta:")),
+          },
+          expiresAt,
+        );
+    }
   }
   removeNumber(accountId: string): void {
     const epoch = this.store.db.prepare(
@@ -251,6 +415,24 @@ export class Access {
       )
         continue;
       const remaining = numbers.filter((n) => n.id !== accountId);
+      if (grant.customerId && !grant.pendingOAuth) {
+        if (
+          !remaining.length &&
+          (!grant.metaIds.length || !grant.permissions.includes("meta:read"))
+        ) {
+          this.revoke(id);
+          continue;
+        }
+        if (!remaining.length) this.store.remove("wake", "", id);
+        this.store.put(
+          "access-key",
+          "",
+          id,
+          { ...grant, numbers: remaining },
+          Number(row.expires),
+        );
+        continue;
+      }
       if (
         !remaining.length ||
         grant.pendingOAuth ||

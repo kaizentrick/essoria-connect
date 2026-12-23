@@ -119,7 +119,7 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
           ${can ? `<div class="mc-actions"><button data-do="existing">Conectar cuenta ${icon("next")}</button><a href="/app/whatsapp">Registrar número</a></div>` : ""}
         </section>
       </div>
-      <div class="mc-explain">${icon("shield")}<p>Solo las personas de tu espacio pueden responder desde la bandeja. Los agentes MCP no tienen acceso a estos mensajes. <a href="/eliminacion-de-datos">Cómo borrar los datos</a></p></div>`;
+      <div class="mc-explain">${icon("shield")}<p>Tú decides qué canales puede leer cada agente y si puede responder. <a href="/app/agentes">Gestionar agentes</a> · <a href="/eliminacion-de-datos">Cómo borrar los datos</a></p></div>`;
   }
   function stop() {
     clearTimeout(poll);

@@ -203,7 +203,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes") {
-    const { messages } = await import("./messages.js?v=3.1");
+    const { messages } = await import("./messages.js?v=3.2");
     await messages({ root: content, escape, icon, confirmAction, me });
   } else if (route === "/app/agentes") renderAgentPage();
   else renderAccount();
@@ -951,7 +951,7 @@ function renderAgentPage() {
   content.innerHTML =
     heading(
       "Agentes",
-      "Consulta qué números puede usar cada agente y gestiona sus permisos.",
+      "Consulta qué conexiones puede usar cada agente y gestiona sus permisos.",
       me.agents.length
         ? `<a class="button" href="#conectar">${icon("plus")} Conectar agente</a>`
         : "",
@@ -959,14 +959,14 @@ function renderAgentPage() {
     `<div id="agent-list"></div>
       <section class="connect-section" id="conectar" tabindex="-1">
         <h2>${me.agents.length ? "Conectar otro agente" : "Elige tu primer agente"}</h2>
-        <p>Abre la guía de tu agente. Al volver a Essoria podrás elegir los números y la duración del permiso.</p>
+        <p>Elige las conexiones y la duración del acceso al autorizar a tu agente. Para añadir canales a un agente existente, vuelve a conectarlo y selecciona todo lo que quieras conservar.</p>
       </section>`;
   renderAgents();
   byId("conectar").append(byId("agent-guide").content.cloneNode(true));
-  if (!me.numbers.length) {
+  if (!me.numbers.length && !me.agentChannelCount) {
     byId("conectar").insertAdjacentHTML(
       "afterbegin",
-      '<div class="access-info">Necesitas una instancia para autorizar un agente. <a href="/app/conexiones">Crear instancia</a></div>',
+      `<div class="access-info">Primero <a href="/app/conexiones">crea una instancia por QR</a>${me.billing.metaAvailable ? ' o <a href="/app/mensajes">conecta un canal de Meta</a>' : ""}.</div>`,
     );
   }
   const linkedGuide = document.getElementById(location.hash.slice(1));
@@ -980,9 +980,22 @@ function renderAgents() {
   list.innerHTML = me.agents
     .map((a) => {
       const numbers = me.numbers.filter((n) => a.numberIds.includes(n.id));
-      const permission = a.permissions.includes("send")
-        ? "Leer y responder"
-        : "Solo lectura";
+      const channels = a.channels ?? [];
+      const labels = {
+        messenger: "Messenger",
+        instagram: "Instagram",
+        whatsapp: "WhatsApp Business",
+      };
+      const grants = [
+        ...channels.map(
+          (c) =>
+            `<li><a href="/app/mensajes">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}</span></li>`,
+        ),
+        ...numbers.map(
+          (n) =>
+            `<li><a href="${instanceUrl(n)}">WhatsApp QR · ${escape(numberName(n))}</a><span>${a.permissions.includes("send") ? "Leer y enviar" : "Solo lectura"}</span></li>`,
+        ),
+      ];
       const duration = a.expiresAt
         ? "Hasta el " +
           escape(
@@ -1000,17 +1013,16 @@ function renderAgents() {
         <button class="secondary" data-revoke="${escape(a.id)}" type="button" aria-haspopup="dialog" aria-label="Revocar acceso de ${escape(a.name)}">Revocar</button>
       </div>
       <dl class="grants">
-        <div><dt>Instancias</dt><dd>${numbers.map((n) => `<a href="${instanceUrl(n)}">${escape(numberName(n))}</a>`).join(" · ")}</dd></div>
-        <div><dt>Permiso</dt><dd>${permission}</dd></div>
+        <div class="granted-channels"><dt>Conexiones y permisos</dt><dd>${grants.length ? `<ul>${grants.join("")}</ul>` : "Sin conexiones disponibles"}</dd></div>
         <div><dt>Vigencia</dt><dd>${duration}</dd></div>
       </dl>
-      ${a.provider === "openai" ? dotAlerts(a) : ""}
+      ${a.provider === "openai" && numbers.length ? dotAlerts(a) : ""}
     </article>`;
     })
     .join("");
   const cards = list.querySelectorAll(".connected-agent");
   me.agents.forEach((agent, index) => {
-    if (agent.provider !== "openai" || agent.wake)
+    if (agent.numberIds.length && (agent.provider !== "openai" || agent.wake))
       manualWake(cards[index], agent);
   });
   for (const button of list.querySelectorAll("[data-revoke]")) {
@@ -1019,7 +1031,7 @@ function renderAgents() {
       if (
         !(await confirmAction(
           "¿Revocar el acceso de " + agent.name + "?",
-          "Perderá el acceso a los números que compartes con este agente. WhatsApp seguirá conectado.",
+          "El agente perderá el acceso a todos los canales y números que le compartiste. Seguirán conectados a Essoria.",
           "Revocar acceso",
         ))
       )
@@ -1029,7 +1041,7 @@ function renderAgents() {
         await request("/api/app/agents/revoke", { id: agent.id });
         me.agents = me.agents.filter((a) => a.id !== agent.id);
         renderAgentPage();
-        notice("Acceso revocado. WhatsApp sigue conectado.");
+        notice("Acceso revocado. Tus conexiones siguen activas en Essoria.");
         content.querySelector("h1").tabIndex = -1;
         content.querySelector("h1").focus();
       } catch (e) {

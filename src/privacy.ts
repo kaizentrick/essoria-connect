@@ -3,7 +3,7 @@ export const privacy = {
   description:
     "Cómo utilizamos, protegemos y eliminamos tus datos de Essoria, Google y los canales de Meta.",
   body: `<div class="document-opening"><h1>Privacidad en Essoria.</h1>
-  <p>Versión del 22 de diciembre de 2026 · México</p></div>
+  <p>Versión del 23 de diciembre de 2026 · México</p></div>
   <article class="reading-copy">
     <h2>Quién es responsable</h2>
     <p>KaizenTrick, S.A.P.I. de C.V., con domicilio en Blvd. Palmas Hills 1, Villa de las Palmas, C.P. 52787, Naucalpan de Juárez, Estado de México, México, es responsable de Essoria. Puedes <a href="/contacto">contactarnos aquí</a> o escribir a <a href="mailto:contacto@kaizentrick.com">contacto@kaizentrick.com</a>.</p>
@@ -15,7 +15,9 @@ export const privacy = {
     <p>Para evitar duplicados y aplicar los límites guardamos los identificadores de solicitudes, fechas y contadores. El control de frecuencia del QR usa un identificador protegido del número y la hora de las solicitudes. No enviamos mensajes, contactos ni datos de vinculación a Stripe.</p>
     <h2>Mensajes de negocio en Meta</h2>
     <p>Si habilitas la bandeja de Messenger, Instagram profesional o WhatsApp Business Platform, recibimos identificadores de autorización, nombres de negocios, páginas, cuentas y números que elijas, sus credenciales de acceso y las plantillas de WhatsApp que consultes o crees. Los usamos para mostrar tus activos, conectar los elegidos y gestionar su suscripción a mensajes.</p>
-    <p>Para que puedas atender y responder las conversaciones, procesamos el identificador del remitente, el número o nombre si se incluye, el texto de los mensajes, el canal, la hora y el estado de entrega que recibimos. Conservamos el texto y los identificadores de las conversaciones de la bandeja hasta 30 días. Al desconectar el canal eliminamos sus datos de la base activa. No compartimos esta bandeja con agentes de IA ni usamos los mensajes para entrenar modelos, publicidad, perfiles comerciales o reventa.</p>
+    <p>Para que puedas atender y responder las conversaciones, procesamos el identificador del remitente, el número o nombre si se incluye, el texto de los mensajes, el canal, la hora y el estado de entrega que recibimos. Conservamos el texto y los identificadores de las conversaciones de la bandeja hasta 30 días. Al desconectar el canal eliminamos sus datos de la base activa. Essoria no usa esos mensajes para entrenar modelos, publicidad, perfiles comerciales o reventa.</p>
+    <p>Por defecto, tus agentes no tienen acceso a esta bandeja. Si eliges canales en la autorización de un agente, su proveedor podrá recibir el texto consultado, nombres visibles, identificadores de conversación, fechas, canales y estados para atender tus conversaciones. Las credenciales de Meta se quedan en Essoria. Responder requiere un permiso adicional.</p>
+    <p>Elige un proveedor y una configuración adecuados para el tratamiento de esos datos. Consulta sus políticas de conservación y uso. Puedes retirar el acceso en <a href="/app/agentes">Agentes</a>. La revocación impide nuevas consultas y respuestas, pero los datos ya recibidos por el proveedor están sujetos a sus condiciones de eliminación.</p>
     <h2>Dispositivos por QR y agentes</h2>
     <p>La vinculación opcional por QR usa WhatsApp Web mediante un servicio no oficial. Con tu autorización conservamos credenciales del dispositivo, contactos, chats, mensajes sincronizados y recibos para mantener la conexión y ejecutar solicitudes. Los permisos de cada agente se limitan a las instancias que elijas. El proveedor de un agente que conectes podrá procesar el contenido solicitado según sus propias condiciones. Puedes revocar ese permiso en Agentes.</p>
     <p>No solicitamos datos personales sensibles. Los mensajes pueden contener información privada de otras personas. Conecta solo activos para los que estés autorizado y evita incluir datos sensibles en las consultas y solicitudes de soporte.</p>

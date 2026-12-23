@@ -246,3 +246,34 @@ button,
       border-color 0.18s;
   }
 }
+.select-all:not([hidden]) {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  color: #005e56;
+  font-weight: 570;
+  padding: 12px 0;
+  margin: 12px 0 -12px;
+  cursor: pointer;
+}
+.number-info {
+  min-width: 0;
+}
+.number.send-option {
+  background: #f7fafb;
+  border-style: dashed;
+}
+.number.send-option:has(input:checked) {
+  border-style: solid;
+  background: #e9faf6;
+}
+.send-option:has(input:disabled),
+input:disabled {
+  cursor: not-allowed;
+}
+.sharing {
+  font-size: 0.88rem;
+}
+.sharing a {
+  color: #00665f;
+}
