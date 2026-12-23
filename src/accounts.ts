@@ -436,7 +436,7 @@ export class Accounts {
       a.id,
       now,
       now + plan.trialDays * 86400000,
-      "2026-12-22",
+      "2026-12-23",
     );
     this.invalidate(email);
     this.portal.newSession(id, res);

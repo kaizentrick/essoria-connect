@@ -1,6 +1,6 @@
 # Essoria
 
-Conecta tu WhatsApp con tu propio agente de IA. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web pública responsive en español, panel privado, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
+Conecta tu agente de IA con WhatsApp por QR y con tus bandejas autorizadas de Messenger, Instagram profesional y WhatsApp Business Platform. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web pública responsive en español, panel privado, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
 
 El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentrick/whatsapp-mcp); **no depende de Evolution API**.
 
@@ -8,7 +8,7 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 
 - Registro, acceso, prueba de siete días y eliminación de la cuenta.
 - Una cuenta de empresa puede vincular varios números. En OAuth se seleccionan los números que cada agente puede leer y responder. El portal permite revocar cada conexión.
-- 20 herramientas MCP para cuentas, QR, contactos, chats, historial disponible, grupos, envío a uno mismo, contactos o números nuevos con WhatsApp, archivos y recibos. El catálogo se filtra según los permisos.
+- 20 herramientas para WhatsApp por QR y cinco para las bandejas oficiales de Meta. Puedes listar canales y conversaciones, leer mensajes, responder y comprobar el estado de cada envío. El catálogo se filtra según los permisos.
 - MCP 2026-07-28 en `/mcp`, compatibilidad con clientes anteriores, OAuth con PKCE y puente stdio. Cada agente recibe una autorización revocable.
 - `/mcp/code` opcional: `search` + `execute` del SDK Code Mode de Cloudflare y un ejecutor QuickJS/WASM autoalojado. Conserva los permisos y la separación por cuenta.
 - Avisos HTTPS opcionales por conexión para cada mensaje entrante, el primer mensaje de un chat o contactos elegidos. Para Grok se admite la firma Standard Webhooks. El receptor del agente determina si el aviso inicia una ejecución.
@@ -51,7 +51,7 @@ El puerto se publica solo en loopback. Configura tu túnel o proxy para la total
 
 ## Conectar un agente
 
-Para conectar un agente usa la guía de **Agentes**. En OAuth, inicia sesión y selecciona las instancias que podrá consultar y la duración del acceso. Si el cliente solicita el permiso de envío, la opción para concederlo se muestra desmarcada. Los accesos ya concedidos se conservan.
+Para conectar un agente usa la guía de **Agentes**. En OAuth elige las instancias QR o los canales oficiales que podrá consultar y la duración del acceso. Puedes marcar **Todas las conexiones actuales**. Las respuestas de Meta y el envío por QR se habilitan por separado. Para añadir canales, vuelve a autorizar al agente y selecciona todos los que quieras conservar. Las conexiones previas no reciben permisos nuevos. Consulta [los ejemplos de uso](docs/mcp.md).
 
 Un cliente exclusivamente stdio puede ejecutar:
 

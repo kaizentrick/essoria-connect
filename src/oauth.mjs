@@ -23,7 +23,21 @@ import {
   InvalidTokenError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 
-export const SCOPES = ["whatsapp:read", "whatsapp:send", "whatsapp:manage"];
+export const SCOPES = [
+  "whatsapp:read",
+  "whatsapp:send",
+  "whatsapp:manage",
+  "meta:read",
+  "meta:reply",
+];
+// Preserve the existing QR permission names without collapsing the two read scopes.
+const permissionFor = (scope) => scope.replace(/^whatsapp:/, "");
+const validScopeSet = (scopes) =>
+  !scopes?.length ||
+  (scopes.every((s) => SCOPES.includes(s)) &&
+    (!scopes.includes("meta:reply") || scopes.includes("meta:read")) &&
+    (!scopes.some((s) => s.startsWith("whatsapp:")) ||
+      scopes.includes("whatsapp:read")));
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => randomBytes(32).toString("base64url");
 export const digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -145,6 +159,7 @@ export function createOAuth({
   config,
   diagnostics = false,
   companyNumbers,
+  companyChannels,
   authorizeNumbers,
   revokeCompany,
   activateConnection,
@@ -172,7 +187,7 @@ export function createOAuth({
         ? [provider, url.port, url.pathname, url.search]
         : [client.client_id, uri];
     return {
-      permissions: scopes.map((s) => s.split(":")[1]),
+      permissions: scopes.map(permissionFor),
       provider: provider || undefined,
       connection: digest(JSON.stringify([identity, resource])),
     };
@@ -281,7 +296,7 @@ export function createOAuth({
     async authorize(client, params, res) {
       if (!resourceOk(params.resource))
         throw new InvalidTargetError("Wrong resource");
-      if (params.scopes?.some((x) => !SCOPES.includes(x)))
+      if (!validScopeSet(params.scopes))
         throw new InvalidScopeError("Unsupported scope");
       startConsent(res, client, {
         ...params,
@@ -359,7 +374,10 @@ export function createOAuth({
         const { record, grant } = getGrant("refresh", token, client);
         if (resource && resource.href !== grant.resource)
           throw new InvalidTargetError("Wrong resource");
-        if (scopes?.some((s) => !grant.scopes.includes(s)))
+        if (
+          !validScopeSet(scopes) ||
+          scopes?.some((s) => !grant.scopes.includes(s))
+        )
           throw new InvalidScopeError("Cannot expand scopes");
         if (scopes?.length) {
           grant.scopes = scopes;
@@ -447,11 +465,25 @@ export function createOAuth({
       }
       proof = formProof(pending, cookie);
     }
-    let numbers;
+    let numbers,
+      channels = [];
     try {
-      numbers = companyNumbers(res.req);
+      const owned = companyNumbers(res.req);
+      numbers = pending.params.scopes.includes("whatsapp:read") ? owned : [];
+      if (pending.params.scopes.includes("meta:read"))
+        channels = companyChannels?.(res.req) ?? [];
     } catch {}
-    consentPage(res, id, client, pending, error, numbers, proof, diagnostics);
+    consentPage(
+      res,
+      id,
+      client,
+      pending,
+      error,
+      numbers,
+      channels,
+      proof,
+      diagnostics,
+    );
   }
   app.get("/oauth/choose", (req, res) => {
     const id = String(req.query.request ?? ""),
@@ -500,7 +532,7 @@ export function createOAuth({
       issuerUrl: issuer,
       resourceServerUrl: new URL(RESOURCE),
       scopesSupported: SCOPES,
-      resourceName: "Essoria WhatsApp",
+      resourceName: "Essoria",
       clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
     }),
   );
@@ -531,7 +563,7 @@ export function createOAuth({
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="refresh" content="0;url=${href}">
-      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=2.2"></head>
+      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.0"></head>
       <body><main><img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section><h1>${title}</h1><p>Volviendo a <bdi>${escape(redirect.host)}</bdi>…</p>
       <footer><a class="primary" rel="noreferrer" href="${href}">Volver al agente</a></footer></section></main></body></html>`);
@@ -539,7 +571,7 @@ export function createOAuth({
   const attempts = new Map();
   app.post(
     "/oauth/consent",
-    express.urlencoded({ extended: false, limit: "16kb" }),
+    express.urlencoded({ extended: false, limit: "64kb" }),
     async (req, res) => {
       res.set(
         "Content-Security-Policy",
@@ -569,11 +601,16 @@ export function createOAuth({
       let principal;
       try {
         if (req.body.company === "yes") {
-          const ids = [
-            ...new Set(
-              [req.body.number].flat().filter((v) => typeof v === "string"),
-            ),
+          const selected = (field) => [
+            ...new Set([field].flat().filter((v) => typeof v === "string")),
           ];
+          const ids = selected(req.body.number),
+            channels = selected(req.body.channel);
+          if (
+            (ids.length && !pending.params.scopes.includes("whatsapp:read")) ||
+            (channels.length && !pending.params.scopes.includes("meta:read"))
+          )
+            throw new Error("Permiso no solicitado.");
           principal = await authorizeNumbers(
             req,
             ids,
@@ -585,6 +622,7 @@ export function createOAuth({
               pending.params.resource,
               [],
             ).connection,
+            channels,
           );
         }
       } catch (error) {
@@ -609,19 +647,20 @@ export function createOAuth({
           id,
           client,
           pending,
-          "Inicia sesión y selecciona al menos una instancia.",
+          "Inicia sesión y selecciona al menos una conexión disponible.",
         );
       }
       let scopes = pending.params.scopes.filter(
         (s) =>
           s === "whatsapp:read" ||
+          s === "meta:read" ||
+          (s === "meta:reply" && req.body.reply === "yes") ||
           (s === "whatsapp:send" && req.body.send === "yes") ||
           (s === "whatsapp:manage" && req.body.manage === "yes"),
       );
       scopes = scopes.filter((s) =>
-        principal.permissions.includes(s.split(":")[1]),
+        principal.permissions.includes(permissionFor(s)),
       );
-      if (!scopes.includes("whatsapp:read")) scopes.unshift("whatsapp:read");
       const code = random();
       const issued = store.transaction(() => {
         if (!store.get("pending", id)) return false;
@@ -657,7 +696,7 @@ function consentProblem(res, retryId) {
     ? "Vuelve a revisar los permisos"
     : "Esta solicitud ya terminó";
   const detail = retryId
-    ? "Abre el formulario en este navegador para elegir los números que quieres compartir."
+    ? "Abre el formulario en este navegador para elegir las conexiones que quieres compartir."
     : "Si tu agente sigue esperando, vuelve a él y elige conectar Essoria de nuevo.";
   res.set(
     "Content-Security-Policy",
@@ -666,7 +705,7 @@ function consentProblem(res, retryId) {
   return res.status(400).type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Essoria</title>
-    <link rel="stylesheet" href="/assets/consent.css?v=2.2"></head><body><main>
+    <link rel="stylesheet" href="/assets/consent.css?v=3.0"></head><body><main>
     <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
     <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">Revisar permisos</a></footer>` : ""}</section></main></body></html>`);
 }
@@ -688,6 +727,18 @@ function numberOption(account, index, count) {
   </label>`;
 }
 
+function channelOption({ kind, id, name }) {
+  const label = {
+    instagram: "Instagram",
+    messenger: "Messenger",
+    whatsapp: "WhatsApp Business",
+  }[kind];
+  return `<label class="number">
+    <input type="checkbox" name="channel" value="${escape(id)}" autocomplete="off">
+    <span class="number-info"><strong>${escape(name)}</strong><span>${label}</span></span>
+  </label>`;
+}
+
 function consentPage(
   res,
   id,
@@ -695,12 +746,21 @@ function consentPage(
   pending,
   error,
   numbers,
+  channels,
   proof,
   diagnostics,
 ) {
   const callback = new URL(pending.params.redirectUri);
   const canSend = pending.params.scopes.includes("whatsapp:send");
+  const canReply = pending.params.scopes.includes("meta:reply");
+  const includeQR = pending.params.scopes.includes("whatsapp:read");
+  const count = (numbers?.length ?? 0) + channels.length;
   const clientName = escape(client.client_name || "tu agente");
+  const intro = !numbers
+    ? "Inicia sesión en Essoria para elegir qué conexiones compartir."
+    : count
+      ? "Elige las conexiones cuyos mensajes podrá leer este agente. Los envíos se autorizan por separado."
+      : "Conecta un canal compatible en Essoria y vuelve a cargar esta página.";
   res.set(
     "Content-Security-Policy",
     "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -709,28 +769,43 @@ function consentPage(
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
     <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css?v=2.2">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}<script defer src="/assets/consent.js"></script></head>
+    <link rel="stylesheet" href="/assets/consent.css?v=3.0">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.0"></script></head>
     <body><main>
       <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">
         <header><h1 id="title">Conectar ${clientName}</h1>
-        <p>${numbers?.length === 0 ? "Crea una instancia en Essoria y vuelve a cargar esta página para compartirla." : numbers ? "Elige los números de WhatsApp que podrá usar." : "Inicia sesión en Essoria para elegir qué números de WhatsApp quieres compartir."}</p></header>
+        <p>${intro}</p></header>
         <form method="post" action="/oauth/consent">
           <input type="hidden" name="request" value="${escape(id)}">
           ${proof ? `<input type="hidden" name="proof" value="${escape(proof)}">` : ""}
           ${
-            numbers?.length
+            count
               ? `<input type="hidden" name="company" value="yes">
-            <fieldset><legend>Tus números</legend>${numbers.map((a, i) => numberOption(a, i, numbers.length)).join("")}</fieldset>
-            <label class="grant-duration">Duración del permiso<select name="duration"><option value="30">30 días</option><option value="60">60 días</option><option value="90">90 días</option><option value="indefinite">Indefinido · hasta que lo revoque</option></select></label>
-            <div class="permission"><img src="/assets/platforms/whatsapp.svg" width="21" height="21" alt=""><div><strong>Acceso de lectura</strong><p>El agente podrá leer los mensajes sincronizados de los números seleccionados.</p></div></div>
-            ${canSend ? '<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir también el envío</strong><span>El agente podrá enviar mensajes desde estos números.</span></span></label>' : ""}`
+            ${count > 1 ? '<label class="select-all" hidden><input type="checkbox" id="select-all" autocomplete="off">Todas las conexiones actuales</label>' : ""}
+            ${
+              channels.length
+                ? `<fieldset><legend>Canales oficiales de Meta</legend>
+                ${channels.map(channelOption).join("")}
+                ${canReply ? '<label class="number send-option"><input type="checkbox" name="reply" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir respuestas en Meta</strong><span>Solo en conversaciones abiertas de los canales elegidos, dentro del plazo de respuesta.</span></span></label>' : ""}
+              </fieldset>
+              <p class="sharing">El proveedor del agente podrá procesar el texto, nombres, horarios y estados de los mensajes disponibles de los últimos 30 días. Al autorizar, aceptas los <a href="/terminos" target="_blank" rel="noopener">términos</a> para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos. <a href="/privacidad" target="_blank" rel="noopener">Privacidad</a></p>`
+                : ""
+            }
+            ${
+              numbers?.length
+                ? `<fieldset><legend>WhatsApp por QR</legend>
+                ${numbers.map((a, i) => numberOption(a, i, count)).join("")}
+                ${canSend ? '<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir también el envío por QR</strong><span>El agente podrá enviar mensajes desde estos números.</span></span></label>' : ""}
+              </fieldset>`
+                : ""
+            }
+            <label class="grant-duration">Duración del permiso<select name="duration"><option value="30">30 días</option><option value="60">60 días</option><option value="90">90 días</option><option value="indefinite">Indefinido · hasta que lo revoque</option></select></label>`
               : ""
           }
           ${error ? `<p role="alert">${escape(error)}</p>` : ""}
           <footer><div class="actions">
             <button class="cancel" type="submit" name="decision" value="cancel" formnovalidate>Cancelar</button>
-            ${numbers?.length ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : numbers ? '<a class="primary" href="/app/conexiones" target="_blank" rel="noopener">Crear una instancia</a>' : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
+            ${count ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : numbers ? `<a class="primary" href="${includeQR ? "/app/conexiones" : "/app/mensajes"}" target="_blank" rel="noopener">Ver conexiones</a>` : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
           </div><p class="destination">Volverás a <bdi>${escape(callback.host)}</bdi></p></footer>
         </form>
       </section></main></body></html>`);

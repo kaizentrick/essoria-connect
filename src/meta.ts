@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import type { Portal } from "./portal.js";
+import type { Principal } from "./access.js";
 import { hash } from "./store.js";
 import { beginFlow, cookie, finishFlow, opaque } from "./identity.js";
 import { MetaInbox, matches, signedUser, validHook } from "./meta-inbox.js";
@@ -158,6 +159,90 @@ export class Meta {
       .all(customer)
       .map((o) => this.asset(customer, String(o.id)));
   }
+  // The temporary review pass authorizes the web inbox only. Agent consent
+  // must also be bound to a live, installed channel and a current entitlement.
+  agentChannels(user: any) {
+    if (
+      !user ||
+      !this.graph ||
+      !this.allowed(user) ||
+      !this.portal.entitled(user)
+    )
+      return [];
+    return this.channels(user.id).flatMap((asset) => {
+      if (
+        asset.expires <= Date.now() ||
+        (asset.kind === "whatsapp" &&
+          asset.status &&
+          !["CONNECTED", "REGISTERED"].includes(asset.status))
+      )
+        return [];
+      const { key, channels } = assetDisplay(asset);
+      return channels.flatMap(({ kind, name, key: route }) => {
+        const id = this.inbox.channelId(user.id, key, route);
+        return id ? [{ id, kind, name, route }] : [];
+      });
+    });
+  }
+  selected(p: Principal) {
+    if (
+      !p.customerId ||
+      !p.metaIds?.length ||
+      !p.permissions.includes("meta:read")
+    )
+      return [];
+    const user = this.store.db
+      .prepare("SELECT * FROM customers WHERE id=?")
+      .get(p.customerId);
+    const keys = new Set(p.metaIds);
+    return this.agentChannels(user).filter((c) => keys.has(c.id));
+  }
+  agentInbox(p: Principal) {
+    const current = this.portal.access.resolve(p);
+    const grant = p.tokenHash && this.store.get("access-key", "", p.tokenHash);
+    if (
+      !this.graph ||
+      !current?.customerId ||
+      !grant ||
+      grant.pendingOAuth ||
+      !grant.connection
+    )
+      throw missing();
+    const channels = this.selected(current);
+    const customer = current.customerId;
+    if (!channels.length) throw missing();
+    const find = (channel: string) => {
+      const result = channels.find((c) => c.id === channel);
+      if (!result) throw missing();
+      return result;
+    };
+    const canReply = current.permissions.includes("meta:reply");
+    return {
+      channels,
+      find,
+      customer,
+      inbox: this.inbox,
+      canReply,
+      reply: async (
+        channel: string,
+        thread: string,
+        requestId: string,
+        text: string,
+      ) => {
+        if (!canReply) throw missing();
+        const { route } = find(channel);
+        this.portal.count("meta:send:" + customer, 30, 60000);
+        return this.inbox.send(
+          this.graph!,
+          customer,
+          route,
+          thread,
+          requestId,
+          text,
+        );
+      },
+    };
+  }
   // Only installed WhatsApp assets, never pending grants or provider credentials.
   operatorPhones(customer: string) {
     return this.channels(customer)
@@ -253,7 +338,11 @@ export class Meta {
         this.store.transaction(() => {
           const fresh = check();
           const old = this.store.get<Asset>("meta-channel", customer, selected);
-          if (old) this.inbox.forget(customer, old, a);
+          if (old)
+            this.portal.access.removeChannels(
+              customer,
+              this.inbox.forget(customer, old, a),
+            );
           this.inbox.bind(customer, selected, a);
           this.store.put("meta-channel", customer, selected, a);
           const rest = fresh.assets.filter((row) => assetKey(row) !== selected);
@@ -277,7 +366,7 @@ export class Meta {
   }
   private clear(customer: string, a: Asset) {
     const id = assetKey(a);
-    this.inbox.forget(customer, a);
+    this.portal.access.removeChannels(customer, this.inbox.forget(customer, a));
     this.store.remove("meta-channel", customer, id);
     this.store.clear("meta-operation", id);
     this.store.clear("meta-grant", customer);
@@ -285,6 +374,7 @@ export class Meta {
   forgetAccount(customer: string) {
     for (const a of this.channels(customer)) this.clear(customer, a);
     this.store.clear("meta-grant", customer);
+    this.store.clear("meta-request-alias", customer);
   }
   private async disconnect(customer: string, id: string) {
     const a = this.asset(customer, id);

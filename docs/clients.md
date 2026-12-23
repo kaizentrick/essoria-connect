@@ -15,13 +15,13 @@ Authorization: Bearer <private account access key>
 
 Do not place the access key in the URL. Give each agent its own revocable key.
 An account key limits both tool discovery and execution to the account and
-permissions it was issued for. Owner keys expose every account.
+permissions it was issued for. Owner keys cover QR accounts only. Official Meta inboxes require explicit customer OAuth consent.
 
 For clients supporting OAuth discovery, enter the same endpoint. The server
 publishes authorization-server and protected-resource metadata, supports dynamic
-client registration and requires PKCE S256 for authorization codes. Consent asks
-for the owner or account key and lets the operator reduce sending/management
-permissions. The client receives OAuth tokens, not the original key. Public HTTPS
+client registration and requires PKCE S256 for authorization codes. Users sign
+in to Essoria and select QR numbers, official Meta inboxes, or both. Sending
+is opt-in for each transport. Only the selected resources are granted. Public HTTPS
 and desktop HTTP loopback redirect URIs are supported. Refresh tokens rotate.
 
 Client UIs and transport names vary. This repository implements standard MCP;
@@ -94,14 +94,13 @@ pueden perder `iss` al procesar el callback OAuth ([corrección del cliente](htt
 El servidor conserva PKCE y la identificación del emisor. En macOS comprueba
 `which -a codex` si el terminal usa una copia anterior a la aplicación.
 
-Para dos cuentas, añade dos nombres y autoriza cada uno con su propia clave:
+En una sola cuenta puedes compartir todas las conexiones actuales con un agente.
+Para dos empresas distintas, utiliza nombres separados y autoriza cada cuenta por separado.
 
 ```sh
 codex mcp add essoria-cuenta-1 --url https://TU-DOMINIO/mcp
 codex mcp add essoria-cuenta-2 --url https://TU-DOMINIO/mcp
 ```
 
-El cliente descubre el recurso automáticamente; no hace falta añadir
-`--oauth-resource`. Verifica `whatsapp_profile_get` y `whatsapp_account_list`
-antes de enviar. Reinicia o abre un chat de Codex cuando sea necesario para
+El cliente descubre el recurso automáticamente. Usa `codex mcp login essoria-cuenta-1` para renovar el acceso del primer servidor. Si el cliente restringe los permisos, solicita `whatsapp:read whatsapp:send meta:read meta:reply` para ambos tipos de conexión, o solo `meta:read meta:reply` para las oficiales. Comprueba `meta_channel_list` y, si autorizaste QR, `whatsapp_account_list` antes de enviar. Reinicia o abre un chat de Codex cuando sea necesario para
 cargar los nuevos servidores.

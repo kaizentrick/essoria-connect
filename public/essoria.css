@@ -1033,7 +1033,32 @@ dd {
   border-color: white;
 }
 .grants {
-  grid-template-columns: 1.1fr 1fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(146px, 1fr);
+}
+.granted-channels ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.granted-channels li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.granted-channels li + li {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.granted-channels a {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.granted-channels li span {
+  color: #516068;
+  font-size: 0.88rem;
 }
 .grants a {
   color: var(--teal);
@@ -1463,11 +1488,13 @@ dialog .app-form {
     gap: 15px;
   }
   .grants {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 15px;
   }
-  .grants > div:first-child {
-    grid-column: 1/-1;
+  .granted-channels li {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
   }
   .detail-header {
     flex-wrap: wrap;
