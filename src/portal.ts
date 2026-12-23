@@ -775,9 +775,11 @@ export class Portal {
     if (!current?.customerId) return current;
     // Keep the consent snapshot intact for subsequent checks in the same call.
     // Only the intersection with current bindings is ever exposed by agentInbox.
-    const active = this.meta.selected(current).length > 0;
-    const permissions = current.permissions.filter(
-      (v) => active || !v.startsWith("meta:"),
+    const channels = this.meta.selected(current);
+    const permissions = current.permissions.filter((v) =>
+      v === "meta:history"
+        ? channels.some((c) => c.kind !== "whatsapp")
+        : channels.length > 0 || !v.startsWith("meta:"),
     );
     if (!permissions.length) return null;
     return { ...current, permissions };
@@ -895,8 +897,13 @@ export class Portal {
       ids.some((id) => !owned.some((a) => a.id === id))
     )
       throw new Error("Selecciona conexiones de tu empresa.");
+    let historyAvailable = false;
     if (metaIds.length) {
-      const available = new Set(this.meta.agentChannels(u).map((c) => c.id));
+      const selected = this.meta
+        .agentChannels(u)
+        .filter((c) => metaIds.includes(c.id));
+      const available = new Set(selected.map((c) => c.id));
+      historyAvailable = selected.some((c) => c.kind !== "whatsapp");
       if (!pending || !connection || metaIds.some((id) => !available.has(id)))
         throw new Error("Selecciona canales de tu empresa.");
     }
@@ -915,7 +922,13 @@ export class Portal {
         );
     }
     if (metaIds.length)
-      return this.access.issueChannels(u.id, ids, metaIds, name);
+      return this.access.issueChannels(
+        u.id,
+        ids,
+        metaIds,
+        name,
+        historyAvailable,
+      );
     const issued = this.access.issue(
       ids[0]!,
       ["read", "send"],

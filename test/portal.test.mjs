@@ -582,6 +582,24 @@ test("public pages preserve availability truth, support requests persist, and me
   assert((await f.get("/app")).headers.get("x-robots-tag").includes("noindex"));
 });
 
+test("security and privacy pages explain opt-in Meta access and separate reply permission", async (t) => {
+  const f = await portalFixture(t);
+  for (const path of ["/seguridad", "/privacidad"]) {
+    const html = await (await f.get(path)).text();
+    assert.match(html, /Por defecto, tus agentes no tienen acceso/);
+    assert.match(html, /Si eliges canales en la autorización de un agente/);
+    assert.match(html, /Las credenciales de Meta se quedan en Essoria/);
+    assert.match(html, /Responder requiere un permiso adicional/);
+    assert.match(html, /Con un permiso independiente/);
+    assert.match(html, /anteriores a la conexión o de más de 30 días/);
+    assert.match(html, /href="\/app\/agentes"/);
+    assert.doesNotMatch(
+      html,
+      /quedan fuera de las herramientas de los agentes/,
+    );
+  }
+});
+
 test("company grants restrict both MCP and queued wakes to chosen numbers", async (t) => {
   const f = await portalFixture(t),
     a = await f.register("multi@example.test", undefined, 2),

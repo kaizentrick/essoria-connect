@@ -29,13 +29,15 @@ export const SCOPES = [
   "whatsapp:manage",
   "meta:read",
   "meta:reply",
+  "meta:history",
 ];
 // Preserve the existing QR permission names without collapsing the two read scopes.
 const permissionFor = (scope) => scope.replace(/^whatsapp:/, "");
 const validScopeSet = (scopes) =>
   !scopes?.length ||
   (scopes.every((s) => SCOPES.includes(s)) &&
-    (!scopes.includes("meta:reply") || scopes.includes("meta:read")) &&
+    (!scopes.some((s) => s.startsWith("meta:")) ||
+      scopes.includes("meta:read")) &&
     (!scopes.some((s) => s.startsWith("whatsapp:")) ||
       scopes.includes("whatsapp:read")));
 const now = () => Math.floor(Date.now() / 1000);
@@ -655,6 +657,7 @@ export function createOAuth({
           s === "whatsapp:read" ||
           s === "meta:read" ||
           (s === "meta:reply" && req.body.reply === "yes") ||
+          (s === "meta:history" && req.body.history === "yes") ||
           (s === "whatsapp:send" && req.body.send === "yes") ||
           (s === "whatsapp:manage" && req.body.manage === "yes"),
       );
@@ -734,7 +737,7 @@ function channelOption({ kind, id, name }) {
     whatsapp: "WhatsApp Business",
   }[kind];
   return `<label class="number">
-    <input type="checkbox" name="channel" value="${escape(id)}" autocomplete="off">
+    <input type="checkbox" name="channel" value="${escape(id)}" autocomplete="off" ${kind !== "whatsapp" ? 'data-history="yes"' : ""}>
     <span class="number-info"><strong>${escape(name)}</strong><span>${label}</span></span>
   </label>`;
 }
@@ -753,6 +756,9 @@ function consentPage(
   const callback = new URL(pending.params.redirectUri);
   const canSend = pending.params.scopes.includes("whatsapp:send");
   const canReply = pending.params.scopes.includes("meta:reply");
+  const canReadHistory =
+    pending.params.scopes.includes("meta:history") &&
+    channels.some((c) => c.kind !== "whatsapp");
   const includeQR = pending.params.scopes.includes("whatsapp:read");
   const count = (numbers?.length ?? 0) + channels.length;
   const clientName = escape(client.client_name || "tu agente");
@@ -769,7 +775,7 @@ function consentPage(
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
     <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css?v=3.0">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.0"></script></head>
+    <link rel="stylesheet" href="/assets/consent.css?v=3.0">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script></head>
     <body><main>
       <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">
@@ -786,9 +792,10 @@ function consentPage(
               channels.length
                 ? `<fieldset><legend>Canales oficiales de Meta</legend>
                 ${channels.map(channelOption).join("")}
+                ${canReadHistory ? '<label class="number send-option"><input type="checkbox" name="history" value="yes" autocomplete="off"><span class="number-info"><strong>Consultar historial en Instagram y Messenger</strong><span>Incluye mensajes anteriores a la conexión y de más de 30 días que Meta permita consultar. Essoria los consulta al momento, sin guardarlos.</span></span></label>' : ""}
                 ${canReply ? '<label class="number send-option"><input type="checkbox" name="reply" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir respuestas en Meta</strong><span>Solo en conversaciones abiertas de los canales elegidos, dentro del plazo de respuesta.</span></span></label>' : ""}
               </fieldset>
-              <p class="sharing">El proveedor del agente podrá procesar el texto, nombres, horarios y estados de los mensajes disponibles de los últimos 30 días. Al autorizar, aceptas los <a href="/terminos" target="_blank" rel="noopener">términos</a> para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos. <a href="/privacidad" target="_blank" rel="noopener">Privacidad</a></p>`
+              <p class="sharing">El proveedor del agente podrá procesar texto, nombres, horarios y estados de los últimos 30 días en Essoria${canReadHistory ? " y del historial de Meta si lo autorizas" : ""}. Al autorizar, aceptas los <a href="/terminos" target="_blank" rel="noopener">términos</a> para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos. <a href="/privacidad" target="_blank" rel="noopener">Privacidad</a></p>`
                 : ""
             }
             ${

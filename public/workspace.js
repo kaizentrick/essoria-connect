@@ -989,7 +989,7 @@ function renderAgents() {
       const grants = [
         ...channels.map(
           (c) =>
-            `<li><a href="/app/mensajes">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}</span></li>`,
+            `<li><a href="/app/mensajes">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}${c.kind !== "whatsapp" && a.permissions.includes("meta:history") ? " · Con historial" : ""}</span></li>`,
         ),
         ...numbers.map(
           (n) =>

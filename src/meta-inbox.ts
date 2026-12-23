@@ -459,6 +459,18 @@ export class MetaInbox {
       )
       .run(customer, route, thread, Math.min(Date.now(), until));
   }
+  synchronizedThread(customer: string, route: string, peer: string) {
+    this.requireRoute(customer, route);
+    const thread = hash(route + ":" + peer);
+    const last = this.store.db
+      .prepare(
+        "SELECT stamp FROM meta_messages WHERE customer=? AND route=? AND thread=? AND outgoing=0 AND stamp>? ORDER BY stamp DESC LIMIT 1",
+      )
+      .get(customer, route, thread, Date.now() - expiry);
+    return last
+      ? { thread, until: Number(last.stamp) + openWindow }
+      : { thread: null, until: 0 };
+  }
   private previousRequest(customer: string, requestId: string) {
     // A consolidated inbox keeps the original receipt IDs until they expire.
     // Never search another customer's rows or allow the alias to grant access.

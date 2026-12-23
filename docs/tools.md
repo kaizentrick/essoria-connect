@@ -1,6 +1,6 @@
 # MCP tools
 
-For official Meta inboxes, see the [five OAuth tools and examples](mcp.md#bandejas-oficiales-de-meta). The `meta:read` and `meta:reply` permissions apply only to selected inboxes. Existing QR grants keep their original scope.
+For official Meta inboxes, see the [seven OAuth tools and examples](mcp.md#bandejas-oficiales-de-meta). The `meta:read`, `meta:reply` and optional `meta:history` permissions apply only to selected inboxes. Existing QR grants keep their original scope.
 
 ## WhatsApp QR
 

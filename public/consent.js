@@ -21,10 +21,15 @@ if (authorize) {
     for (const [option, permission] of [
       ["number", "send"],
       ["channel", "reply"],
+      ["history", "history"],
     ]) {
       const box = form.elements.namedItem(permission);
       if (!box) continue;
-      box.disabled = !checked.some((input) => input.name === option);
+      box.disabled = !checked.some((input) =>
+        option === "history"
+          ? input.dataset.history === "yes"
+          : input.name === option,
+      );
       if (box.disabled) box.checked = false;
     }
   }
