@@ -2,7 +2,7 @@
   display: flex;
   gap: 24px;
   margin-bottom: 26px;
-  border-bottom: 1px solid #d5e1e0;
+  border-bottom: 1px solid var(--stroke, #dfe2ec);
 }
 #operator-nav button {
   background: none;
@@ -15,14 +15,14 @@
   transform: none;
 }
 #operator-nav button:is([aria-pressed="true"], :hover) {
-  color: var(--teal);
+  color: var(--brand-ink);
   border-color: currentColor;
 }
 #user-totals,
 #user-directory {
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: white;
+  background: var(--panel, white);
   box-shadow: var(--soft-shadow);
 }
 #user-totals {
@@ -49,7 +49,7 @@
   letter-spacing: -0.05em;
 }
 #registered-count {
-  color: var(--teal);
+  color: var(--brand-ink);
 }
 #qr-availability:not([hidden]) {
   display: flex;
@@ -72,13 +72,13 @@
   flex: 1 1 140px;
   max-width: 320px;
   height: 10px;
-  accent-color: var(--teal);
+  accent-color: var(--brand-ink);
 }
 #qr-availability[data-low="true"] #qr-load {
-  accent-color: #aa4d10;
+  accent-color: var(--warning-ink, #aa4d10);
 }
 #qr-availability[data-low="true"] strong {
-  color: #964311;
+  color: var(--warning-ink, #964311);
 }
 .user-actions {
   display: flex;
@@ -120,8 +120,8 @@ select#user-filter {
 #user-directory > .directory-columns {
   border-radius: var(--radius) var(--radius) 0 0;
   padding-block: 13px;
-  background: #f0f5f5;
-  color: #465b61;
+  background: var(--layer, #f3f4fc);
+  color: var(--subtle, #54596e);
   font-size: 0.83rem;
   font-weight: 550;
 }
@@ -138,7 +138,7 @@ select#user-filter {
 }
 .user-row summary:hover,
 .user-row[open] summary {
-  background: #f5fbfa;
+  background: var(--panel, #f6f7fb);
 }
 .user-row small {
   font-size: 0.83rem;
@@ -159,7 +159,7 @@ select#user-filter {
   place-items: center;
   flex: none;
   background: var(--tint);
-  color: var(--teal);
+  color: var(--brand-ink);
   border-radius: 50%;
   font-size: 0.84rem;
   font-weight: 600;
@@ -171,22 +171,22 @@ select#user-filter {
   display: inline-block;
   padding: 4px 10px;
   border-radius: 16px;
-  color: #3e5066;
-  background: #edf0fa;
+  color: var(--subtle, #54596e);
+  background: var(--layer, #f3f4fc);
   font-size: 0.82rem;
   font-weight: 550;
 }
 .user-badge[data-access="trial"] {
-  color: #005e59;
-  background: #e2f7f3;
+  color: var(--accent, #464dbb);
+  background: var(--selected, #eef0ff);
 }
 .user-badge[data-access="paid"] {
-  color: #006342;
-  background: #dcf9e8;
+  color: var(--accent, #464dbb);
+  background: var(--selected, #eef0ff);
 }
 .user-badge[data-access="inactive"] {
-  color: #86410c;
-  background: #fff1da;
+  color: var(--warning-ink, #86410c);
+  background: var(--warning-fill, #fff1da);
 }
 .user-usage,
 .user-phones,
@@ -276,7 +276,7 @@ select#user-filter {
     display: none;
   }
   .user-row {
-    background: white;
+    background: var(--panel, white);
     border: 1px solid var(--line);
     border-radius: 17px;
     box-shadow: var(--soft-shadow);

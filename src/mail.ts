@@ -1,3 +1,4 @@
+import type { Track } from "./operations.js";
 import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
@@ -6,7 +7,14 @@ import { hash, type Store } from "./store.js";
 export const actions = ["register", "login", "reset"] as const;
 export type Action = (typeof actions)[number];
 type Template =
-  Action | "welcome" | "access" | "changed" | "linked" | "unlinked";
+  | Action
+  | "welcome"
+  | "access"
+  | "changed"
+  | "linked"
+  | "unlinked"
+  | "relinkQR"
+  | "relinkMeta";
 type Letter = {
   to: string;
   template: Template;
@@ -93,6 +101,20 @@ const copy: Record<Template, [string, string, string, string, string]> = {
     "Ahora puedes iniciar sesión en Essoria con tu cuenta de Google. Si no lo solicitaste, revisa los métodos de acceso de tu cuenta.",
     "Revisar cuenta",
     "/app/cuenta",
+  ],
+  relinkQR: [
+    "Vuelve a vincular WhatsApp en Essoria",
+    "WhatsApp cerró una sesión",
+    "La instancia afectada dejó de recibir y enviar mensajes. En Instancias, abre la alerta y vincula de nuevo el mismo número desde Dispositivos vinculados. Revisa después el acceso de tus agentes.",
+    "Abrir instancias",
+    "/app/conexiones",
+  ],
+  relinkMeta: [
+    "Renueva el acceso de Meta en Essoria",
+    "Un canal de Meta requiere tu atención",
+    "Meta dejó de autorizar una de tus conexiones. Abre Mensajes, vuelve a conectar la cuenta indicada y revisa los permisos de tus agentes.",
+    "Abrir mensajes",
+    "/app/mensajes",
   ],
   unlinked: [
     "Desvinculaste Google de Essoria",
@@ -181,6 +203,19 @@ export class Outbox {
     clearInterval(this.timer);
     await this.active;
   }
+  track?: Track;
+  cancelAlert(id: string) {
+    const row = this.store.db
+      .prepare(
+        "SELECT s.account FROM slots s JOIN mail_outbox m ON m.id=s.id WHERE s.kind='auth-mail' AND m.id=? AND m.template IN ('relinkQR','relinkMeta') AND m.state='queued'",
+      )
+      .get(id);
+    if (!row) return;
+    this.store.remove("auth-mail", String(row.account), id);
+    this.store.db
+      .prepare("DELETE FROM mail_outbox WHERE id=? AND state='queued'")
+      .run(id);
+  }
   enqueue(to: string, template: Template, token?: string) {
     if (!this.send) return;
     const id = randomUUID(),
@@ -198,6 +233,7 @@ export class Outbox {
       )
       .run(id, template, issued, issued);
     queueMicrotask(() => this.kick());
+    return id;
   }
   cancel(to: string, all = false) {
     const a = hash(to);
@@ -236,7 +272,7 @@ export class Outbox {
     while (!this.stopped) {
       const job = db
         .prepare(
-          `SELECT m.id,m.attempts,s.account FROM mail_outbox m
+          `SELECT m.id,m.attempts,m.template,s.account FROM mail_outbox m
         LEFT JOIN slots s ON m.id=s.id AND s.kind='auth-mail'
         WHERE m.state='queued' AND m.due<=? ORDER BY m.created LIMIT 1`,
         )
@@ -286,6 +322,23 @@ export class Outbox {
             code ?? "network",
           );
         }
+      }
+      if (job.template === "relinkQR" || job.template === "relinkMeta") {
+        this.track?.({
+          event: "alert",
+          channel: job.template === "relinkQR" ? "qr" : "meta",
+          source: "mail",
+          outcome:
+            state === "accepted"
+              ? "accepted"
+              : state === "queued"
+                ? "retry"
+                : state === "rejected"
+                  ? "rejected"
+                  : state === "uncertain"
+                    ? "uncertain"
+                    : "expired",
+        });
       }
       this.store.transaction(() => {
         db.prepare(

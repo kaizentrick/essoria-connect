@@ -16,7 +16,7 @@ test("account keys filter discovery and enforce read/send/manage boundaries on d
   const issued = f.access.issue(account.id, ["read"]),
     p = f.access.identify(issued.token);
   assert(p);
-  assert.equal(f.tools.visible(p).length, 13);
+  assert.equal(f.tools.visible(p).length, 15);
   assert(!f.tools.visible(p).some((s) => s.name === "whatsapp_message_send"));
   assert.equal(
     textResult(await f.tools.execute("whatsapp_account_list", {}, p)).accounts
@@ -53,7 +53,7 @@ test("account keys filter discovery and enforce read/send/manage boundaries on d
   const manager = f.access.identify(
     f.access.issue(account.id, ["read", "send", "manage"]).token,
   );
-  assert.equal(f.tools.visible(manager).length, 19);
+  assert.equal(f.tools.visible(manager).length, 21);
   assert(
     (
       await f.tools.execute(
@@ -120,7 +120,7 @@ test("HTTP and stdio speak standard MCP, share one daemon, and expose no account
     }),
   );
   t.after(() => client.close());
-  assert.equal((await client.listTools()).tools.length, 20);
+  assert.equal((await client.listTools()).tools.length, 22);
   const a = textResult(
     await client.callTool({
       name: "whatsapp_account_create",
@@ -148,7 +148,7 @@ test("HTTP and stdio speak standard MCP, share one daemon, and expose no account
     });
   await stdio.connect(transport);
   t.after(() => stdio.close());
-  assert.equal((await stdio.listTools()).tools.length, 13);
+  assert.equal((await stdio.listTools()).tools.length, 15);
   assert.equal(
     textResult(await stdio.callTool({ name: "whatsapp_account_list" }))
       .accounts[0].id,

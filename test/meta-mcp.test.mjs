@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { Diagnostics } from "../dist/diagnostics.js";
 import {
   fixture,
   origin,
@@ -12,12 +13,18 @@ import {
 } from "./meta-fixture.mjs";
 
 const readNames = [
+  "essoria_search",
   "meta_channel_list",
+  "meta_media_get",
   "meta_message_list",
   "meta_message_status",
   "meta_thread_list",
 ];
-const allNames = [...readNames, "meta_message_reply"].sort();
+const allNames = [
+  ...readNames,
+  "meta_message_reply",
+  "meta_media_reply",
+].sort();
 const msg = (text = "Pedido en WhatsApp") =>
   wa({
     messages: [
@@ -243,9 +250,13 @@ test("OAuth without QR exposes all three official inboxes via both MCP transport
     assert.deepEqual(await client.names(), allNames);
     const tools = await client.list();
     for (const tool of tools) {
-      const reply = tool.name === "meta_message_reply";
+      const reply =
+        tool.name === "meta_message_reply" || tool.name === "meta_media_reply";
       assert.equal(tool.annotations.readOnlyHint, !reply);
-      assert.equal(tool.annotations.openWorldHint, reply);
+      assert.equal(
+        tool.annotations.openWorldHint,
+        reply || tool.name === "meta_media_get",
+      );
       assert.deepEqual(
         tool._meta.securitySchemes[0].scopes,
         reply ? ["meta:read", "meta:reply"] : ["meta:read"],
@@ -412,15 +423,33 @@ test("QR, official read, reply and customer boundaries are independent at consen
   assert.equal((await flow.refresh(issued, "whatsapp:read")).status, 400);
   const code = await qr.token({ numbers: [primary], send: true });
   const old = agent(f, code.access_token);
-  assert.ok((await old.names()).every((n) => n.startsWith("whatsapp_")));
+  assert.ok(
+    (await old.names()).every(
+      (n) => n === "essoria_search" || n.startsWith("whatsapp_"),
+    ),
+  );
   denied(await old.call("meta_thread_list"));
+  assert.deepEqual(
+    (
+      await old.read("essoria_search", {
+        target: "messages",
+        kind: "instagram",
+      })
+    ).items,
+    [],
+  );
+  assert.equal((await client.read("essoria_search", {})).items.length, 1);
   const { access, config } = f.service;
   for (const token of [
     access.issue(primary, ["read", "send"]).token,
     config.adminToken,
   ]) {
     const native = agent(f, token);
-    assert.ok((await native.names()).every((n) => n.startsWith("whatsapp_")));
+    assert.ok(
+      (await native.names()).every(
+        (n) => n === "essoria_search" || n.startsWith("whatsapp_"),
+      ),
+    );
     denied(await native.call("meta_thread_list"));
   }
   assert.throws(() => access.issue(primary, ["read", "meta:read"]));
@@ -665,6 +694,9 @@ test("unlinked QR epochs and revoked Meta routes cannot expand mixed grants, inc
   f.service.store.updateAccount(primary.id, { epoch: primary.epoch + 1 });
   assert.deepEqual(await client.names(), allNames);
   assert.equal((await client.read("meta_channel_list")).channels.length, 3);
+  const former = (await client.read("meta_channel_list")).channels.find(
+    (c) => c.kind === "instagram",
+  ).id;
   const { key } = page;
   const grant = f.service.store.get("meta-channel", (await me(f)).user.id, key);
   const user = (await me(f)).user.id;
@@ -677,6 +709,22 @@ test("unlinked QR epochs and revoked Meta routes cannot expand mixed grants, inc
     remaining.channels.map((c) => c.kind),
     ["whatsapp"],
   );
+  const attempt = (channel) =>
+    client.call("meta_message_reply", {
+      channel,
+      thread: "0".repeat(64),
+      text: "test",
+      requestId: randomUUID(),
+    });
+  const error = (await attempt(former)).result;
+  assert.equal(error.isError, true);
+  const recovery = JSON.parse(error.content[0].text);
+  assert.equal(recovery.code, "RELINK_REQUIRED");
+  assert.equal(recovery.sent, false);
+  assert.ok(recovery.url.endsWith("/app/mensajes"));
+  const unknown = await attempt("0".repeat(64));
+  denied(unknown);
+  assert.doesNotMatch(JSON.stringify(unknown), /RELINK_REQUIRED/);
   const pending = await authorize(f);
   assert.equal(pending.channels.length, 1);
   const replacement = await authorize(f, { client: flow.client_id });
@@ -891,7 +939,10 @@ function historyResponse(path, params) {
   }
   const ig = path === "private-ig-equal%3D/messages";
   assert.ok(ig || path === "private-fb-thread/messages");
-  assert.equal(params.get("fields"), "id,created_time,from,to,message");
+  assert.equal(
+    params.get("fields"),
+    "id,created_time,from,to,message,attachments",
+  );
   const me = ig ? "99001" : "12345",
     peer = ig ? "9033003820566101" : "7021003210566001";
   const item = (a, b, text, at = prior) => ({
@@ -1182,4 +1233,696 @@ test("Code Mode reads authorized history without exposing provider errors or an 
   t.mock.method(Date, "now", () => original + 16 * 60000);
   denied(await client.call("execute", request));
   assert.equal(f.replyCount(), 0);
+});
+
+test("recovery indexes verified participants and private avatars, gates pre-link history, relinks cleanly and discards late Graph data", async (t) => {
+  const f = await fixture(t);
+  const { user } = await me(f);
+  let expiry = false,
+    block,
+    waitFor,
+    paused;
+  const delayed = new Promise((r) => {
+    waitFor = r;
+  });
+  const resume = new Promise((r) => {
+    paused = r;
+  });
+  const photo = "https://cdn.example.fbcdn.net/profile.jpg?private=avatar";
+  const past = new Date(Date.now() - 42 * 86400000).toISOString();
+  const secretText = "Pre-installation-only";
+  const recent = {
+    id: "remote-40",
+    message: "Since installation",
+    created_time: new Date().toISOString(),
+    from: { id: "88088" },
+    to: { data: [{ id: "12345" }] },
+  };
+  f.intercept(async (url, init) => {
+    const path = url.pathname.split("/v27.0/").at(-1);
+    if (url.href === photo) {
+      assert.equal(new Headers(init.headers).has("Authorization"), false);
+      assert.equal(init.redirect, "error");
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        headers: { "content-type": "image/jpeg" },
+      });
+    }
+    if (init.method !== "GET") return;
+    if (path === "12345/subscribed_apps")
+      return expiry
+        ? Response.json({ error: { code: 190 } }, { status: 401 })
+        : Response.json({ data: [{ id: "900009" }] });
+    if (path === "12345")
+      return Response.json({
+        id: path,
+        name: "Página actual",
+        picture: { data: { url: photo } },
+        instagram_business_account: { id: "99001" },
+      });
+    if (path === "99001")
+      return Response.json({
+        id: path,
+        name: "Nombre de Instagram",
+        username: "demo",
+        profile_picture_url: photo,
+      });
+    if (path === "12345/conversations") {
+      if (block) {
+        waitFor();
+        await resume;
+      }
+      const ig = url.searchParams.get("platform") === "instagram";
+      const participants = {
+        data: [{ id: "12345" }, { id: "88088", name: "Persona de prueba" }],
+      };
+      return Response.json({
+        data: ig
+          ? []
+          : [
+              {
+                id: "example-chat",
+                updated_time: recent.created_time,
+                participants,
+              },
+              {
+                id: "old-chat",
+                updated_time: past,
+                participants: {
+                  data: [{ id: "12345" }, { id: "88100", name: "Antiguo" }],
+                },
+              },
+              {
+                id: "wrong",
+                participants: {
+                  data: [
+                    { id: "9999" },
+                    { id: "88088", name: "Not authorized" },
+                  ],
+                },
+              },
+            ],
+      });
+    }
+    if (path === "example-chat/messages")
+      return Response.json({
+        data: [
+          recent,
+          { ...recent, created_time: past, message: secretText, id: "old" },
+        ],
+      });
+    if (path === "old-chat/messages")
+      return Response.json({
+        data: [
+          {
+            ...recent,
+            from: { id: "88100" },
+            created_time: past,
+            message: secretText,
+            id: "really-old",
+            attachments: {
+              data: [{ mime_type: "image/jpeg", image_data: { url: photo } }],
+            },
+          },
+        ],
+      });
+  });
+  const linked = await f.connect(),
+    route = linked.channels[0].key;
+  const sync = f.service.portal.meta.sync,
+    refresh = () => sync.refresh(user.id, linked.key);
+  await refresh();
+  await refresh();
+  const channels = (await f.view()).channels[0].channels;
+  assert.equal(channels[0].name, "Página actual");
+  assert.equal(channels[1].name, "Nombre de Instagram");
+  assert.equal(channels[0].sync.chats, 2);
+  assert.equal(channels[0].sync.skipped, 1);
+  assert.equal((await f.call(channels[0].avatar, f.session)).status, 200);
+  assert.notEqual(
+    (await f.call(channels[0].avatar, await f.register(other))).status,
+    200,
+  );
+  assert.doesNotMatch(JSON.stringify(channels), /fbcdn|private|88088|wrong/);
+  const web = await f.thread(route);
+  assert.equal(web.length, 2);
+  assert.ok(web.every((t) => t.unread === 0));
+  assert.equal(web[1].label, "Antiguo");
+  assert.equal(web[1].historyOnly, true);
+  assert.equal(web[1].until, 0);
+  const webHistory = await (
+    await f.api("history?route=" + route + "&thread=" + web[1].thread)
+  ).json();
+  assert.equal(webHistory.items[0].text, secretText);
+  assert.equal(
+    f.service.store.db.prepare("select count(*) n from meta_messages").get().n,
+    1,
+  );
+  const plain = agent(f, (await (await authorize(f)).token({})).access_token);
+  const list = await plain.read("meta_thread_list");
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].text, recent.message);
+  assert.ok(!list.items[0].historyThread);
+  const consent = agent(
+    f,
+    (await (await authorize(f)).token({ history: true })).access_token,
+  );
+  const stored = await consent.read("meta_thread_list");
+  assert.equal(stored.items.length, 2);
+  const ref = stored.items[1],
+    target = { channel: ref.channel, historyThread: ref.historyThread };
+  const before = await consent.read(historyMessages, target);
+  assert.equal(before.items[0].text, secretText);
+  assert.equal(before.items[0].attachments[0].kind, "image");
+  const file = await consent.call("meta_media_get", {
+    ...target,
+    messageId: before.items[0].messageId,
+  });
+  assert.equal(file.result.content[1].type, "image");
+  denied(
+    await consent.call("meta_media_get", {
+      ...target,
+      messageId: webHistory.items[0].messageId,
+    }),
+  );
+  assert.doesNotMatch(JSON.stringify(before), /private|fbcdn|really-old|88100/);
+  expiry = true;
+  await refresh();
+  await refresh();
+  assert.equal((await me(f)).alerts.active.length, 1);
+  expiry = false;
+  await refresh();
+  assert.equal((await me(f)).alerts.active.length, 0);
+  block = true;
+  const pending = refresh();
+  await delayed;
+  assert.equal(
+    (await f.api("disconnect", { key: linked.key, confirm: true })).status,
+    200,
+  );
+  paused();
+  await pending;
+  for (const kind of [
+    "meta-body",
+    "meta-directory",
+    "meta-profile",
+    "meta-avatar",
+    "meta-health",
+    "meta-sync",
+  ])
+    assert.equal(
+      f.service.store.db
+        .prepare("select count(*) n from slots where kind=?")
+        .get(kind).n,
+      0,
+      kind,
+    );
+  assert.equal(
+    f.service.store.db.prepare("select count(*) n from meta_catalog").get().n,
+    0,
+  );
+  denied(
+    await consent.call("meta_media_get", {
+      ...target,
+      messageId: before.items[0].messageId,
+    }),
+  );
+});
+
+test("real MCP shape for native and forwarded media, private CDN fetch, per-channel rules, deduplication and no live sends", async (t) => {
+  const f = await fixture(t);
+  await install(f);
+  const uploads = [],
+    sent = [],
+    downloads = [];
+  const cdn = "https://s.example.fbcdn.net/test.jpg?private=hidden";
+  const cloud =
+    "https://lookaside.fbsbx.com/whatsapp_business/attachments?private=hidden";
+  f.intercept(async (url, init) => {
+    const path = url.pathname.split("/v27.0/").at(-1);
+    if (url.href === cdn || url.href === cloud) {
+      assert.equal(init.redirect, "error");
+      assert.equal(
+        new Headers(init.headers).has("Authorization"),
+        url.href === cloud,
+      );
+      downloads.push(url.hostname);
+      return new Response("media-fixture", {
+        headers: { "content-type": "image/jpeg" },
+      });
+    }
+    if (path === "887766") {
+      assert.equal(url.searchParams.get("phone_number_id"), "33333");
+      return Response.json({ url: cloud, mime_type: "image/jpeg", id: path });
+    }
+    if (init.method !== "POST") return;
+    if (path.endsWith("/media") || path.endsWith("/message_attachments")) {
+      assert.ok(init.body instanceof FormData);
+      const official = path === "33333/media",
+        content = init.body.get(official ? "file" : "filedata");
+      assert.ok(content.size > 0);
+      uploads.push({ path, form: init.body });
+      return Response.json(
+        official ? { id: "887766" } : { attachment_id: "uploaded-private" },
+      );
+    }
+    if (path.endsWith("/messages")) {
+      sent.push(JSON.parse(init.body));
+      return Response.json(
+        path === "33333/messages"
+          ? { messages: [{ id: "wa-" + sent.length }] }
+          : { message_id: "fb-" + sent.length },
+      );
+    }
+  });
+  const incoming = fb("page", "12345", "file-msg", "photo");
+  incoming.entry[0].messaging[0].sender.id = "7021003210566001";
+  incoming.entry[0].messaging[0].message.attachments = [
+    { type: "image", payload: { url: cdn } },
+    {
+      type: "image",
+      payload: { url: "https://fbcdn.net.example.test/not-allowed" },
+    },
+  ];
+  await f.hook(incoming);
+  await f.hook(
+    wa({
+      messages: [
+        {
+          type: "image",
+          from: "15551234567",
+          id: "file-wa",
+          timestamp: String(Math.floor(Date.now() / 1000)),
+          image: { id: "887766", mime_type: "image/jpeg" },
+        },
+      ],
+    }),
+  );
+  const client = agent(
+    f,
+    (await (await authorize(f)).token({ reply: true })).access_token,
+  );
+  const index = await client.read("meta_thread_list");
+  const base64 = Buffer.from("test-media").toString("base64");
+  for (const c of index.items) {
+    const { thread, channel, kind } = c,
+      pair = { thread, channel };
+    const list = await client.read("meta_message_list", pair);
+    if (kind !== "instagram") {
+      const file = list.items.find((m) => m.attachments);
+      assert.equal(file.attachments.length, 1);
+      const ref = { thread, messageId: file.id };
+      const m = await client.call("meta_media_get", { channel, ...ref });
+      assert.equal(m.result.content[1].type, "image");
+      assert.doesNotMatch(
+        JSON.stringify([list, m]),
+        /fbcdn|private|887766|https:/,
+      );
+      const other = index.items.find((row) => row.kind !== kind);
+      denied(
+        await client.call("meta_media_get", { channel: other.channel, ...ref }),
+      );
+      const r = await client.read("meta_media_reply", {
+        ...pair,
+        requestId: randomUUID(),
+        source: ref,
+      });
+      assert.equal(r.message.status, "accepted");
+    }
+    for (const [media, mimeType] of [
+      ["image", "image/jpeg"],
+      ["audio", "audio/mpeg"],
+      ["video", "video/mp4"],
+      ["document", "application/pdf"],
+    ]) {
+      const request = {
+        ...pair,
+        requestId: randomUUID(),
+        kind: media,
+        base64,
+        mimeType,
+        fileName: "test-file",
+      };
+      const before = sent.length,
+        reply = await client.read("meta_media_reply", request);
+      assert.equal(reply.message.status, "accepted");
+      assert.equal(reply.message.attachments[0].kind, media);
+      assert.equal(
+        (await client.read("meta_media_reply", request)).message.status,
+        "accepted",
+      );
+      assert.equal(sent.length, before + 1);
+      const last = sent.at(-1);
+      if (kind === "whatsapp") {
+        assert.equal(last.type, media);
+        assert.equal(last[media].id, "887766");
+      } else {
+        assert.equal(
+          last.message.attachment.type,
+          media === "document" ? "file" : media,
+        );
+        assert.equal(
+          last.message.attachment.payload.attachment_id,
+          "uploaded-private",
+        );
+        assert.equal(
+          uploads.at(-1).form.get("platform"),
+          kind === "instagram" ? "instagram" : null,
+        );
+      }
+      if (media === "image")
+        denied(
+          await client.call("meta_media_reply", {
+            ...request,
+            base64: Buffer.from("different").toString("base64"),
+          }),
+        );
+    }
+    if (kind === "instagram")
+      denied(
+        await client.call("meta_media_reply", {
+          ...pair,
+          kind: "document",
+          mimeType: "text/plain",
+          base64,
+          requestId: randomUUID(),
+        }),
+      );
+  }
+  assert.equal(downloads.length, 4);
+  assert.equal(uploads.length, 14);
+  assert.equal(sent.length, 14);
+});
+
+test("one compact authorized search spans QR and official inboxes without read receipts or secret fields", async (t) => {
+  const f = await fixture(t);
+  await install(f);
+  const id = (await me(f)).account.id,
+    chat = "15550000004@s.whatsapp.net";
+  f.service.sessions.ingest(id, {
+    key: { remoteJid: chat, id: "qr-search", fromMe: false },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: { conversation: "Pédido de prueba QR" },
+  });
+  const token = await (
+    await authorize(f)
+  ).token({ numbers: [id], history: true });
+  const client = agent(f, token.access_token);
+  const accounts = await client.read("essoria_search");
+  assert.equal(accounts.items.length, 4);
+  const opts = { target: "messages", query: "pedido", limit: 2 };
+  const a = await client.read("essoria_search", opts);
+  const b = await client.read("essoria_search", {
+    ...opts,
+    cursor: a.nextCursor,
+  });
+  assert.equal(b.items.length, 1);
+  assert.deepEqual([...a.sources, ...b.sources].map((x) => x.kind).sort(), [
+    "instagram",
+    "qr",
+    "whatsapp",
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify([a, b]),
+    /private|example.test|remoteJid|body|from_user/,
+  );
+  const ig = await client.read("essoria_search", {
+    target: "chats",
+    kind: "instagram",
+    unreadOnly: true,
+  });
+  assert.equal(ig.items.length, 1);
+  const focused = await client.read("essoria_search", {
+    target: "messages",
+    source: ig.sources[0].channel,
+    chat: ig.items[0].thread,
+    preview: 0,
+  });
+  assert.equal(focused.items.length, 1);
+  assert.equal(focused.items[0].text, undefined);
+  assert.equal(
+    (await client.read("meta_thread_list", { unreadOnly: true })).items.length,
+    3,
+  );
+});
+
+test("signed WhatsApp Business history is isolated from ordinary reads, duplicates, mismatched senders and other businesses", async (t) => {
+  const f = await fixture(t);
+  const { channels } = await f.connect("existing"),
+    route = channels[0].key;
+  const self = "15550123",
+    peer = "1555010101",
+    date = Math.floor(Date.now() / 1000);
+  const ordinary = agent(
+    f,
+    (await (await authorize(f)).token({})).access_token,
+  );
+  const packet = (field, details, waba = "22222") => {
+    const data = wa(
+      {
+        metadata: {
+          phone_number_id: "33333",
+          display_phone_number: "+1 555 0123",
+        },
+        ...details,
+      },
+      waba,
+    );
+    data.entry[0].changes[0].field = field;
+    return data;
+  };
+  const msg = (id, from, to, age = 3600) => ({
+    id,
+    from,
+    to,
+    type: "text",
+    timestamp: String(date - age),
+    text: { body: "Texto " + id },
+  });
+  const event = packet("history", {
+    history: [
+      {
+        threads: [
+          {
+            id: peer,
+            messages: [
+              msg("antes", peer, self),
+              msg("respuesta", self, peer, 2400),
+              msg("intruso", "1555019999", self),
+              msg("otro-negocio", peer, "1555010001"),
+              msg("caducado", peer, self, 40 * 86400),
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal((await f.hook(event, false)).status, 403);
+  assert.equal(
+    (await f.hook(packet("history", event.entry[0].changes[0].value, "99999")))
+      .status,
+    200,
+  );
+  assert.equal((await f.thread(route)).length, 0);
+  await f.hook(event);
+  await f.hook(event);
+  assert.equal((await ordinary.read("meta_thread_list")).items.length, 0);
+  const flow = await authorize(f),
+    issued = await flow.token({ history: true });
+  assert.match(issued.scope, /meta:history/);
+  const client = agent(f, issued.access_token);
+  const { items } = await client.read("meta_thread_list");
+  assert.equal(items.length, 1);
+  const { channel, thread } = items[0];
+  const read = (who) => who.read("meta_message_list", { channel, thread });
+  assert.deepEqual(
+    (await read(client)).items.map((x) => [x.text, x.outgoing]),
+    [
+      ["Texto antes", false],
+      ["Texto respuesta", true],
+    ],
+  );
+  assert.equal((await read(ordinary)).items.length, 0);
+  await f.hook(
+    packet("smb_message_echoes", {
+      message_echoes: [msg("eco", self, peer, 0), msg("no-eco", peer, self, 0)],
+    }),
+  );
+  assert.deepEqual(
+    (await read(ordinary)).items.map((x) => x.text),
+    ["Texto eco"],
+  );
+  assert.equal(
+    (
+      await client.read("essoria_search", {
+        target: "messages",
+        query: "antes",
+      })
+    ).items.length,
+    1,
+  );
+  assert.equal(
+    (
+      await ordinary.read("essoria_search", {
+        target: "messages",
+        query: "antes",
+      })
+    ).items.length,
+    0,
+  );
+  assert.equal(f.replyCount(), 0);
+});
+test("app, Graph, OAuth and MCP emit only bounded operational signals and let agents expand a single preview", async (t) => {
+  const reports = [],
+    events = [];
+  const diagnostics = new Diagnostics(
+    [
+      {
+        operation: (row) => events.push(row.activity),
+        write: (r) => reports.push(r),
+        close: async () => {},
+      },
+    ],
+    "c".repeat(40),
+  );
+  const f = await fixture(t, {}, undefined, diagnostics);
+  const { user, account } = await me(f);
+  const secretBody = "SENTINEL 🐾 ".repeat(85);
+  assert.equal(
+    (await f.call("/api/diagnostics", null, { theme: "dark" })).status,
+    204,
+  );
+  assert.equal(
+    (
+      await f.call("/api/diagnostics", null, {
+        theme: "dark",
+        query: secretBody,
+      })
+    ).status,
+    413,
+  );
+  assert.equal(
+    (
+      await f.call("/api/diagnostics", null, {
+        theme: "dark",
+        query: "SENTINEL",
+      })
+    ).status,
+    400,
+  );
+  await f.connect("existing");
+  const incoming = msg(secretBody);
+  assert.equal((await f.hook(incoming, false)).status, 403);
+  assert.equal((await f.hook(incoming)).status, 200);
+  await f.hook(incoming);
+  const client = agent(
+    f,
+    (await (await authorize(f)).token({ reply: true })).access_token,
+  );
+  const { channel, thread } = (await client.read("meta_thread_list")).items[0];
+  const list = await client.read("meta_message_list", {
+    channel,
+    thread,
+    preview: 30,
+  });
+  assert.equal(list.items[0].truncated, true);
+  assert.ok(list.items[0].text.length <= 31);
+  const messageId = list.items[0].id;
+  assert.equal(
+    (await client.read("meta_message_list", { channel, thread, messageId }))
+      .items[0].text,
+    secretBody.trim(),
+  );
+  denied(
+    await client.call("meta_message_list", {
+      channel,
+      thread: "f".repeat(64),
+      messageId,
+    }),
+  );
+  const compact = await client.read("essoria_search", {
+    target: "messages",
+    query: "sentinel",
+    preview: 0,
+  });
+  assert.equal(compact.items[0].id, messageId);
+  assert.ok(!compact.items[0].text);
+  await client.read("meta_message_reply", {
+    requestId: randomUUID(),
+    channel,
+    thread,
+    text: secretBody.slice(0, 50),
+  });
+  const receipt = wa({ statuses: [{ id: "wa-1", status: "delivered" }] });
+  await f.hook(receipt);
+  await f.hook(receipt);
+  f.service.portal.connections.record(
+    user.id,
+    account.id,
+    "qr",
+    "interrupted",
+    "timeout",
+  );
+  f.service.portal.connections.record(
+    user.id,
+    account.id,
+    "qr",
+    "connected",
+    "startup",
+  );
+  f.service.portal.connections.record(
+    user.id,
+    account.id,
+    "qr",
+    "relink",
+    "session_closed",
+  );
+  await f.call("/api/app/agents/revoke", f.session, {
+    id: (await me(f)).agents[0].id,
+  });
+  for (const [event, outcome] of [
+    ["service", "started"],
+    ["account", "created"],
+    ["theme", "dark"],
+    ["connection", "connected"],
+    ["webhook", "rejected"],
+    ["message", "received"],
+    ["consent", "authorized"],
+    ["agent", "authorized"],
+    ["tool", "ok"],
+    ["search", "ok"],
+    ["receipt", "delivered"],
+    ["connection", "recovered"],
+    ["alert", "created"],
+    ["agent", "revoked"],
+  ]) {
+    assert.ok(
+      events.find((e) => e.event === event && e.outcome === outcome),
+      event + " " + outcome,
+    );
+  }
+  assert.equal(
+    events.filter((e) => e.event === "message" && e.outcome === "received")
+      .length,
+    1,
+  );
+  assert.equal(
+    events.filter((e) => e.event === "receipt" && e.outcome === "delivered")
+      .length,
+    1,
+  );
+  const encoded = JSON.stringify([events, reports]);
+  for (const word of [
+    "SENTINEL",
+    "sentinel",
+    account.id,
+    user.id,
+    email,
+    "15551234567",
+    channel,
+    thread,
+    messageId,
+    "private-page-grant",
+    "private-wa-grant",
+  ])
+    assert.ok(!encoded.includes(word));
 });

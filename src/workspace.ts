@@ -1,3 +1,4 @@
+import { themeButton } from "./theme.js";
 import { icon, logo } from "./home.js";
 
 export const sections = [
@@ -14,7 +15,7 @@ export function sectionName(path: string) {
 export function workspaceHeader(path: string) {
   const active = sectionName(path === "/app/whatsapp" ? "/app/mensajes" : path);
   return `<header class="rail">
-    <a class="home-link" href="/" aria-label="Essoria, inicio">${logo()}</a>
+    <div class="rail-top"><a class="home-link" href="/" aria-label="Essoria, inicio">${logo()}</a>${themeButton}</div>
     <nav class="workspace-nav" aria-label="Mi espacio">
       ${sections
         .map(
@@ -38,6 +39,7 @@ export function workspaceHeader(path: string) {
 export function workspaceBody(guideList: string) {
   return `<template id="agent-guide">${guideList}</template>
     <div class="app-notice" id="app-notice" role="status"></div>
+    <div id="connection-alerts" role="status"></div>
     <div id="workspace-content">
       <div class="loading" role="status">Consultando tu espacio…</div>
     </div>

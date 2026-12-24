@@ -8,7 +8,7 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 
 - Registro, acceso, prueba de siete días y eliminación de la cuenta.
 - Una cuenta de empresa puede vincular varios números. En OAuth se seleccionan los números que cada agente puede leer y responder. El portal permite revocar cada conexión.
-- 20 herramientas para WhatsApp por QR y siete para las bandejas oficiales de Meta, incluidas dos para el historial opcional de Instagram y Messenger. Puedes listar canales y conversaciones, leer mensajes, responder y comprobar el estado de cada envío. El catálogo se filtra según los permisos.
+- `essoria_search` busca cuentas, chats, contactos y mensajes. Hay 21 herramientas para WhatsApp por QR y nueve para las bandejas oficiales de Meta. Permiten consultar el historial disponible, abrir y enviar fotos, audio, videos y documentos y comprobar el estado de un envío. El catálogo se filtra según los permisos.
 - MCP 2026-07-28 en `/mcp`, compatibilidad con clientes anteriores, OAuth con PKCE y puente stdio. Cada agente recibe una autorización revocable.
 - `/mcp/code` opcional: `search` + `execute` del SDK Code Mode de Cloudflare y un ejecutor QuickJS/WASM autoalojado. Conserva los permisos y la separación por cuenta.
 - Avisos HTTPS opcionales por conexión para cada mensaje entrante, el primer mensaje de un chat o contactos elegidos. Para Grok se admite la firma Standard Webhooks. El receptor del agente determina si el aviso inicia una ejecución.
@@ -51,7 +51,9 @@ El puerto se publica solo en loopback. Configura tu túnel o proxy para la total
 
 ## Conectar un agente
 
-Para conectar un agente usa la guía de **Agentes**. En OAuth elige las instancias QR o los canales oficiales que podrá consultar y la duración del acceso. Puedes marcar **Todas las conexiones actuales**. La consulta del historial anterior de Instagram y Messenger, las respuestas de Meta y el envío por QR se habilitan por separado. Para añadir canales, vuelve a autorizar al agente y selecciona todos los que quieras conservar. Las conexiones previas no reciben permisos nuevos. Consulta [los ejemplos de uso](docs/mcp.md).
+Para conectar un agente usa la guía de **Agentes**. En OAuth elige las instancias QR o los canales oficiales que podrá consultar y la duración del acceso. Puedes marcar **Todas las conexiones actuales**. La consulta de historial previo disponible en Meta, las respuestas de Meta y el envío por QR se habilitan por separado. Para añadir canales, vuelve a autorizar al agente y selecciona todos los que quieras conservar. Las conexiones previas no reciben permisos nuevos. Consulta [los ejemplos de uso](docs/mcp.md).
+
+En **Mi cuenta** elige el tema claro, oscuro o del sistema. El historial de interrupciones se consulta en **Avisos**. Puedes activar el correo si una sesión necesita vincularse de nuevo. Las interrupciones transitorias solo se registran. Consulta el alcance de [los registros técnicos](docs/diagnostico.md).
 
 Un cliente exclusivamente stdio puede ejecutar:
 
@@ -69,13 +71,12 @@ Usa un `requestId` nuevo para cada envío intencional; reutiliza el mismo para c
 npm test
 npm run check
 npm run audit:runtime
-npm run motion:check
 npm run smoke:qr
 ```
 
 `smoke:qr` abre una sesión temporal, confirma que recibe un QR y la elimina sin enviar mensajes ni imprimir el QR. Las pruebas automáticas de envío usan un transporte sintético. La aceptación real exige vincular teléfonos, comprobar recepción en ambos sentidos, recibos y persistencia tras reiniciar; no debe confundirse con esas pruebas.
 
-La animación está en `public/motion`: HTML, CSS, GSAP, recursos y contrato de movimiento. La web la reproduce una sola vez y permite pausa/repetición; respeta movimiento reducido. El sitio utiliza los logotipos de las plataformas sin modificar. Su procedencia está en `public/platforms/provenance.json`.
+La web respeta la preferencia de movimiento reducido. `node scripts/brand-night.mjs` genera las variantes de Essoria para fondos claros y oscuros desde los trazos oficiales. El sitio utiliza los logotipos de las plataformas sin modificar. Su procedencia está en `public/platforms/provenance.json`.
 
 ## Documentación
 

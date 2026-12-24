@@ -5,7 +5,15 @@ import type { Principal } from "./access.js";
 import { hash } from "./store.js";
 import { beginFlow, cookie, finishFlow, opaque } from "./identity.js";
 import { MetaInbox, matches, signedUser, validHook } from "./meta-inbox.js";
-import { MetaHistory } from "./meta-history.js";
+import { MetaSync } from "./meta-sync.js";
+import { metaOffline } from "./connections.js";
+import {
+  parseUpload,
+  type Upload,
+  type Attachment,
+  type ParsedMedia,
+} from "./media.js";
+import { MetaHistory, type HistoryContext } from "./meta-history.js";
 import {
   assetDisplay,
   assetKey,
@@ -64,6 +72,7 @@ const day = 86400000;
 export class Meta {
   private readonly inbox: MetaInbox;
   readonly history: MetaHistory;
+  readonly sync: MetaSync;
   private readonly graph?: MetaGraph;
   private timer?: NodeJS.Timeout;
   private busy = new Set<string>();
@@ -90,6 +99,27 @@ export class Meta {
       },
     );
     if (config) this.graph = new MetaGraph(config, portal.config.publicUrl);
+    this.sync = new MetaSync(
+      this.store,
+      this.inbox,
+      this.graph,
+      portal.connections,
+      (customer) => {
+        const row = this.store.db
+          .prepare("SELECT * FROM customers WHERE id=?")
+          .get(customer);
+        return (
+          !!row &&
+          this.allowed({ email: String(row.email) }) &&
+          this.active(row)
+        );
+      },
+      portal.options.diagnostics,
+    );
+    this.inbox.track = portal.options.diagnostics?.track;
+    this.inbox.onExpired = (customer, key) => this.sync.expired(customer, key);
+    this.inbox.offline = (customer, route) =>
+      this.sync.offline(customer, route);
     this.history = new MetaHistory(
       (p, channel) => {
         const ctx = this.agentInbox(p);
@@ -122,12 +152,14 @@ export class Meta {
     return this.portal.store;
   }
   start() {
+    this.sync.start();
     this.timer = setInterval(() => this.inbox.purge(), 30 * 60000);
     this.timer.unref();
   }
   stop() {
     clearInterval(this.timer);
     this.history.close();
+    this.sync.stop();
   }
   allowed(u: { email: string }) {
     return (
@@ -179,6 +211,12 @@ export class Meta {
     if (!a || assetKey(a) !== id) throw missing();
     return a;
   }
+  alertLabel(customer: string, key: string) {
+    const asset = this.store.get<Asset>("meta-channel", customer, key);
+    if (!asset) return;
+    const { channels } = assetDisplay(asset);
+    return this.sync.profile(channels[0]!.key)?.name || asset.name;
+  }
   private channels(customer: string): Asset[] {
     return this.store.db
       .prepare(
@@ -205,11 +243,30 @@ export class Meta {
           !["CONNECTED", "REGISTERED"].includes(asset.status))
       )
         return [];
-      const { key, channels } = assetDisplay(asset);
-      return channels.flatMap(({ kind, name, key: route }) => {
-        const id = this.inbox.channelId(user.id, key, route);
-        return id ? [{ id, kind, name, route, key }] : [];
-      });
+      const { key, channels } = this.sync.display(user.id, asset);
+      return channels.flatMap(
+        ({ kind, name, key: route, connection, handle }) => {
+          const id = this.inbox.channelId(user.id, key, route);
+          const historyAvailable =
+            kind !== "whatsapp" ||
+            !!this.sync.profile(route)?.coexistence ||
+            !!this.store.get("meta-sync", route, "phone");
+          return id
+            ? [
+                {
+                  id,
+                  kind,
+                  name,
+                  route,
+                  key,
+                  connection,
+                  handle,
+                  historyAvailable,
+                },
+              ]
+            : [];
+        },
+      );
     });
   }
   selected(p: Principal) {
@@ -224,6 +281,176 @@ export class Meta {
       .get(p.customerId);
     const keys = new Set(p.metaIds);
     return this.agentChannels(user).filter((c) => keys.has(c.id));
+  }
+  private installed(customer: string, route: string) {
+    const link = this.store.get<{ key: string; customer: string }>(
+      "meta-route",
+      "",
+      route,
+    );
+    if (!link || link.customer !== customer) throw missing();
+    const asset = this.asset(customer, link.key);
+    const channel = assetDisplay(asset).channels.find((c) => c.key === route);
+    const id = this.inbox.channelId(customer, link.key, route);
+    if (!channel || !id) throw missing();
+    return { kind: channel.kind, asset, channel: id };
+  }
+  private webHistory(req: Request, route: string): HistoryContext {
+    const { u, graph } = this.authorize(req);
+    const { asset, channel, kind } = this.installed(u.id, route);
+    if (kind === "whatsapp" || asset.expires <= Date.now()) throw missing();
+    return {
+      customer: u.id,
+      grant: "web:" + keyForSession(req),
+      channel,
+      kind,
+      route,
+      canReply: true,
+      asset,
+      graph,
+    };
+  }
+  private async download(
+    customer: string,
+    route: string,
+    index: number,
+    resolve: () => { attachment: Attachment; remoteId?: string },
+    source: "agent" | "web",
+  ) {
+    const { asset, channel, kind } = this.installed(customer, route);
+    const link = resolve(),
+      graph = this.graph;
+    if (!graph || asset.expires <= Date.now()) throw metaOffline(true);
+    const verify = () => {
+      const latest = this.installed(customer, route);
+      if (
+        latest.channel !== channel ||
+        latest.asset.token !== asset.token ||
+        latest.asset.expires <= Date.now()
+      )
+        throw missing();
+      resolve();
+    };
+    const max = this.portal.config.maxMediaBytes;
+    let media = link.attachment;
+    const refresh = async () => {
+      if (!link.remoteId || asset.kind !== "pages")
+        throw new Error("Este archivo ya no está disponible en Meta.");
+      const files = await graph.messageAttachments(asset, link.remoteId);
+      verify();
+      if (files[index]?.kind !== media.kind) throw missing();
+      return files[index]!;
+    };
+    let file;
+    try {
+      if (!media.url && !media.cloudId) media = await refresh();
+      try {
+        file = await graph.download(asset, media, max);
+      } catch (e) {
+        if (
+          !link.attachment.url ||
+          !link.remoteId ||
+          asset.kind !== "pages" ||
+          e instanceof GraphError ||
+          (e instanceof Error && e.message.includes("límite"))
+        )
+          throw e;
+        media = await refresh();
+        file = await graph.download(asset, media, max);
+      }
+    } catch (e) {
+      this.portal.options.diagnostics?.track({
+        event: "media",
+        outcome: "error",
+        channel: kind,
+        source,
+        reason: "provider",
+      });
+      if (e instanceof GraphError && e.code === 190) {
+        verify();
+        this.sync.expired(customer, assetKey(asset));
+      }
+      throw e;
+    }
+    verify();
+    this.portal.options.diagnostics?.track({
+      event: "media",
+      channel: kind,
+      outcome: "received",
+      source,
+      media: media.kind,
+      bytes: file.bytes.length,
+    });
+    return {
+      ...file,
+      mediaType: media.kind,
+      fileName: media.fileName ?? link.attachment.fileName,
+    };
+  }
+  async agentFile(
+    p: Principal,
+    channel: string,
+    source: {
+      messageId: string;
+      thread?: string;
+      historyThread?: string;
+      index?: number;
+    },
+  ) {
+    const { customer, find } = this.agentInbox(p),
+      { route } = find(channel);
+    const index = source.index ?? 0;
+    this.portal.count("meta:download:" + customer, 50, 60000);
+    const resolve = () => {
+      const ctx = this.agentInbox(p);
+      if (ctx.customer !== customer || ctx.find(channel).route !== route)
+        throw missing();
+      if (source.historyThread)
+        return {
+          attachment: this.history.agentAttachment(
+            p,
+            channel,
+            source.historyThread,
+            source.messageId,
+            index,
+          ),
+        };
+      if (!source.thread) throw missing();
+      return this.inbox.attachment(
+        customer,
+        route,
+        source.thread,
+        source.messageId,
+        index,
+        ctx.canReadHistory,
+      );
+    };
+    return this.download(customer, route, index, resolve, "agent");
+  }
+  async mediaForReply(
+    p: Principal,
+    channel: string,
+    input: Partial<Upload> & {
+      source?: {
+        messageId: string;
+        thread?: string;
+        historyThread?: string;
+        index?: number;
+      };
+    },
+  ): Promise<ParsedMedia> {
+    const ctx = this.agentInbox(p);
+    if (!ctx.canReply) throw missing();
+    ctx.find(channel);
+    if (!input.source)
+      return parseUpload(input as Upload, this.portal.config.maxMediaBytes);
+    const result = await this.agentFile(p, channel, input.source);
+    return {
+      bytes: result.bytes,
+      kind: result.mediaType,
+      mimeType: result.mimeType,
+      fileName: result.fileName ?? "attachment",
+    };
   }
   agentInbox(p: Principal) {
     const current = this.portal.access.resolve(p);
@@ -241,7 +468,30 @@ export class Meta {
     if (!channels.length) throw missing();
     const find = (channel: string) => {
       const result = channels.find((c) => c.id === channel);
-      if (!result) throw missing();
+      if (!result) {
+        // Explain an expired installation only to the agent that had access
+        // to this exact generation. Disconnected or unknown IDs stay private.
+        if (current.metaIds?.includes(channel)) {
+          for (const asset of this.channels(customer)) {
+            const key = assetKey(asset);
+            if (
+              assetDisplay(asset).channels.some(
+                ({ key: route }) =>
+                  this.inbox.channelId(customer, key, route) === channel,
+              )
+            ) {
+              if (asset.expires <= Date.now()) throw metaOffline(true);
+              if (
+                asset.kind === "whatsapp" &&
+                asset.status &&
+                !["CONNECTED", "REGISTERED"].includes(asset.status)
+              )
+                throw metaOffline(false);
+            }
+          }
+        }
+        throw missing();
+      }
       return result;
     };
     const canReply = current.permissions.includes("meta:reply");
@@ -257,6 +507,7 @@ export class Meta {
         thread: string,
         requestId: string,
         text: string,
+        media?: ParsedMedia,
       ) => {
         if (!canReply) throw missing();
         const { route } = find(channel);
@@ -268,6 +519,20 @@ export class Meta {
           thread,
           requestId,
           text,
+          {
+            media,
+            history: current.permissions.includes("meta:history"),
+            verify: () => {
+              const fresh = this.agentInbox(p);
+              if (
+                !fresh.canReply ||
+                fresh.find(channel).route !== route ||
+                (current.permissions.includes("meta:history") &&
+                  !fresh.canReadHistory)
+              )
+                throw missing();
+            },
+          },
         );
       },
     };
@@ -390,6 +655,20 @@ export class Meta {
           await this.graph!.unsubscribe(a).catch(() => {});
         throw e;
       }
+      this.portal.connections.record(
+        customer,
+        selected,
+        a.kind === "pages" ? "meta" : "whatsapp",
+        "connected",
+        "startup",
+      );
+      this.sync.enqueue(customer, selected);
+      this.portal.options.diagnostics?.track({
+        event: "connection",
+        channel: a.kind === "pages" ? "meta" : "whatsapp",
+        outcome: "connected",
+        source: "web",
+      });
       return assetDisplay(a);
     });
   }
@@ -398,6 +677,7 @@ export class Meta {
     const removed = this.inbox.forget(customer, a);
     this.history.forget(removed);
     this.portal.access.removeChannels(customer, removed);
+    this.sync.forget(customer, id);
     this.store.remove("meta-channel", customer, id);
     this.store.clear("meta-operation", id);
     this.store.clear("meta-grant", customer);
@@ -423,6 +703,13 @@ export class Meta {
         }
       }
       this.store.transaction(() => this.clear(customer, a));
+      this.portal.options.diagnostics?.track({
+        event: "connection",
+        channel: a.kind === "pages" ? "meta" : "whatsapp",
+        outcome: "unlinked",
+        reason: "manual",
+        source: "web",
+      });
       return {
         disconnected: true,
         remote: shared ? "shared" : confirmed ? "removed" : "check",
@@ -510,18 +797,53 @@ export class Meta {
           !conf ||
           !Buffer.isBuffer(req.body) ||
           !validHook(conf.appSecret, req.body, req.get("x-hub-signature-256"))
-        )
+        ) {
+          this.portal.options.diagnostics?.track({
+            event: "webhook",
+            outcome: "rejected",
+            channel: "meta",
+            source: "webhook",
+            reason: "signature",
+          });
           return void res.sendStatus(403);
+        }
         let payload;
         try {
           payload = JSON.parse(req.body.toString("utf8"));
         } catch {
+          this.portal.options.diagnostics?.track({
+            event: "webhook",
+            outcome: "rejected",
+            channel: "meta",
+            source: "webhook",
+            reason: "invalid",
+          });
           return void res.sendStatus(400);
         }
         try {
           this.store.transaction(() => this.inbox.ingest(payload));
+          const channel =
+            payload?.object === "page"
+              ? "messenger"
+              : payload?.object === "instagram"
+                ? "instagram"
+                : payload?.object === "whatsapp_business_account"
+                  ? "whatsapp"
+                  : "meta";
+          this.portal.options.diagnostics?.track({
+            event: "webhook",
+            outcome: "received",
+            source: "webhook",
+            channel,
+          });
           res.status(200).send("EVENT_RECEIVED");
         } catch (error) {
+          this.portal.options.diagnostics?.track({
+            event: "webhook",
+            outcome: "error",
+            source: "webhook",
+            channel: "meta",
+          });
           this.portal.options.diagnostics?.request(req, error, "Http5xx");
           res.sendStatus(503);
         }
@@ -624,9 +946,118 @@ export class Meta {
       res.json({
         enabled,
         access: this.config?.access ?? "closed",
-        channels: this.channels(u.id).map(assetDisplay),
+        channels: this.channels(u.id).map((a) => this.sync.display(u.id, a)),
         pending: pending?.assets.map(assetDisplay) ?? [],
       });
+    });
+    route("get", "/api/app/meta/avatar/:route", (req, res) => {
+      const { u } = this.authorize(req),
+        route = key.parse(req.params.route);
+      this.installed(u.id, route);
+      const photo = this.sync.avatar(route);
+      if (!photo) return res.sendStatus(404);
+      res
+        .set({
+          "Content-Type": photo.mimeType,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Cross-Origin-Resource-Policy": "same-origin",
+        })
+        .send(photo.bytes);
+    });
+    post("sync", (req, res, us) => {
+      const { key } = selection.parse(req.body);
+      this.asset(us, key);
+      this.portal.count("meta:manual-sync:" + us + ":" + key, 1, 60000);
+      this.sync.enqueue(us, key);
+      this.portal.options.diagnostics?.track({
+        event: "history",
+        outcome: "requested",
+        source: "web",
+        channel: "meta",
+      });
+      res.status(202).json({ requested: true });
+    });
+    route("get", "/api/app/meta/history", async (req, res) => {
+      const v = z
+        .strictObject({
+          route: key,
+          thread: key,
+          cursor: key.optional(),
+          historyThread: key.optional(),
+        })
+        .parse(req.query);
+      const resolve = () => this.webHistory(req, v.route);
+      const ctx = resolve();
+      const historyThread =
+        v.historyThread ?? this.history.reference(ctx, v.thread);
+      if (!this.history.matches(ctx, historyThread, v.thread)) throw missing();
+      const result = await this.history.readWith(
+        resolve,
+        v.cursor,
+        historyThread,
+      );
+      this.portal.options.diagnostics?.track({
+        event: "history",
+        source: "web",
+        channel: result.kind,
+        outcome: result.incomplete ? "partial" : "ok",
+        count: result.items.length,
+      });
+      res.json(result);
+    });
+    route("get", "/api/app/meta/media", async (req, res) => {
+      const v = z
+        .strictObject({
+          route: key,
+          thread: key,
+          messageId: key,
+          index: z.coerce.number().int().min(0).max(9).default(0),
+          historyThread: key.optional(),
+        })
+        .parse(req.query);
+      const { u } = this.authorize(req);
+      this.portal.count("meta:download:" + u.id, 50, 60000);
+      const resolve = () => {
+        if (this.authorize(req).u.id !== u.id) throw missing();
+        if (v.historyThread) {
+          const ctx = this.webHistory(req, v.route);
+          if (!this.history.matches(ctx, v.historyThread, v.thread))
+            throw missing();
+          return {
+            attachment: this.history.attachment(
+              ctx,
+              v.historyThread,
+              v.messageId,
+              v.index,
+            ),
+          };
+        }
+        return this.inbox.attachment(
+          u.id,
+          v.route,
+          v.thread,
+          v.messageId,
+          v.index,
+          true,
+        );
+      };
+      const file = await this.download(u.id, v.route, v.index, resolve, "web");
+      res
+        .set({
+          "Content-Type": file.mimeType,
+          "Cache-Control": "private, no-store",
+          "Cross-Origin-Resource-Policy": "same-origin",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "Content-Disposition":
+            "attachment; filename*=UTF-8''" +
+            encodeURIComponent(file.fileName || "attachment").replaceAll(
+              "'",
+              "%27",
+            ),
+        })
+        .send(file.bytes);
     });
     post("start", (req, res, us, graph) => {
       const { flow } = z
@@ -773,12 +1204,26 @@ export class Meta {
     route("get", "/api/app/meta/threads", (req, res) => {
       const { u } = this.authorize(req),
         v = paging.strict().parse(req.query);
-      res.json(this.inbox.threads(u.id, v.route, v.offset));
+      const c = this.installed(u.id, v.route);
+      res.json({
+        ...this.inbox.threads(u.id, v.route, v.offset, 50, false, true),
+        sync: this.sync.summary(v.route, c.kind),
+      });
     });
     route("get", "/api/app/meta/messages", (req, res) => {
       const { u } = this.authorize(req),
         v = paging.extend({ thread: key }).strict().parse(req.query);
-      res.json(this.inbox.conversation(u.id, v.route, v.thread, v.offset));
+      res.json(
+        this.inbox.conversation(
+          u.id,
+          v.route,
+          v.thread,
+          v.offset,
+          100,
+          true,
+          true,
+        ),
+      );
     });
     post("seen", (req, res, us) => {
       const v = z
@@ -806,6 +1251,7 @@ export class Meta {
           v.thread,
           v.requestId,
           v.text,
+          { history: true },
         ),
       );
     });

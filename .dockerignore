@@ -13,3 +13,7 @@ test
 *.key
 .env.*
 *.tar*
+
+output/
+.playwright-cli/
+**/.hyperframes/

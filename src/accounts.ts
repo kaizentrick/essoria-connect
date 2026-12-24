@@ -436,16 +436,28 @@ export class Accounts {
       a.id,
       now,
       now + plan.trialDays * 86400000,
-      "2026-12-23",
+      "2026-12-24",
     );
     this.invalidate(email);
     this.portal.newSession(id, res);
     this.outbox.enqueue(email, "welcome");
+    this.portal.options.diagnostics?.track({
+      event: "account",
+      outcome: "created",
+      source: "web",
+      target: "access",
+    });
     return id;
   }
   private enter(id: string, email: string, res: Response) {
     this.portal.newSession(id, res);
     this.outbox.enqueue(email, "access");
+    this.portal.options.diagnostics?.track({
+      event: "account",
+      outcome: "login",
+      source: "web",
+      target: "access",
+    });
   }
   private replace(
     id: string,

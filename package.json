@@ -21,8 +21,7 @@
     "check": "tsc --noEmit",
     "audit:runtime": "npm audit --omit=dev",
     "format": "prettier --write src test scripts",
-    "smoke:qr": "npm run build && node scripts/smoke-qr.mjs",
-    "motion:check": "npx --yes hyperframes@0.8.223 check public/motion --json"
+    "smoke:qr": "npm run build && node scripts/smoke-qr.mjs"
   },
   "repository": {
     "type": "git",

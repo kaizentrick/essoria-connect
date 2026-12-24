@@ -138,7 +138,7 @@ export class Access {
       id,
       {
         ...record,
-        consentVersion: "2026-12-23",
+        consentVersion: "2026-12-24",
         createdAt: Date.now(),
         lastUsedAt: null,
       },

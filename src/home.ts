@@ -1,3 +1,4 @@
+import { themeButton } from "./theme.js";
 import { amountLabel, money, plan, maxQuantity } from "./plan.js";
 
 // The public website uses only the availability flags supplied by the server.
@@ -68,7 +69,7 @@ export function header(path: string, state: Availability) {
       ${[0, 1, 3].map((i) => link(i, path)).join("")}
       <details class="nav-menu"><summary>Recursos ${icon("down")}</summary><div>${[2, 4, 5, 6].map((i) => link(i, path, true)).join("")}</div></details>
     </nav>
-    <div class="nav-actions">
+    <div class="nav-actions">${themeButton}
       ${path === "/entrar" ? "" : `<a class="${joining ? "button primary compact" : "login"}" href="/entrar">Iniciar sesión</a>`}
       ${joining ? "" : startLink(state, "compact")}
     </div>

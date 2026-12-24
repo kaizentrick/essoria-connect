@@ -6,16 +6,16 @@
 }
 :root {
   color-scheme: light;
-  --ink: #0c171c;
-  --teal: #00776e;
-  --line: #dce6e6;
+  --ink: var(--strong, #181925);
+  --brand-ink: var(--accent, #464dbb);
+  --line: var(--stroke, #dfe2ec);
   font:
     16px/1.52 Geist,
     "Helvetica Neue",
     Arial,
     sans-serif;
   color: var(--ink);
-  background: #f7fbfb;
+  background: var(--canvas, #f8f9fd);
   letter-spacing: -0.015em;
   -webkit-font-smoothing: antialiased;
 }
@@ -25,7 +25,11 @@
 body {
   margin: 0;
   min-height: 100svh;
-  background: radial-gradient(ellipse at 50% 0%, #e0faf6, transparent 65%);
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    var(--glow, #dbe0ff),
+    transparent 65%
+  );
 }
 main {
   width: min(100% - 32px, 520px);
@@ -41,12 +45,12 @@ main {
 }
 section {
   padding: clamp(22px, 5vw, 36px);
-  background: white;
+  background: var(--panel, white);
   border: 1px solid var(--line);
   border-radius: 24px;
   box-shadow:
-    0 12px 44px #16464209,
-    0 2px 6px #12332f05;
+    0 12px 44px #211e4209,
+    0 2px 6px #211e4205;
 }
 h1 {
   font-size: clamp(1.65rem, 5vw, 2rem);
@@ -58,7 +62,7 @@ h1 {
 }
 p {
   margin: 10px 0 0;
-  color: #516068;
+  color: var(--subtle, #54596e);
 }
 fieldset {
   border: 0;
@@ -83,7 +87,7 @@ legend {
   padding: 13px 16px;
   min-height: 66px;
   border-radius: 13px;
-  border: 1px solid #cddadd;
+  border: 1px solid var(--border, #c9cddd);
   cursor: pointer;
 }
 .send-option {
@@ -93,16 +97,16 @@ legend {
   margin-top: 10px;
 }
 .number:hover {
-  border-color: #8caaa9;
+  border-color: var(--border, #c9cddd);
 }
 .number:has(input:checked) {
-  border-color: #008677;
-  background: #e9faf6;
+  border-color: var(--accent, #464dbb);
+  background: var(--selected, #eef0ff);
 }
 input {
   width: 20px;
   height: 20px;
-  accent-color: var(--teal);
+  accent-color: var(--brand-ink);
   margin: 0;
   flex: none;
   cursor: pointer;
@@ -117,7 +121,7 @@ input {
 }
 .number-info > span {
   font-size: 0.875rem;
-  color: #516068;
+  color: var(--subtle, #54596e);
   font-variant-numeric: tabular-nums;
 }
 .grant-duration {
@@ -131,8 +135,8 @@ input {
   font-weight: 460;
   letter-spacing: inherit;
   color: var(--ink);
-  background: white;
-  border: 1px solid #cddadd;
+  background: var(--panel, white);
+  border: 1px solid var(--border, #c9cddd);
   border-radius: 11px;
   padding: 11px;
   width: 100%;
@@ -177,44 +181,44 @@ button,
   cursor: pointer;
   text-decoration: none;
   padding: 10px 16px;
-  box-shadow: 0 1px 2px #0718190d;
+  box-shadow: 0 1px 2px #211e420d;
 }
 .cancel {
-  color: #28373b;
-  background: white;
-  border-color: #cddadd;
+  color: var(--strong, #181925);
+  background: var(--panel, white);
+  border-color: var(--border, #c9cddd);
 }
 .cancel:hover {
-  background: #f2f7f6;
+  background: var(--layer, #f3f4fc);
 }
 .primary {
   flex: 1;
   color: white;
-  background: var(--ink);
+  background: var(--action, var(--ink));
 }
 .primary:hover {
-  background: #26383b;
+  background: var(--action-hover, #383b52);
 }
 .primary:disabled {
-  background: #edf1f1;
-  color: #5c6b70;
+  background: var(--layer, #f3f4fc);
+  color: var(--subtle, #54596e);
   cursor: not-allowed;
 }
 .destination {
   margin-top: 14px;
   text-align: center;
-  color: #516068;
+  color: var(--subtle, #54596e);
 }
 .destination bdi {
-  color: #172a2e;
+  color: var(--strong, #181925);
   font-weight: 545;
 }
 :focus-visible {
-  outline: 3px solid var(--teal);
+  outline: 3px solid var(--brand-ink);
   outline-offset: 3px;
 }
 [role="alert"] {
-  color: #a5272d;
+  color: var(--danger-ink, #a5272d);
 }
 @media (max-width: 410px) {
   section {
@@ -250,7 +254,7 @@ button,
   display: flex;
   gap: 12px;
   align-items: center;
-  color: #005e56;
+  color: var(--accent, #464dbb);
   font-weight: 570;
   padding: 12px 0;
   margin: 12px 0 -12px;
@@ -260,12 +264,12 @@ button,
   min-width: 0;
 }
 .number.send-option {
-  background: #f7fafb;
+  background: var(--panel, #f6f7fb);
   border-style: dashed;
 }
 .number.send-option:has(input:checked) {
   border-style: solid;
-  background: #e9faf6;
+  background: var(--selected, #eef0ff);
 }
 .send-option:has(input:disabled),
 input:disabled {
@@ -275,5 +279,5 @@ input:disabled {
   font-size: 0.88rem;
 }
 .sharing a {
-  color: #00665f;
+  color: var(--accent, #464dbb);
 }

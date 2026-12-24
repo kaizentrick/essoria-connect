@@ -1,3 +1,4 @@
+import { themeButton, themeHead } from "./theme.js";
 import { brand, icon, logo } from "./home.js";
 
 export const adminHtml = (diagnostics = false) => `<!doctype html>
@@ -7,16 +8,18 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <meta name="robots" content="noindex">
     <title>Dashboard · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
-    <link rel="stylesheet" href="/assets/essoria.css?v=4.0">
-    <link rel="stylesheet" href="/admin.css?v=3.0">
-    <link rel="stylesheet" href="/assets/operator-users.css?v=1.1">
+    <link rel="stylesheet" href="/assets/essoria.css?v=4.2">
+    <link rel="stylesheet" href="/admin.css?v=3.1">
+    <link rel="stylesheet" href="/assets/operator-users.css?v=1.2">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}
     <script src="/admin.js?v=3.1" type="module"></script>
+    ${themeHead}
   </head>
   <body>
     <main>
       <header>
         <a href="/" aria-label="Essoria, inicio">${logo()}</a>
+        ${themeButton}
         <button id="operator-exit" class="secondary" hidden>${icon("exit")}Cerrar sesión</button>
       </header>
       <h1>Dashboard</h1>
@@ -94,13 +97,13 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
 </html>`;
 
 export const adminCss = `
-body{padding:0;background:#f6f9f9}
+body{padding:0;background:var(--canvas,#f6f9f9)}
 main{width:min(100% - 40px,1160px);padding:36px 0 48px}
 main:has(#login:not([hidden])){max-width:480px}
 header,.account-title{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 h1{font-size:clamp(1.9rem,5vw,2.35rem);margin:40px 0 24px}
 .app-form.block{display:grid;gap:20px}
-#login>a,footer a{color:var(--teal);font-weight:550}
+#login>a,footer a{color:var(--brand-ink);font-weight:550}
 #login>a{text-align:center;font-size:.92rem}
 #create{display:flex;align-items:flex-end;gap:18px;margin-bottom:28px}
 #create label{flex:1;font-weight:550}
@@ -109,7 +112,7 @@ h1{font-size:clamp(1.9rem,5vw,2.35rem);margin:40px 0 24px}
 .account p,#pairing p{font-size:.94rem;margin-top:10px}
 .account button,#pairing button{margin:18px 12px 0 0}
 #qr{display:block;width:min(290px,100%);margin:20px auto}
-footer{color:#516068;font-size:.86rem;margin-top:28px}
+footer{color:var(--body);font-size:.86rem;margin-top:28px}
 @media(max-width:550px){
  #create{flex-direction:column;align-items:stretch}
  .brand{width:115px}

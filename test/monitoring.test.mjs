@@ -139,6 +139,8 @@ test("same-origin reporting accepts only locations in our own static files, dedu
 test("both SDKs send the same incident without message, IP, request, customer, credentials, arbitrary stack or paths", async (t) => {
   const sentry = [],
     posthog = [],
+    logs = [],
+    events = [],
     urls = [];
   const revision = "7".repeat(40);
   const d = monitoring(
@@ -161,7 +163,20 @@ test("both SDKs send the same incident without message, IP, request, customer, c
         urls.push(new URL(url).origin);
         let b = Buffer.from(options.body);
         if (b[0] === 31) b = gunzipSync(b);
-        posthog.push(...JSON.parse(b.toString()).batch);
+        const payload = JSON.parse(b.toString());
+        if (payload.resourceLogs) {
+          assert.equal(new URL(url).pathname, "/i/v1/logs");
+          logs.push(
+            ...payload.resourceLogs.flatMap((resource) =>
+              resource.scopeLogs.flatMap((scope) => scope.logRecords),
+            ),
+          );
+        } else {
+          posthog.push(
+            ...payload.batch.filter((x) => x.event === "$exception"),
+          );
+          events.push(...payload.batch.filter((x) => x.event !== "$exception"));
+        }
         return Response.json({ results: {} });
       },
     },
@@ -174,6 +189,16 @@ test("both SDKs send the same incident without message, IP, request, customer, c
     "TypeError: SENTINEL\n    at graph (file:///Users/private/Essoria/dist/meta.js:234:17)";
   e.request = { headers: { Authorization: "SENTINEL" } };
   e.cause = new Error("SENTINEL");
+  d.track({
+    event: "media",
+    source: "agent",
+    outcome: "received",
+    media: "video",
+    bytes: 156,
+  });
+  d.track({ event: "media", outcome: "received", text: "SENTINEL" });
+  d.track({ event: "tool", outcome: "ok", tool: "SENTINEL" });
+  d.track({ event: "connection", outcome: "interrupted", reason: "SENTINEL" });
   d.failure("oauth", "TypeError", e);
   d.failure("service", "TypeError", e);
   const { send } = await fixture(t, d);
@@ -185,9 +210,28 @@ test("both SDKs send the same incident without message, IP, request, customer, c
   await d.close();
   assert.equal(sentry.length, 2);
   assert.equal(posthog.length, 2);
+  assert.deepEqual(events.map((e) => e.event).sort(), [
+    "essoria_media",
+    "essoria_service",
+  ]);
+  assert.equal(logs.length, 4);
+  for (const e of [...events, ...posthog]) {
+    assert.ok(
+      logs.some((l) =>
+        l.attributes.some(
+          (a) => a.key === "reference" && a.value.stringValue === e.uuid,
+        ),
+      ),
+    );
+  }
+  assert.equal(
+    events.find((e) => e.event === "essoria_media").properties.bytes,
+    156,
+  );
+  assert.equal(logs.filter((l) => l.severityText === "ERROR").length, 2);
   assert.deepEqual(new Set(urls), new Set(["https://us.i.posthog.com"]));
   assert.doesNotMatch(
-    JSON.stringify([sentry, posthog]),
+    JSON.stringify([sentry, posthog, events, logs]),
     /SENTINEL|192\.0\.2\.5|Bearer|@example\.test|Users|private|phc_|Authorization|user_agent|server_name/,
   );
   for (const entry of posthog) {

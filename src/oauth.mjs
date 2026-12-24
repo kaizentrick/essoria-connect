@@ -1,3 +1,4 @@
+import { themeButton, themeHead } from "./theme.js";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync } from "node:fs";
 import {
@@ -160,6 +161,7 @@ class Store {
 export function createOAuth({
   config,
   diagnostics = false,
+  track,
   companyNumbers,
   companyChannels,
   authorizeNumbers,
@@ -173,6 +175,20 @@ export function createOAuth({
   const issuer = new URL(ORIGIN);
   const challenge = `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="${SCOPES.join(" ")}"`;
   const store = new Store(storePath, config.masterKey);
+  const auditGrant = (event, principal, scopes) => {
+    const phones = principal.accountIds?.length ?? 0,
+      channels = principal.metaIds?.length ?? 0;
+    track?.({
+      event,
+      outcome: "authorized",
+      source: event === "consent" ? "web" : "agent",
+      channel: channels ? (phones ? "mixed" : "meta") : "qr",
+      count: phones + channels,
+      can_reply: scopes.includes("meta:reply"),
+      can_history: scopes.includes("meta:history"),
+      can_send: scopes.includes("whatsapp:send"),
+    });
+  };
   function connectionInfo(client, uri, resource, scopes) {
     const url = uri && new URL(uri);
     const provider =
@@ -364,6 +380,7 @@ export function createOAuth({
             revokeCompany?.(grant.principal.tokenHash);
           throw new InvalidGrantError("Authorization no longer available");
         }
+        auditGrant("agent", grant.principal, grant.scopes);
         return tokens;
       });
     },
@@ -428,6 +445,8 @@ export function createOAuth({
           if (grant) {
             if (grant.principal?.accountIds)
               revokeCompany?.(grant.principal.tokenHash);
+            if (!grant.revoked)
+              track?.({ event: "agent", outcome: "revoked", source: "agent" });
             grant.revoked = true;
             store.set("grant", r.grantId, grant, grant.expires);
           }
@@ -565,8 +584,8 @@ export function createOAuth({
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="refresh" content="0;url=${href}">
-      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.0"></head>
-      <body><main><img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
+      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.2">${themeHead}</head>
+      <body><main class="consent-screen">${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section><h1>${title}</h1><p>Volviendo a <bdi>${escape(redirect.host)}</bdi>…</p>
       <footer><a class="primary" rel="noreferrer" href="${href}">Volver al agente</a></footer></section></main></body></html>`);
   }
@@ -591,6 +610,12 @@ export function createOAuth({
       if (!client) return res.status(400).send("Client is not registered.");
       if (req.body.decision === "cancel") {
         store.delete("pending", id);
+        track?.({
+          event: "consent",
+          outcome: "denied",
+          source: "web",
+          reason: "cancelled",
+        });
         return finishConsent(res, id, pending, { error: "access_denied" });
       }
       const count = attempts.get(ip);
@@ -688,6 +713,7 @@ export function createOAuth({
         if (principal.tokenHash) revokeCompany?.(principal.tokenHash);
         return consentProblem(res);
       }
+      auditGrant("consent", principal, scopes);
       finishConsent(res, id, pending, { code });
     },
   );
@@ -708,8 +734,8 @@ function consentProblem(res, retryId) {
   return res.status(400).type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Essoria</title>
-    <link rel="stylesheet" href="/assets/consent.css?v=3.0"></head><body><main>
-    <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
+    <link rel="stylesheet" href="/assets/consent.css?v=3.2">${themeHead}</head><body><main class="consent-screen">
+    ${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
     <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">Revisar permisos</a></footer>` : ""}</section></main></body></html>`);
 }
 
@@ -730,14 +756,14 @@ function numberOption(account, index, count) {
   </label>`;
 }
 
-function channelOption({ kind, id, name }) {
+function channelOption({ kind, id, name, historyAvailable }) {
   const label = {
     instagram: "Instagram",
     messenger: "Messenger",
     whatsapp: "WhatsApp Business",
   }[kind];
   return `<label class="number">
-    <input type="checkbox" name="channel" value="${escape(id)}" autocomplete="off" ${kind !== "whatsapp" ? 'data-history="yes"' : ""}>
+    <input type="checkbox" name="channel" value="${escape(id)}" autocomplete="off" ${historyAvailable || kind !== "whatsapp" ? 'data-history="yes"' : ""}>
     <span class="number-info"><strong>${escape(name)}</strong><span>${label}</span></span>
   </label>`;
 }
@@ -758,7 +784,7 @@ function consentPage(
   const canReply = pending.params.scopes.includes("meta:reply");
   const canReadHistory =
     pending.params.scopes.includes("meta:history") &&
-    channels.some((c) => c.kind !== "whatsapp");
+    channels.some((c) => c.historyAvailable || c.kind !== "whatsapp");
   const includeQR = pending.params.scopes.includes("whatsapp:read");
   const count = (numbers?.length ?? 0) + channels.length;
   const clientName = escape(client.client_name || "tu agente");
@@ -775,9 +801,9 @@ function consentPage(
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
     <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css?v=3.0">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.0" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script></head>
-    <body><main>
-      <img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
+    <link rel="stylesheet" href="/assets/consent.css?v=3.2">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script>${themeHead}</head>
+    <body><main class="consent-screen">
+      ${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">
         <header><h1 id="title">Conectar ${clientName}</h1>
         <p>${intro}</p></header>
@@ -792,17 +818,18 @@ function consentPage(
               channels.length
                 ? `<fieldset><legend>Canales oficiales de Meta</legend>
                 ${channels.map(channelOption).join("")}
-                ${canReadHistory ? '<label class="number send-option"><input type="checkbox" name="history" value="yes" autocomplete="off"><span class="number-info"><strong>Consultar historial en Instagram y Messenger</strong><span>Incluye mensajes anteriores a la conexión y de más de 30 días que Meta permita consultar. Essoria los consulta al momento, sin guardarlos.</span></span></label>' : ""}
+                ${canReadHistory ? '<label class="number send-option"><input type="checkbox" name="history" value="yes" autocomplete="off"><span class="number-info"><strong>Consultar historial disponible de Meta</strong><span>Incluye mensajes anteriores a la conexión. Instagram y Messenger se consultan al momento. WhatsApp Business solo incluye el historial compartido desde la aplicación cuando esté disponible.</span></span></label>' : ""}
                 ${canReply ? '<label class="number send-option"><input type="checkbox" name="reply" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir respuestas en Meta</strong><span>Solo en conversaciones abiertas de los canales elegidos, dentro del plazo de respuesta.</span></span></label>' : ""}
               </fieldset>
-              <p class="sharing">El proveedor del agente podrá procesar texto, nombres, horarios y estados de los últimos 30 días en Essoria${canReadHistory ? " y del historial de Meta si lo autorizas" : ""}. Al autorizar, aceptas los <a href="/terminos" target="_blank" rel="noopener">términos</a> para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos. <a href="/privacidad" target="_blank" rel="noopener">Privacidad</a></p>`
+              <p class="sharing">El proveedor del agente podrá procesar texto, archivos, nombres, horarios y estados de los últimos 30 días en Essoria${canReadHistory ? " y del historial de Meta si lo autorizas" : ""}. Al autorizar, aceptas los <a href="/terminos" target="_blank" rel="noopener">términos</a> para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos. <a href="/privacidad" target="_blank" rel="noopener">Privacidad</a></p>`
                 : ""
             }
             ${
               numbers?.length
                 ? `<fieldset><legend>WhatsApp por QR</legend>
+                <p class="sharing">El agente podrá consultar chats, contactos, mensajes y archivos disponibles en los números que elijas.</p>
                 ${numbers.map((a, i) => numberOption(a, i, count)).join("")}
-                ${canSend ? '<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir también el envío por QR</strong><span>El agente podrá enviar mensajes desde estos números.</span></span></label>' : ""}
+                ${canSend ? '<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir también el envío por QR</strong><span>El agente podrá enviar mensajes y archivos desde estos números.</span></span></label>' : ""}
               </fieldset>`
                 : ""
             }

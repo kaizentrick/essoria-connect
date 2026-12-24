@@ -1,4 +1,9 @@
 import { lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  operationRecord,
+  type Track,
+  type OperationRecord,
+} from "./operations.js";
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
 import express from "express";
@@ -48,6 +53,10 @@ const browser = z.strictObject({
     "consent.css",
     "admin.css",
     "diagnostics.js",
+    "theme.css",
+    "theme.js",
+    "operator-users.css",
+    "operator-users.js",
   ]),
   line: z.int().min(0).max(8192),
   column: z.int().min(0).max(8192),
@@ -69,6 +78,14 @@ const serverSource = z.enum([
   "mcp",
   "meta",
   "meta-graph",
+  "meta-history",
+  "meta-sync",
+  "meta-tools",
+  "operations",
+  "search",
+  "connections",
+  "media",
+  "meta-media",
   "meta-inbox",
   "oauth",
   "portal",
@@ -76,6 +93,7 @@ const serverSource = z.enum([
   "sessions",
   "sign-in",
   "store",
+  "theme",
   "wake",
   "website",
   "workspace",
@@ -142,6 +160,7 @@ export const report = z.strictObject({
 export type Report = z.infer<typeof report>;
 export type Destination = {
   write: (entry: Report) => void;
+  operation?: (entry: OperationRecord) => void;
   close: () => Promise<unknown>;
 };
 
@@ -222,6 +241,27 @@ export class Diagnostics {
     this.enabled = outputs.length > 0;
     this.revision = /^[a-f0-9]{40}$/.test(revision) ? revision : "development";
   }
+  track: Track = (activity) => {
+    if (this.closed || !this.enabled) return;
+    try {
+      const result = operationRecord.safeParse({
+        activity,
+        reference: randomUUID(),
+        occurredAt: Date.now(),
+        revision: this.revision,
+      });
+      if (!result.success) return;
+      for (const out of this.outputs) {
+        try {
+          out.operation?.(result.data);
+        } catch {
+          /* Optional diagnostics cannot impede the service. */
+        }
+      }
+    } catch {
+      /* No fallback to logging raw data. */
+    }
+  };
   private publish(fault: z.infer<typeof details>) {
     if (this.closed || !this.enabled) return;
     const entry = report.safeParse({
@@ -319,6 +359,18 @@ export class Diagnostics {
       },
       express.json({ limit: 512, inflate: false }),
       (req, res) => {
+        const theme = z
+          .strictObject({ theme: z.enum(["light", "dark", "auto"]) })
+          .safeParse(req.body);
+        if (theme.success) {
+          this.track({
+            event: "theme",
+            outcome: theme.data.theme,
+            source: "web",
+          });
+          res.status(204).end();
+          return;
+        }
         const event = browser.safeParse(req.body);
         if (!event.success) {
           res.sendStatus(400);
