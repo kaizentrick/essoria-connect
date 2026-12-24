@@ -17,7 +17,8 @@ import { Diagnostics, unexpected } from "../dist/diagnostics.js";
 import { monitoring } from "../dist/monitoring.js";
 import { initialize, loadConfig } from "../dist/config.js";
 import { Service } from "../dist/service.js";
-import { fakeDriver } from "./helpers.mjs";
+import { fakeDriver, fixture as sessionFixture } from "./helpers.mjs";
+import { Connections } from "../dist/connections.js";
 
 const origin = "https://essoria.example";
 const browser = {
@@ -33,6 +34,145 @@ const dirFor = (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+
+test("Sentry logs and PostHog share a safe connection reference, escalating only recurrent outages", async (t) => {
+  const sentry = [],
+    batches = [];
+  const revision = "c".repeat(40);
+  const d = monitoring(
+    dirFor(t),
+    {
+      SENTRY_DSN: "https://" + "a".repeat(32) + "@o1.ingest.us.sentry.io/1",
+      POSTHOG_HOST: "https://us.i.posthog.com",
+      POSTHOG_PROJECT_TOKEN: "phc_" + "b".repeat(32),
+      ESSORIA_REVISION: revision,
+    },
+    {
+      transport: () => ({
+        send: async (envelope) => {
+          sentry.push(...envelope[1]);
+          return { statusCode: 200 };
+        },
+        flush: async () => true,
+      }),
+      fetch: async (_url, options) => {
+        const data = Buffer.from(options.body);
+        batches.push(
+          JSON.parse((data[0] === 31 ? gunzipSync(data) : data).toString()),
+        );
+        return Response.json({ results: {} });
+      },
+    },
+  );
+  const { store } = sessionFixture(t);
+  const watch = new Connections(store, { enabled: false }, d.track);
+  const first = "SENTINEL-device",
+    owner = "SENTINEL-owner";
+  const record = (key, change, reason, ms) =>
+    watch.record(owner, key, "qr", change, reason, ms);
+  let at = Date.now();
+  const clock = t.mock.method(Date, "now", () => at);
+  d.track({
+    event: "connection",
+    outcome: "connected",
+    channel: "qr",
+    source: "provider",
+  });
+  d.track({
+    event: "connection",
+    outcome: "interrupted",
+    reason: "SENTINEL-bad",
+  });
+  d.track({
+    event: "connection",
+    outcome: "interrupted",
+    extra: "SENTINEL-bad",
+  });
+  for (const key of [first, "SENTINEL-second", first, first, first]) {
+    if (key === first) at += 50 * 60 * 1000;
+    record(key, "interrupted", "status_ack", 3000000);
+    record(key, "interrupted", "network");
+    at += 2100;
+    record(key, "connected", "startup");
+  }
+  clock.mock.restore();
+  await d.close();
+  const logs = sentry
+    .filter(([h]) => h.type === "log")
+    .flatMap(([, v]) => v.items);
+  const issues = sentry.filter(([h]) => h.type === "event").map(([, v]) => v);
+  const events = batches.flatMap((b) => b.batch ?? []);
+  const drops = events.filter(
+    (e) =>
+      e.event === "essoria_connection" &&
+      e.properties.outcome === "interrupted",
+  );
+  assert.deepEqual(
+    drops.map((e) => e.properties.interruptions_2h),
+    [1, 1, 2, 3, 3],
+  );
+  assert.equal(drops.filter((e) => e.properties.repeated).length, 1);
+  assert.equal(logs.length, 11);
+  for (const drop of drops) {
+    const log = logs.find((l) => l.attributes.reference.value === drop.uuid);
+    assert.equal(log.level, "warn");
+    assert.equal(log.body, "essoria_connection.interrupted");
+    assert.equal(log.attributes.reason.value, "status_ack");
+    assert.equal(log.attributes.uptime_ms.value, 3000000);
+    assert.equal(log.attributes["sentry.environment"].value, "production");
+  }
+  assert.equal(
+    logs.filter(
+      (l) =>
+        l.body === "essoria_connection.recovered" &&
+        l.attributes.duration_ms.value === 2100,
+    ).length,
+    5,
+  );
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].level, "warning");
+  assert.equal(issues[0].tags.kind, "WhatsAppReconnectLoop");
+  assert.equal(issues[0].tags.reason, "status_ack");
+  assert.equal(issues[0].tags.connection_reference, drops[3].uuid);
+  const fault = events.find((e) => e.event === "$exception");
+  assert.equal(fault.properties.connection_reference, drops[3].uuid);
+  assert.equal(fault.uuid.replaceAll("-", ""), issues[0].event_id);
+  assert.equal(fault.properties.$exception_level, "warning");
+  assert.doesNotMatch(
+    JSON.stringify([sentry, batches]),
+    /SENTINEL|server\.address|server_name|user\.email|@s\.whatsapp\.net|authorization|@lid/i,
+  );
+  assert.deepEqual(watch.list(owner).active, []);
+});
+
+test("manual pauses, setup restarts, separate numbers and old incidents never create a reconnect loop", (t) => {
+  const { store } = sessionFixture(t);
+  const reports = [],
+    ops = [];
+  const d = new Diagnostics([
+    {
+      write: (r) => reports.push(r),
+      operation: (r) => ops.push(r.activity),
+      close: async () => {},
+    },
+  ]);
+  const w = new Connections(store, { enabled: false }, d.track);
+  let at = Date.now();
+  t.mock.method(Date, "now", () => at);
+  const cycle = (reason, finish = "connected") => {
+    w.record("owner", "phone", "qr", "interrupted", reason);
+    at += 1000;
+    w.record("owner", "phone", "qr", finish);
+  };
+  cycle("timeout");
+  cycle("network");
+  at += 121 * 60 * 1000;
+  cycle("restart_required");
+  cycle("timeout", "paused");
+  cycle("unknown_disconnect");
+  assert.equal(ops.at(-2).interruptions_2h, 1);
+  assert.equal(reports.length, 0);
+});
 async function fixture(t, diagnostics) {
   const dir = dirFor(t);
   initialize(dir);

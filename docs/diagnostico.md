@@ -20,6 +20,14 @@ En Analytics filtra por `environment=production` y `release`. En Logs filtra por
 | `message`, `media`, `receipt` | Operación, tipo de adjunto, tamaño, aceptación, incertidumbre y recibos |
 | `account`, `consent`, `agent`, `theme`, `billing` | Acciones y resultados de ajustes y conexiones |
 
+### Interrupciones de WhatsApp por QR
+
+En PostHog busca el evento `essoria_connection`. En Logs de PostHog y Sentry busca `essoria_connection.interrupted` y `essoria_connection.recovered`. El mismo cambio comparte una referencia aleatoria en los dos destinos. Una interrupción y su recuperación tienen referencias distintas. Cada recuperación incluye `duration_ms` con el tiempo del corte. Cada interrupción indica, si se conoce, el tiempo que llevaba abierta la conexión en `uptime_ms`. Filtra por `channel=qr` para separar los teléfonos de los canales oficiales.
+
+Un cierre por falta de confirmación distingue `status_ack`, `message_ack`, `receipt_ack` y `other_ack`. La categoría se obtiene del cierre comunicado por WhatsApp, sin copiar el mensaje, el Estado ni sus identificadores. `backlog_drained` indica que WhatsApp terminó de entregar las notificaciones pendientes de esa conexión. El historial de chats y la entrega de un envío se verifican por separado.
+
+Essoria cuenta los cortes por línea durante dos horas en `interruptions_2h` (hasta 20). Tres cortes en ese plazo permiten detectar dos intervalos consecutivos de 50 minutos. Se excluyen las pausas, los reinicios que pide el protocolo y los reintentos de una misma interrupción. Al detectar la repetición se marca `repeated` y se informa de `WhatsAppReconnectLoop` como advertencia en Sentry y en Error Tracking de PostHog, como máximo una vez por línea cada dos horas. El operador puede usar `connection_reference` para localizar el registro del corte y comprobar el motivo, la duración de la conexión y si siguieron llegando mensajes. Solo una sesión que exige volver a vincular activa un aviso al titular.
+
 El esquema cerrado de `src/operations.ts` excluye consultas, conversaciones, contenido binario, nombres de archivo, identificadores de personas o cuentas, enlaces y credenciales. El navegador solo envía categorías al propio servicio. Cada destino tiene límites de cola y tasa. Los registros pueden perderse si hay saturación, fallo de red o parada abrupta. Para confirmar un envío consulta su estado en Essoria. Una solicitud aceptada no demuestra entrega.
 
 ## Configuración

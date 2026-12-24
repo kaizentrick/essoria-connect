@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import {
+  eventReason,
   operationRecord,
   type Track,
   type OperationRecord,
@@ -112,6 +113,7 @@ const serverKind = z.enum([
   "Queue",
   "Lease",
   "SmokeTest",
+  "WhatsAppReconnectLoop",
 ]);
 const serverSection = z.enum([
   "service",
@@ -137,6 +139,13 @@ export type Failure = (
 const backend = z.strictObject({
   section: serverSection,
   kind: serverKind,
+  connection: z
+    .strictObject({
+      reference: z.uuidv4(),
+      reason: eventReason,
+      interruptions: z.int().min(3).max(20),
+    })
+    .optional(),
   file: z.enum(
     serverSource.options.map((n) => (n === "oauth" ? "oauth.mjs" : n + ".js")),
   ),
@@ -257,6 +266,30 @@ export class Diagnostics {
         } catch {
           /* Optional diagnostics cannot impede the service. */
         }
+      }
+      const { activity: op, reference } = result.data;
+      if (
+        op.event === "connection" &&
+        op.channel === "qr" &&
+        op.outcome === "interrupted" &&
+        op.repeated &&
+        op.interruptions_2h &&
+        op.reason
+      ) {
+        this.publish({
+          surface: "server",
+          section: "connections",
+          kind: "WhatsAppReconnectLoop",
+          file: "connections.js",
+          line: 0,
+          column: 0,
+          test: false,
+          connection: {
+            reference,
+            reason: op.reason,
+            interruptions: op.interruptions_2h,
+          },
+        });
       }
     } catch {
       /* No fallback to logging raw data. */

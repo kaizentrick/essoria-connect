@@ -8,24 +8,8 @@ import makeWASocket, {
   type WAMessage,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { createRequire } from "node:module";
-import { inspect } from "node:util";
 import { randomInt } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-
-// libsignal 6 logs SessionEntry objects directly via console, bypassing
-// Baileys' logger. Redact inspection only, leaving serialization untouched.
-const requireBaileys = createRequire(
-  import.meta.resolve("@whiskeysockets/baileys"),
-);
-const { SessionRecord } = requireBaileys("libsignal");
-const entryPrototype = Object.getPrototypeOf(SessionRecord.createEntry());
-if (entryPrototype === Object.prototype)
-  throw new Error("Unsupported session format");
-Object.defineProperty(entryPrototype, inspect.custom, {
-  value: () => "[WhatsApp session]",
-  configurable: true,
-});
 
 export type EventBatch = Record<string, any>;
 export interface SocketPort {
@@ -57,6 +41,8 @@ export const baileysDriver: DriverFactory = async (options) => {
   const logger = pino({ level: "silent" });
   const sock = makeWASocket({
     auth: options.auth,
+    // Sessions owns reconnects. Never let two sockets resume the same device.
+    autoConnect: true,
     logger: logger as any,
     browser: Browsers.ubuntu("WhatsApp MCP"),
     qrTimeout: 45000,
@@ -80,7 +66,7 @@ export const baileysDriver: DriverFactory = async (options) => {
   return {
     user: () => sock.user,
     async close() {
-      sock.end(undefined);
+      await sock.destroy();
       const deadline = Date.now() + 5000;
       while (!sock.ws.isClosed && Date.now() < deadline)
         await new Promise((r) => setTimeout(r, 20));

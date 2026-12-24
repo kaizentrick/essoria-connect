@@ -12,6 +12,13 @@ export const channel = z.enum([
 ]);
 export const eventReason = z.enum([
   "network",
+  "status_ack",
+  "message_ack",
+  "receipt_ack",
+  "other_ack",
+  "connection_closed",
+  "service_unavailable",
+  "unknown_disconnect",
   "timeout",
   "session_closed",
   "restart_required",
@@ -105,6 +112,7 @@ export const operation = z.strictObject({
     "started",
     "stopped",
     "connected",
+    "backlog_drained",
     "interrupted",
     "recovered",
     "relink",
@@ -197,6 +205,9 @@ export const operation = z.strictObject({
     .min(0)
     .max(365 * 86400000)
     .optional(),
+  uptime_ms: z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  interruptions_2h: z.int().min(1).max(20).optional(),
+  repeated: z.boolean().optional(),
   partial: z.boolean().optional(),
   filtered: z.boolean().optional(),
   avatar: z.boolean().optional(),

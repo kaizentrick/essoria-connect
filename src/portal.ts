@@ -260,10 +260,17 @@ export class Portal {
     tools.origin = config.publicUrl;
     this.accounts.outbox.track = track;
     this.connections = new Connections(store, this.accounts.outbox, track);
-    sessions.onConnection = (id, change, reason) => {
+    sessions.onConnection = (id, change, reason, uptimeMs) => {
       const owner = this.customerForAccount(id);
       if (owner)
-        this.connections.record(String(owner.id), id, "qr", change, reason);
+        this.connections.record(
+          String(owner.id),
+          id,
+          "qr",
+          change,
+          reason,
+          uptimeMs,
+        );
     };
     this.meta = new Meta(this, options.meta, route);
     tools.meta = this.meta;

@@ -11,7 +11,13 @@ type Incident = {
   ended?: number;
   paused?: boolean;
 };
-type Watch = { channel: Channel; incidents: Incident[]; mail?: string };
+type Watch = {
+  channel: Channel;
+  incidents: Incident[];
+  mail?: string;
+  reportedAt?: number;
+};
+const repeatWindow = 2 * 60 * 60 * 1000;
 const kind = "connection-watch",
   retention = 30 * 86400000;
 function visible(state: Watch | undefined) {
@@ -95,6 +101,7 @@ export class Connections {
     channel: Channel,
     change: ConnectionChange,
     reason: Reason = "network",
+    uptimeMs?: number,
   ) {
     const at = Date.now();
     this.store.transaction(() => {
@@ -123,7 +130,37 @@ export class Connections {
         if (open) Object.assign(open, { relink, reason });
         else state.incidents.unshift({ at, reason, relink });
         state.incidents.length = Math.min(20, state.incidents.length);
-        this.track?.({ event: "connection", channel, outcome: change, reason });
+        // Count distinct outages on this connection only. Three in two hours
+        // covers two 50 min intervals. In-flight retries share the open incident.
+        let interruptions: number | undefined;
+        let repeated = false;
+        if (channel === "qr" && !relink && reason !== "restart_required") {
+          interruptions = state.incidents.filter(
+            (x) =>
+              x.at > at - repeatWindow &&
+              x.at <= at &&
+              !x.relink &&
+              !x.paused &&
+              x.reason !== "restart_required",
+          ).length;
+          if (
+            interruptions >= 3 &&
+            (state.reportedAt === undefined ||
+              state.reportedAt <= at - repeatWindow)
+          ) {
+            state.reportedAt = at;
+            repeated = true;
+          }
+        }
+        this.track?.({
+          event: "connection",
+          channel,
+          outcome: change,
+          reason,
+          ...(uptimeMs !== undefined && { uptime_ms: uptimeMs }),
+          ...(interruptions && { interruptions_2h: interruptions }),
+          ...(repeated && { repeated: true }),
+        });
         if (relink && this.enabled(customer)) {
           const row = this.store.db
             .prepare("SELECT email FROM customers WHERE id=?")
