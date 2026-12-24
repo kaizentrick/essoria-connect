@@ -9,6 +9,7 @@ import { MetaSync } from "./meta-sync.js";
 import { metaOffline } from "./connections.js";
 import {
   parseUpload,
+  MediaLimitError,
   type Upload,
   type Attachment,
   type ParsedMedia,
@@ -70,6 +71,7 @@ const summary = (e: unknown) => {
 const group = (a: Asset) => hash(a.kind + ":" + a.parent);
 const day = 86400000;
 export class Meta {
+  reserveMedia?: (req: Request, res: Response) => boolean;
   private readonly inbox: MetaInbox;
   readonly history: MetaHistory;
   readonly sync: MetaSync;
@@ -352,7 +354,7 @@ export class Meta {
           !link.remoteId ||
           asset.kind !== "pages" ||
           e instanceof GraphError ||
-          (e instanceof Error && e.message.includes("límite"))
+          e instanceof MediaLimitError
         )
           throw e;
         media = await refresh();
@@ -361,10 +363,11 @@ export class Meta {
     } catch (e) {
       this.portal.options.diagnostics?.track({
         event: "media",
-        outcome: "error",
+        outcome: e instanceof MediaLimitError ? "rejected" : "error",
         channel: kind,
         source,
-        reason: "provider",
+        media: media.kind,
+        reason: e instanceof MediaLimitError ? "size" : "provider",
       });
       if (e instanceof GraphError && e.code === 190) {
         verify();
@@ -1018,6 +1021,7 @@ export class Meta {
         .parse(req.query);
       const { u } = this.authorize(req);
       this.portal.count("meta:download:" + u.id, 50, 60000);
+      if (this.reserveMedia && !this.reserveMedia(req, res)) return;
       const resolve = () => {
         if (this.authorize(req).u.id !== u.id) throw missing();
         if (v.historyThread) {

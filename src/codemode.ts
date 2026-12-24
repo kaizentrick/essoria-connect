@@ -199,7 +199,9 @@ export function codeModeServer(
   tools: Tools,
   principal: Principal,
   resolve: (p: Principal) => Principal | null | Promise<Principal | null>,
+  claimMedia?: () => boolean,
 ) {
+  let processingFile = false;
   const paths: Record<string, unknown> = {};
   for (const s of tools.visible(principal))
     paths["/tools/" + s.name] = {
@@ -248,11 +250,33 @@ export function codeModeServer(
         );
       const current = await resolve(principal);
       if (!current) throw new Error("Credential expired or revoked");
-      const result = await tools.execute(
-        options.path.slice(7),
-        options.body,
-        current,
-      );
+      const media = /_media_(get|send|reply)$/.test(options.path);
+      if (media && (processingFile || (claimMedia && !claimMedia())))
+        throw new Error(
+          "MEDIA_BUSY. Wait 3 seconds and use the same requestId.",
+        );
+      if (media) processingFile = true;
+      let result;
+      try {
+        result = await tools.execute(
+          options.path.slice(7),
+          options.body,
+          current,
+        );
+      } finally {
+        if (media) processingFile = false;
+      }
+      if (
+        media &&
+        result.content.some(
+          (block: any) =>
+            (block.data?.length ?? block.resource?.blob?.length ?? 0) >
+            8 * 1024 * 1024,
+        )
+      )
+        throw new Error(
+          "Open large files with the standard /mcp endpoint. For sending, use a source reference.",
+        );
       if (result.isError)
         throw new Error(result.content[0]?.text ?? "Tool failed");
       if (result.content.every((c: any) => c.type === "text"))

@@ -91,6 +91,16 @@ Install Node 24+, build under `/opt/essoria`, create a dedicated
 user. Adapt and install [the example unit](../deploy/essoria-connect.service),
 including the actual Node path and HTTPS origin. Start and enable the unit.
 
+## Attachment capacity
+
+`WA_MAX_MEDIA_BYTES` defaults to 5 MiB and can be set to a maximum of 25 MiB.
+For a 16 MiB installation set it to `16777216` after testing both upload and
+download against the process memory budget. For configured limits above 5 MiB,
+Essoria reserves capacity for one file transfer at a time. Another transfer can
+receive HTTP 429 with `Retry-After`. Keep the request ID for retries.
+Base64 uploads need extra room in the HTTP body. Prefer a reference to an
+existing message in the same source when forwarding an attachment.
+
 ## Persistence, backups and upgrades
 
 The service stores `whatsapp.sqlite`, `oauth.sqlite`, their WAL files,

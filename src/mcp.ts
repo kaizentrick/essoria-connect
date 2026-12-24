@@ -13,7 +13,12 @@ import {
 import { z } from "zod";
 import QRCode from "qrcode";
 import { oauthScope, type Principal, type Permission } from "./access.js";
-import { mediaResult, mediaFields, oneMedia } from "./media.js";
+import {
+  mediaResult,
+  mediaFields,
+  oneMedia,
+  MediaLimitError,
+} from "./media.js";
 import { qrAttachment, type Sessions } from "./sessions.js";
 import type { Store, StoredMessage } from "./store.js";
 
@@ -635,7 +640,8 @@ export class Tools {
     const metric = (
       outcome: "ok" | "denied" | "error" | "uncertain",
       bytes?: number,
-      reason?: "not_connected" | "invalid" | "unknown_delivery" | "provider",
+      reason?:
+        "not_connected" | "invalid" | "unknown_delivery" | "provider" | "size",
     ) => {
       if (tool.success)
         this.track?.({
@@ -682,6 +688,13 @@ export class Tools {
         content,
       };
     } catch (error) {
+      if (error instanceof MediaLimitError) {
+        metric("denied", undefined, "size");
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify(error.describe()) }],
+        };
+      }
       const connection = error instanceof ConnectionError;
       const uncertain =
         error instanceof Error &&

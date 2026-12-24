@@ -1566,6 +1566,29 @@ test("real MCP shape for native and forwarded media, private CDN fetch, per-chan
         reply = await client.read("meta_media_reply", request);
       assert.equal(reply.message.status, "accepted");
       assert.equal(reply.message.attachments[0].kind, media);
+      // Exercise both current and pre-upgrade replay identities without
+      // adding more sends to the same customer's rate window.
+      if (media === "document" || media === "image") {
+        const stored = f.service.store.db
+          .prepare("SELECT route FROM meta_messages WHERE id=?")
+          .get(reply.message.id);
+        const previousBody = f.service.store.get(
+          "meta-body",
+          stored.route,
+          reply.message.id,
+        );
+        assert.match(previousBody.fingerprint, /^media2:/);
+        previousBody.fingerprint = createHash("sha256")
+          .update(JSON.stringify([media, "test-file", mimeType, base64, ""]))
+          .digest("hex");
+        f.service.store.put(
+          "meta-body",
+          stored.route,
+          reply.message.id,
+          previousBody,
+          Date.now() + 60000,
+        );
+      }
       assert.equal(
         (await client.read("meta_media_reply", request)).message.status,
         "accepted",

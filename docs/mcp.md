@@ -44,6 +44,8 @@ Antes de enviar, valida el canal, el destinatario y la instrucción del usuario.
 
 Para enviar una foto, audio, video o documento, usa `source` con `messageId` y `chat` en la misma cuenta QR. En Meta usa `source` con `messageId`, `thread` o `historyThread` e `index` en el mismo canal. Así evitas pasar el archivo por el contexto del agente. Para un archivo nuevo usa `kind`, `mimeType`, `base64` y opcionalmente `fileName`. Instagram solo permite PDF como documento. Los archivos de Messenger e Instagram y los audios de WhatsApp se envían sin descripción. La descarga depende de los formatos, plazos y límites del proveedor y del soporte del cliente MCP.
 
+Si recibes `MEDIA_TOO_LARGE`, revisa `limitBytes` y, cuando esté disponible, `bytes`. Pide un archivo más pequeño. En instalaciones con mayor capacidad, `MEDIA_BUSY` indica que ya hay una transferencia y se puede esperar `Retry-After`. Para archivos grandes usa `/mcp` directamente. Una referencia conserva el archivo fuera del contexto del modelo.
+
 Si se interrumpe una conexión antes de enviar, el MCP puede indicar `sent:false` con una URL de recuperación. Para `RECONNECTING` espera `retryAfterSeconds` y revisa el estado. Para `RELINK_REQUIRED` pide al titular que vuelva a vincular y revise los permisos. Mantén el mismo `requestId`. Si se desconoce el resultado de un envío, comprueba el estado antes de cualquier acción adicional.
 
 ## WhatsApp QR

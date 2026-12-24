@@ -47,25 +47,47 @@ export function safeMime(mime: unknown) {
     ? s
     : undefined;
 }
+export class MediaLimitError extends Error {
+  constructor(
+    readonly limitBytes: number,
+    readonly bytes?: number,
+  ) {
+    super(
+      "El archivo supera el límite de " +
+        (limitBytes % 1048576 === 0
+          ? limitBytes / 1048576 + " MiB"
+          : limitBytes + " bytes") +
+        ". Prueba con un archivo más pequeño.",
+    );
+  }
+  describe() {
+    return {
+      code: "MEDIA_TOO_LARGE",
+      message: this.message,
+      limitBytes: this.limitBytes,
+      bytes: this.bytes,
+    };
+  }
+}
 export function parseUpload(m: Upload, limit: number) {
+  if (m.base64?.length > Math.ceil(limit / 3) * 4)
+    throw new MediaLimitError(limit);
   if (
     !m.base64 ||
-    m.base64.length > Math.ceil(limit / 3) * 4 ||
     m.base64.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(m.base64)
   )
-    throw new Error(
-      "Media base64 is invalid or exceeds the upload limit (" +
-        limit +
-        " bytes).",
-    );
+    throw new Error("Media base64 is invalid.");
   const bytes = Buffer.from(m.base64, "base64");
+  if (bytes.length > limit) throw new MediaLimitError(limit, bytes.length);
+  // Alphabet, length and placement of padding were validated above. Only
+  // the last quartet can contain noncanonical padding bits.
+  const lastBlock = (m.base64.length / 4 - 1) * 3;
   if (
     !bytes.length ||
-    bytes.length > limit ||
-    bytes.toString("base64") !== m.base64
+    bytes.toString("base64", lastBlock) !== m.base64.slice(-4)
   )
-    throw new Error("Media exceeds limit or is not canonical base64.");
+    throw new Error("Media is not canonical base64.");
   const mimeType = safeMime(m.mimeType);
   if (
     !mediaKind.safeParse(m.kind).success ||
@@ -157,8 +179,7 @@ export async function downloadMeta(
 ) {
   const url = metaUrl(raw, !!token);
   if (!url) throw new Error("Este archivo no tiene un enlace de Meta válido.");
-  const tooLarge = () =>
-    new Error("El archivo supera el límite de " + limit + " bytes.");
+  const tooLarge = () => new MediaLimitError(limit);
   let response;
   try {
     response = await transport(url, {
@@ -177,7 +198,10 @@ export async function downloadMeta(
   const header = Number(response.headers.get("content-length"));
   if (header > limit) {
     await response.body.cancel().catch(() => {});
-    throw tooLarge();
+    throw new MediaLimitError(
+      limit,
+      Number.isSafeInteger(header) ? header : undefined,
+    );
   }
   const chunks: Buffer[] = [];
   let total = 0;
