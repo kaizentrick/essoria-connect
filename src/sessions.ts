@@ -2,6 +2,7 @@ import {
   cleanName,
   safeMime,
   parseUpload,
+  MediaLimitError,
   type Upload,
   type ParsedMedia,
   type MediaKind,
@@ -904,9 +905,24 @@ export class Sessions {
   ): Promise<any> {
     const a = this.store.account(id);
     this.checkRemoval(a.id);
-    const fingerprint = hash(JSON.stringify({ target, content }));
     const opKey = a.id + ":" + requestId;
     const previous = this.store.get<any>("outbox", a.id, requestId);
+    // Older media requests retain their original replay identity. New ones
+    // avoid serializing the entire upload again when checking idempotency.
+    const fingerprint =
+      content.media &&
+      (!previous || previous.fingerprint?.startsWith("media2:"))
+        ? "media2:" +
+          hash(
+            JSON.stringify({
+              target,
+              content: {
+                ...content,
+                media: { ...content.media, base64: hash(content.media.base64) },
+              },
+            }),
+          )
+        : hash(JSON.stringify({ target, content }));
     if (previous) {
       if (previous.fingerprint !== fingerprint)
         throw new Error("requestId was already used for a different message");
@@ -1122,10 +1138,19 @@ export class Sessions {
       throw new Error(
         "Este adjunto es de una sola vista y no está disponible para agentes.",
       );
+    const tooLarge = (bytes?: number) => {
+      this.track?.({
+        event: "media",
+        channel: "qr",
+        source: "agent",
+        media: details.mediaType,
+        outcome: "rejected",
+        reason: "size",
+      });
+      return new MediaLimitError(this.maxMediaBytes, bytes);
+    };
     if (details.bytes && details.bytes > this.maxMediaBytes)
-      throw new Error(
-        "Media exceeds configured limit (" + this.maxMediaBytes + " bytes).",
-      );
+      throw tooLarge(details.bytes);
     let stream: AsyncIterable<Uint8Array>;
     const socket = this.socket(a.id);
     const chunks: Buffer[] = [];
@@ -1136,16 +1161,21 @@ export class Sessions {
         size += chunk.length;
         if (size > this.maxMediaBytes) {
           (stream as any).destroy?.();
-          throw new Error("Media exceeds configured limit");
+          throw new MediaLimitError(this.maxMediaBytes);
         }
         chunks.push(Buffer.from(chunk));
       }
     } catch {
-      if (size > this.maxMediaBytes)
-        throw new Error(
-          "Media exceeds configured limit (" + this.maxMediaBytes + " bytes).",
-        );
+      if (size > this.maxMediaBytes) throw tooLarge();
       this.socket(a.id);
+      this.track?.({
+        event: "media",
+        channel: "qr",
+        source: "agent",
+        media: details.mediaType,
+        outcome: "error",
+        reason: "provider",
+      });
       throw new Error(
         "No se pudo descargar el adjunto. Puede haber vencido en WhatsApp.",
       );

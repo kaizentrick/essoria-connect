@@ -1,3 +1,4 @@
+import { MediaLimitError } from "./media.js";
 import { monitoring } from "./monitoring.js";
 import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { metaOptions } from "./meta-graph.js";
@@ -9,7 +10,7 @@ import {
   isLegacyRequest,
   McpServer,
 } from "@modelcontextprotocol/server";
-import { toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
+import { toNodeHandler } from "@modelcontextprotocol/node";
 import express, { type Request, type Response } from "express";
 import { createServer, type Server as HttpServer } from "node:http";
 import { join } from "node:path";
@@ -26,6 +27,22 @@ import { adminHtml, adminCss, adminJs } from "./admin.js";
 import { Portal, portalOptions, type PortalOptions } from "./portal.js";
 import { siteRouter } from "./website.js";
 import { codeModeServer } from "./codemode.js";
+
+// The SDK routes by method, headers and the parsed body. Building an entire
+// second Request body here would duplicate uploads before either handler runs.
+function classify(req: Request, origin: string) {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === undefined || name.startsWith(":")) continue;
+    for (const part of Array.isArray(value) ? value : [value])
+      headers.append(name, part);
+  }
+  const envelope = new globalThis.Request(new URL(req.path, origin), {
+    method: req.method,
+    headers,
+  });
+  return isLegacyRequest(envelope, req.body);
+}
 
 export class Service {
   readonly store: Store;
@@ -176,6 +193,43 @@ export class Service {
     });
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
+    // Large MCP payloads coexist as bytes, base64 and JSON. Reserve capacity
+    // before parsing large uploads and retain it until the HTTP response drains.
+    // Ordinary text calls and account searches have no reservation.
+    let largeTransfer = false;
+    const claimMedia = (req: Request, res: Response) => {
+      if (config.maxMediaBytes <= 5 * 1024 * 1024 || res.locals.mediaReserved)
+        return true;
+      if (largeTransfer || res.destroyed) {
+        this.diagnostics.track({
+          event: "media",
+          source: req.path.startsWith("/api/app/") ? "web" : "agent",
+          outcome: "denied",
+          reason: "busy",
+        });
+        return false;
+      }
+      largeTransfer = res.locals.mediaReserved = true;
+      const release = () => {
+        if (res.locals.mediaReserved) {
+          largeTransfer = res.locals.mediaReserved = false;
+        }
+      };
+      res.once("finish", release);
+      res.once("close", release);
+      return true;
+    };
+    const reserveMedia = (req: Request, res: Response) => {
+      if (claimMedia(req, res)) return true;
+      res.set("Retry-After", "3").status(429).json({
+        code: "MEDIA_BUSY",
+        retryAfterSeconds: 3,
+        error:
+          "Hay otra transferencia en curso. Espera unos segundos. Para un envío conserva el mismo requestId.",
+      });
+      return false;
+    };
+    this.portal.meta.reserveMedia = reserveMedia;
     this.app.use(this.portal.router);
     const plan = this.portal.billing.publicState();
     this.app.use(
@@ -190,9 +244,35 @@ export class Service {
         diagnostics: this.diagnostics.enabled,
       }),
     );
-    const body = express.json({
-      limit: Math.ceil((config.maxMediaBytes * 4) / 3) + 1024 * 1024,
-    });
+    const body = [
+      (req: Request, res: Response, next: () => void) => {
+        const size = Number(req.headers["content-length"]);
+        if (
+          size > 1024 * 1024 ||
+          req.headers["content-encoding"] ||
+          (!Number.isFinite(size) && req.headers["transfer-encoding"])
+        ) {
+          if (!reserveMedia(req, res)) return;
+        }
+        next();
+      },
+      express.json({
+        limit: Math.ceil(config.maxMediaBytes / 3) * 4 + 1024 * 1024,
+      }),
+      (req: Request, res: Response, next: () => void) => {
+        const name =
+          req.path === "/api/tools/call"
+            ? req.body?.name
+            : req.body?.params?.name;
+        if (
+          typeof name === "string" &&
+          /^(?:whatsapp|meta)_media_(?:get|send|reply)$/.test(name)
+        ) {
+          if (!reserveMedia(req, res)) return;
+        }
+        next();
+      },
+    ];
     const requireAuth = async (
       req: Request,
       res: Response,
@@ -275,12 +355,9 @@ export class Service {
     this.app.post(
       ["/mcp", "/mcp/code"],
       requireAuth,
-      body,
+      ...body,
       async (req, res) => {
-        if (
-          req.path === "/mcp" &&
-          !(await isLegacyRequest(await toWebRequest(req, req.body), req.body))
-        ) {
+        if (req.path === "/mcp" && !(await classify(req, config.publicUrl))) {
           const principal = res.locals.principal;
           const modern = createMcpHandler(
             () => {
@@ -332,17 +409,22 @@ export class Service {
         }
         const server =
             req.path === "/mcp/code"
-              ? codeModeServer(this.tools, res.locals.principal, async (p) => {
-                  const current = await res.locals.resolve();
-                  return current
-                    ? {
-                        ...current,
-                        permissions: current.permissions.filter((v: any) =>
-                          p.permissions.includes(v),
-                        ),
-                      }
-                    : null;
-                })
+              ? codeModeServer(
+                  this.tools,
+                  res.locals.principal,
+                  async (p) => {
+                    const current = await res.locals.resolve();
+                    return current
+                      ? {
+                          ...current,
+                          permissions: current.permissions.filter((v: any) =>
+                            p.permissions.includes(v),
+                          ),
+                        }
+                      : null;
+                  },
+                  () => claimMedia(req, res),
+                )
               : this.tools.server(res.locals.principal, this.portal.events),
           transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: undefined,
@@ -400,7 +482,7 @@ export class Service {
       });
       res.json(page);
     });
-    this.app.post("/api/tools/call", requireAuth, body, async (req, res) => {
+    this.app.post("/api/tools/call", requireAuth, ...body, async (req, res) => {
       if (typeof req.body?.name !== "string")
         return void res.status(400).json({ error: "Tool name required" });
       res.json(
@@ -415,12 +497,25 @@ export class Service {
     this.app.use((error: any, req: Request, res: Response, _next: any) => {
       if (!error?.status || error.status >= 500)
         this.diagnostics.request(req, error, unexpected(error) ?? "Error");
-      res.status(error?.type === "entity.too.large" ? 413 : 400).json({
-        error:
-          error?.type === "entity.too.large"
-            ? "Request too large"
-            : "Invalid request",
-      });
+      if (error?.type === "entity.too.large") {
+        const mediaEndpoint = ["/mcp", "/mcp/code", "/api/tools/call"].includes(
+          req.path,
+        );
+        if (mediaEndpoint) {
+          this.diagnostics.track({
+            event: "media",
+            source: "agent",
+            outcome: "rejected",
+            reason: "size",
+          });
+          const limit = new MediaLimitError(config.maxMediaBytes);
+          res
+            .status(413)
+            .json({ error: "Request too large", ...limit.describe() });
+        } else res.status(413).json({ error: "Request too large" });
+        return;
+      }
+      res.status(400).json({ error: "Invalid request" });
     });
     this.http = createServer(this.app);
     this.http.requestTimeout = 60000;

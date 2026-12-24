@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import {
   downloadMeta,
+  MediaLimitError,
   socialMedia,
   safeMime,
   type Attachment,
@@ -521,6 +522,8 @@ export class MetaGraph {
     return socialMedia(data.attachments);
   }
   async download(a: Asset, attachment: Attachment, limit: number) {
+    if (attachment.size && attachment.size > limit)
+      throw new MediaLimitError(limit, attachment.size);
     const cloud = a.kind === "whatsapp";
     let url = attachment.url,
       mime = attachment.mimeType;
@@ -538,7 +541,7 @@ export class MetaGraph {
         { phone_number_id: a.id },
       );
       if (data.file_size && data.file_size > limit)
-        throw new Error("El archivo supera el límite de " + limit + " bytes.");
+        throw new MediaLimitError(limit, data.file_size);
       url = data.url;
       mime = safeMime(data.mime_type) ?? mime;
     }

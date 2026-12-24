@@ -231,7 +231,7 @@ test("self sends, group identifiers, bounded media and status enums use the same
           base64: Buffer.alloc(30).toString("base64"),
         },
       }),
-    /limit/,
+    /límite de 20 bytes/,
   );
   assert.equal(socket.sends.length, 2);
   f.sessions.ingest(account.id, message("attachment"));
@@ -779,4 +779,52 @@ test("QR media streaming hides source failures, respects revocation and counts r
       .length,
     1,
   );
+});
+
+test("QR media deduplicates old and new payload fingerprints, rejects changed bytes and noncanonical padding", async (t) => {
+  const { hash } = await import("../dist/store.js");
+  const { parseUpload, MediaLimitError } = await import("../dist/media.js");
+  const f = fixture(t),
+    { account, socket } = await connected(f);
+  const target = "15550000002",
+    requestId = "test-media-legacy-id";
+  const data = {
+    text: "File",
+    media: { base64: "YWJjZA==", kind: "document", mimeType: "text/plain" },
+  };
+  assert.equal(parseUpload(data.media, 4).bytes.toString(), "abcd");
+  assert.throws(
+    () => parseUpload({ ...data.media, base64: "YWJjZB==" }, 5),
+    /canonical/,
+  );
+  assert.throws(
+    () => parseUpload({ ...data.media, base64: "YWJjZGU=" }, 4),
+    MediaLimitError,
+  );
+  assert.throws(
+    () => parseUpload({ ...data.media, base64: "YWJjZGUm" }, 4),
+    MediaLimitError,
+  );
+  const sent = await f.sessions.send(account.id, target, requestId, data);
+  const op = f.store.get("outbox", account.id, requestId);
+  assert.match(op.fingerprint, /^media2:/);
+  assert.deepEqual(
+    await f.sessions.send(account.id, target, requestId, data),
+    sent,
+  );
+  op.fingerprint = hash(JSON.stringify({ target, content: data }));
+  f.store.put("outbox", account.id, requestId, op);
+  assert.deepEqual(
+    await f.sessions.send(account.id, target, requestId, data),
+    sent,
+  );
+  await assert.rejects(
+    () =>
+      f.sessions.send(account.id, target, requestId, {
+        ...data,
+        media: { ...data.media, base64: "YWJjYQ==" },
+      }),
+    /different/,
+  );
+  assert.equal(socket.sends.length, 1);
 });

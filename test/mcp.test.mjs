@@ -167,3 +167,113 @@ test("HTTP and stdio speak standard MCP, share one daemon, and expose no account
   await stdio.close();
   await client.close();
 });
+
+test("large media transfers have backpressure, precise size errors and leave text search available", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "essoria-transfer-"));
+  initialize(dir);
+  const config = loadConfig({
+    WA_DATA_DIR: dir,
+    WA_PORT: "0",
+    WA_AUTO_START: "false",
+    WA_MAX_MEDIA_BYTES: String(16 * 1024 * 1024),
+  });
+  const fake = fakeDriver(),
+    service = new Service(config, fake.factory);
+  await service.start();
+  const entered = Promise.withResolvers(),
+    finish = Promise.withResolvers();
+  t.after(async () => {
+    finish.resolve();
+    await service.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { account, socket } = await connected({
+    store: service.store,
+    sessions: service.sessions,
+    fake,
+  });
+  const token = service.access.issue(account.id, ["read", "send"]).token;
+  const track = [];
+  service.tools.track = (e) => track.push(e);
+  const request = (name, args, auth = token) =>
+    fetch(service.address() + "/api/tools/call", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + auth,
+      },
+      body: JSON.stringify({ name, arguments: args }),
+    });
+  const args = {
+    account: account.id,
+    messageId: "file",
+    chat: "15550000003@s.whatsapp.net",
+  };
+  for (const [id, size] of [
+    ["file", 16],
+    ["huge", config.maxMediaBytes + 1],
+  ]) {
+    service.sessions.ingest(account.id, {
+      key: { id, remoteJid: args.chat, fromMe: true },
+      messageTimestamp: 1700000000,
+      message: {
+        documentMessage: { fileLength: size, mimetype: "application/pdf" },
+      },
+    });
+  }
+  socket.socket.media = async () => {
+    entered.resolve();
+    await finish.promise;
+    return (async function* () {
+      yield Buffer.alloc(16);
+    })();
+  };
+  const first = request("whatsapp_media_get", args);
+  await Promise.race([
+    entered.promise,
+    first.then(() => assert.fail("media call did not reach driver")),
+  ]);
+  try {
+    const busy = await request("whatsapp_media_get", args);
+    assert.equal(busy.status, 429);
+    assert.equal(busy.headers.get("retry-after"), "3");
+    assert.equal((await busy.json()).code, "MEDIA_BUSY");
+    assert.equal(
+      (await request("whatsapp_media_get", args, "invalid")).status,
+      401,
+    );
+    const search = await request("essoria_search", { target: "accounts" });
+    assert.equal(search.status, 200);
+    assert.equal(textResult(await search.json()).items.length, 1);
+    const upload = await request("whatsapp_media_send", {
+      ...args,
+      base64: "A".repeat(1024 * 1024 + 4),
+    });
+    assert.equal(upload.status, 429);
+    await upload.text();
+  } finally {
+    finish.resolve();
+  }
+  const opened = await (await first).json();
+  assert.equal(textResult(opened).bytes, 16);
+  const tooLarge = await (
+    await request("whatsapp_media_get", { ...args, messageId: "huge" })
+  ).json();
+  assert.equal(tooLarge.isError, true);
+  const issue = textResult(tooLarge);
+  assert.equal(issue.code, "MEDIA_TOO_LARGE");
+  assert.equal(issue.limitBytes, config.maxMediaBytes);
+  assert.equal(issue.bytes, config.maxMediaBytes + 1);
+  assert.match(issue.message, /16 MiB/);
+  assert.ok(
+    track.some(
+      (r) =>
+        r.tool === "whatsapp_media_get" &&
+        r.reason === "size" &&
+        r.outcome === "denied",
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(track), /15550000003|\.pdf|@s\.whatsapp/);
+  assert.equal(socket.sends.length, 0);
+  assert.equal((await request("whatsapp_media_get", args)).status, 200);
+});

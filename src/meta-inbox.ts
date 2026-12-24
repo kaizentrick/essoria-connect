@@ -9,7 +9,12 @@ import {
 import { metaOffline } from "./connections.js";
 import type { Track } from "./operations.js";
 import type { Failure } from "./diagnostics.js";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { hash, type Store } from "./store.js";
 import {
   assetKey,
@@ -934,15 +939,13 @@ export class MetaInbox {
         );
     }
     const fingerprint = file
-      ? hash(
-          JSON.stringify([
-            file.kind,
-            file.fileName,
-            file.mimeType,
-            file.bytes.toString("base64"),
-            text,
-          ]),
-        )
+      ? "media2:" +
+        createHash("sha256")
+          .update(
+            JSON.stringify([file.kind, file.fileName, file.mimeType, text]),
+          )
+          .update(file.bytes)
+          .digest("hex")
       : undefined;
     const { db } = this.store,
       { key, row: prior } = this.previousRequest(customer, requestId);
@@ -956,7 +959,22 @@ export class MetaInbox {
         prior.route !== route ||
         prior.thread !== thread ||
         !previous ||
-        previous.fingerprint !== fingerprint ||
+        (previous.fingerprint !== fingerprint &&
+          !(
+            file &&
+            previous.fingerprint &&
+            !previous.fingerprint.startsWith("media2:") &&
+            previous.fingerprint ===
+              hash(
+                JSON.stringify([
+                  file.kind,
+                  file.fileName,
+                  file.mimeType,
+                  file.bytes.toString("base64"),
+                  text,
+                ]),
+              )
+          )) ||
         (!file && previous.text !== text)
       )
         throw new Error("Este envío ya se utilizó con otro mensaje.");
