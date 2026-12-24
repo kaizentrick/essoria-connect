@@ -1,82 +1,206 @@
 #!/usr/bin/env python3
-"""Create and fully read-verify an encrypted recovery archive of one stopped writer.
-Supply the existing backup passphrase over stdin, never argv or repository files.
-"""
-import sys, subprocess, os, pathlib, json, hashlib, tarfile, datetime
-key = sys.stdin.buffer.read().strip()
-if len(key) < 24:
-    raise SystemExit('Backup key unavailable; nothing changed')
-root = pathlib.Path('/var/backups/essoria-connect')
-root.mkdir(mode=0o700, parents=True, exist_ok=True)
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-archive = root / (stamp + '.tar.enc')
-partial = root / (stamp + '.partial.enc')
-if archive.exists() or partial.exists():
-    raise SystemExit('Existing archive preserved')
-service = 'essoria-connect.service'
-was_active = subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0
-paths = [pathlib.Path('/var/lib/essoria-connect'), pathlib.Path('/etc/essoria-connect')]
-current = pathlib.Path('/opt/essoria-connect/current')
-if current.exists():
-    paths += [current, current.resolve()]
-paths += [pathlib.Path('/opt/essoria-connect/bin')]
-paths += [pathlib.Path('/etc/systemd/system') / name for name in [
-    'essoria-connect.service', 'essoria-connect-tunnel.service',
-    'essoria-connect-backup-retention.service', 'essoria-connect-backup-retention.timer']]
-paths = [p for p in paths if p.exists()]
-if not paths:
-    raise SystemExit('No Essoria data found')
+"""Online Linux recovery archive. Pass the existing encryption key on stdin."""
+from contextlib import ExitStack, closing, contextmanager
+from datetime import datetime, timezone
+import fcntl
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
 
-def password_fd():
-    r, w = os.pipe()
-    os.write(w, key + b'\n')
-    os.close(w)
-    return r
 
-try:
-    if was_active:
-        subprocess.run(['systemctl', 'stop', service], check=True)
-    r = password_fd()
-    try:
-        fd = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, 'wb') as out:
-            tar = subprocess.Popen(['tar', '--numeric-owner', '-C', '/', '-czf', '-',
-                *[str(p).lstrip('/') for p in paths]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            enc = subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-salt', '-pbkdf2', '-iter', '200000',
-                '-pass', 'fd:' + str(r)], stdin=tar.stdout, stdout=out, pass_fds=(r,), stderr=subprocess.DEVNULL)
-            tar.stdout.close()
-            code = tar.wait()
-        if code or enc.returncode:
-            raise RuntimeError('Encryption failed')
-    finally:
-        os.close(r)
-    r, count = password_fd(), 0
-    try:
-        dec = subprocess.Popen(['openssl', 'enc', '-d', '-aes-256-cbc', '-pbkdf2', '-iter', '200000',
-            '-pass', 'fd:' + str(r), '-in', str(partial)], stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, pass_fds=(r,))
-        with tarfile.open(fileobj=dec.stdout, mode='r|gz') as tf:
-            for entry in tf:
-                count += 1
-                if entry.isfile():
-                    f = tf.extractfile(entry)
-                    while f.read(1024 * 1024):
-                        pass
-        if dec.wait():
-            raise RuntimeError('Read-back verification failed')
-    finally:
-        os.close(r)
-    partial.rename(archive)
+DATABASES = ('whatsapp.sqlite', 'oauth.sqlite')
+SUFFIXES = ('', '-wal', '-shm', '-journal')
+CHUNK = 1024 * 1024
+
+
+def digest(stream):
     h = hashlib.sha256()
-    with archive.open('rb') as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    receipt = {'archive': str(archive), 'bytes': archive.stat().st_size, 'sha256': h.hexdigest(),
-        'verified_entries': count, 'encrypted': True,
-        'release': current.resolve().name if current.exists() else None}
-    (root / (stamp + '.receipt.json')).write_text(json.dumps(receipt, indent=2) + '\n')
-    print(json.dumps(receipt))
-finally:
-    partial.unlink(missing_ok=True)
-    if was_active:
-        subprocess.run(['systemctl', 'start', service], check=True)
+    while block := stream.read(CHUNK):
+        h.update(block)
+    return h.hexdigest()
+
+
+@contextmanager
+def snapshots(data, memory):
+    """Pin both WAL read views before copying either database. Never start a writer."""
+    originals = [data / name for name in DATABASES]
+    if any(p.is_symlink() or not p.is_file() for p in originals):
+        raise RuntimeError('Missing or unsafe database')
+    with tempfile.TemporaryDirectory(prefix='essoria-snapshot-', dir=memory) as tmp:
+        files = {}
+        with ExitStack() as stack:
+            readers = []
+            required = 32 * CHUNK
+            deadline = time.monotonic() + 120
+
+            def progress(status, remaining, total):
+                if time.monotonic() > deadline:
+                    raise TimeoutError('SQLite backup timed out')
+
+            for src in originals:
+                reader = stack.enter_context(closing(sqlite3.connect(
+                    src.as_uri() + '?mode=ro', uri=True, timeout=5)))
+                reader.execute('PRAGMA query_only=ON')
+                reader.execute('BEGIN')
+                reader.execute('SELECT count(*) FROM sqlite_schema').fetchone()
+                required += reader.execute('PRAGMA page_count').fetchone()[0] * \
+                    reader.execute('PRAGMA page_size').fetchone()[0]
+                readers.append((src, reader))
+            if shutil.disk_usage(tmp).free < required:
+                raise RuntimeError('Insufficient private memory for SQLite snapshots')
+            for src, reader in readers:
+                dest = Path(tmp) / src.name
+                with closing(sqlite3.connect(dest)) as writer:
+                    reader.backup(writer, pages=512, progress=progress, sleep=0.05)
+                files[src] = dest
+        # Release the readers before integrity checks, compression and encryption.
+        for src, dest in files.items():
+            with closing(sqlite3.connect(dest.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+                if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                    raise RuntimeError('SQLite integrity check failed')
+        yield files
+
+
+@contextmanager
+def cipher(key, decrypt=None, output=None):
+    r, w = os.pipe()
+    try:
+        with os.fdopen(w, 'wb') as fd:
+            fd.write(key + b'\n')
+        args = ['openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000',
+                '-pass', 'fd:' + str(r)]
+        if decrypt:
+            args += ['-d', '-in', str(decrypt)]
+        else:
+            args += ['-salt']
+        with subprocess.Popen(args, pass_fds=(r,), stderr=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL if decrypt else subprocess.PIPE,
+                              stdout=subprocess.PIPE if decrypt else output) as child:
+            try:
+                with (child.stdout if decrypt else child.stdin) as stream:
+                    yield stream
+            except BaseException:
+                child.kill()
+                raise
+            if child.wait():
+                raise RuntimeError('Encryption or read-back failed')
+    finally:
+        os.close(r)
+
+
+def archive_name(path):
+    return str(path).lstrip('/')
+
+
+def pack(key, partial, paths, files):
+    excluded = {archive_name(p) + suffix for p in files for suffix in SUFFIXES}
+    expected = {}
+    with os.fdopen(os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as output:
+        with cipher(key, output=output) as pipe, \
+             gzip.GzipFile(fileobj=pipe, mode='wb', compresslevel=3) as gz, \
+             tarfile.open(fileobj=gz, mode='w|', dereference=False) as tar:
+            for path in paths:
+                tar.add(path, arcname=archive_name(path),
+                        filter=lambda entry: None if entry.name in excluded else entry)
+            for original, db in files.items():
+                name = archive_name(original)
+                info = tar.gettarinfo(str(db), arcname=name)
+                src = original.stat()
+                info.uid, info.gid, info.mode = src.st_uid, src.st_gid, stat.S_IMODE(src.st_mode)
+                info.uname = info.gname = ''
+                with db.open('rb') as f:
+                    expected[name] = digest(f)
+                    f.seek(0)
+                    tar.addfile(info, f)
+        output.flush()
+        os.fsync(output.fileno())
+    return expected, excluded
+
+
+def verify(key, partial, expected, excluded, required):
+    pending = dict(expected)
+    missing = {archive_name(p) for p in required}
+    count = 0
+    with cipher(key, decrypt=partial) as pipe, gzip.GzipFile(fileobj=pipe) as gz:
+        with tarfile.open(fileobj=gz, mode='r|') as tar:
+            for entry in tar:
+                count += 1
+                if entry.name in excluded and entry.name not in pending:
+                    raise RuntimeError('Unexpected SQLite file in archive')
+                if entry.isfile():
+                    with tar.extractfile(entry) as f:
+                        if entry.name in pending:
+                            if digest(f) != pending.pop(entry.name):
+                                raise RuntimeError('Snapshot digest mismatch')
+                        else:
+                            while f.read(CHUNK):
+                                pass
+                    if entry.size:
+                        missing.discard(entry.name)
+        while gz.read(CHUNK):
+            pass
+    if pending or missing:
+        raise RuntimeError('Incomplete recovery archive')
+    return count
+
+
+def backup(key, base=Path('/'), memory=Path('/dev/shm')):
+    if not 24 <= len(key) <= 1023 or b'\n' in key or b'\x00' in key:
+        raise ValueError('Backup key unavailable')
+    root = base / 'var/backups/essoria-connect'
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    data = base / 'var/lib/essoria-connect'
+    config = base / 'etc/essoria-connect'
+    current = base / 'opt/essoria-connect/current'
+    release = current.resolve(strict=True)
+    paths = [data, config, current, release, current.parent / 'bin']
+    paths += [base / 'etc/systemd/system' / name for name in (
+        'essoria-connect.service', 'essoria-connect-tunnel.service',
+        'essoria-connect-backup-retention.service', 'essoria-connect-backup-retention.timer')]
+    required = [data / 'master.key', data / 'admin.token', config / 'runtime.env', release / 'bin/node']
+    with (root / '.backup.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        archive = root / (stamp + '.tar.enc')
+        partial = root / (stamp + '.partial.enc')
+        receipt_file = root / (stamp + '.receipt.json')
+        if any(p.exists() for p in (archive, partial, receipt_file)):
+            raise FileExistsError('Existing archive preserved')
+        def version(path):
+            s = path.stat()
+            return (s.st_dev, s.st_ino, s.st_size, s.st_ctime_ns, s.st_mtime_ns)
+
+        original = [version(p) for p in required]
+        try:
+            with snapshots(data, memory) as files:
+                expected, excluded = pack(key, partial, [p for p in paths if p.exists()], files)
+            count = verify(key, partial, expected, excluded, required)
+            if current.resolve(strict=True) != release or original != [version(p) for p in required]:
+                raise RuntimeError('Installation changed during backup')
+            with partial.open('rb') as f:
+                checksum = digest(f)
+            partial.rename(archive)
+            receipt = {'archive': str(archive), 'bytes': archive.stat().st_size, 'sha256': checksum,
+                       'verified_entries': count, 'encrypted': True, 'release': release.name,
+                       'online_snapshot': True, 'sqlite_integrity': 'ok'}
+            with receipt_file.open('x') as f:
+                json.dump(receipt, f, indent=2)
+                f.write('\n')
+            return receipt
+        finally:
+            partial.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    print(json.dumps(backup(sys.stdin.buffer.read().strip())))

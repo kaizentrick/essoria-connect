@@ -1,5 +1,6 @@
 import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { GraphError } from "./meta-graph.js";
+import { Connections } from "./connections.js";
 import { Meta } from "./meta.js";
 import { metaTools } from "./meta-tools.js";
 import type { MetaConfig } from "./meta-graph.js";
@@ -60,6 +61,7 @@ export class Portal {
   readonly billing: Billing;
   readonly capacity: QrCapacity;
   readonly accounts: Accounts;
+  readonly connections: Connections;
   readonly meta: Meta;
   readonly wake: Wake;
   readonly events: AgentEvents;
@@ -208,8 +210,20 @@ export class Portal {
       async (req, res) => {
         try {
           await this.billing.webhook(req);
+          options.diagnostics?.track({
+            event: "billing",
+            target: "webhook",
+            outcome: "received",
+            source: "webhook",
+          });
           res.json({ received: true });
         } catch (error) {
+          options.diagnostics?.track({
+            event: "billing",
+            target: "webhook",
+            outcome: error instanceof InvalidWebhook ? "rejected" : "error",
+            source: "webhook",
+          });
           if (error instanceof InvalidWebhook)
             res
               .status(400)
@@ -231,7 +245,28 @@ export class Portal {
       },
     );
     this.accounts = new Accounts(this, route);
+    const track = options.diagnostics?.track;
+    sessions.track = track;
+    tools.track = track;
+    tools.verifyQr = (principal, account, permission) => {
+      const current = access.resolve(principal);
+      return (
+        !!current &&
+        current.permissions.includes(permission) &&
+        (current.role === "owner" ||
+          (current.accountIds ?? [current.accountId]).includes(account))
+      );
+    };
+    tools.origin = config.publicUrl;
+    this.accounts.outbox.track = track;
+    this.connections = new Connections(store, this.accounts.outbox, track);
+    sessions.onConnection = (id, change, reason) => {
+      const owner = this.customerForAccount(id);
+      if (owner)
+        this.connections.record(String(owner.id), id, "qr", change, reason);
+    };
     this.meta = new Meta(this, options.meta, route);
+    tools.meta = this.meta;
     tools.specs.push(...metaTools(this.meta));
     route("get", "/api/app/config", (_req, res) =>
       res.json({
@@ -287,6 +322,13 @@ export class Portal {
       if (s)
         store.db.prepare("DELETE FROM web_sessions WHERE id=?").run(hash(s));
       res.clearCookie("essoria_session", { path: "/" });
+      if (s)
+        track?.({
+          event: "account",
+          outcome: "logout",
+          source: "web",
+          target: "access",
+        });
       res.json({ ok: true });
     });
     route("post", "/api/app/numbers", (req, res) => {
@@ -312,6 +354,12 @@ export class Portal {
             .run(a.id, u.id);
         return store.account(a.id);
       });
+      track?.({
+        event: "connection",
+        outcome: "created",
+        source: "web",
+        channel: "qr",
+      });
       res.status(201).json(account);
     });
     route("post", "/api/app/numbers/rename", (req, res) => {
@@ -332,7 +380,26 @@ export class Portal {
         .strict()
         .parse(req.body);
       const unlink = await this.removeNumber(u.id, account);
+      track?.({
+        event: "connection",
+        outcome: "deleted",
+        source: "web",
+        channel: "qr",
+      });
       res.json({ deleted: true, unlink });
+    });
+    route("post", "/api/app/alerts", (req, res) => {
+      const u = this.user(req);
+      const v = z.strictObject({ email: z.boolean() }).parse(req.body);
+      this.count("alert-settings:" + u.id, 20, 60000);
+      this.connections.configure(u.id, v.email);
+      res.json({ email: this.connections.enabled(u.id) });
+    });
+    route("get", "/api/app/alerts", (req, res) => {
+      const u = this.user(req);
+      res.json(
+        this.connections.list(u.id, (key) => this.meta.alertLabel(u.id, key)),
+      );
     });
     route("get", "/api/app/me", (req, res) => {
       const u = this.user(req),
@@ -353,9 +420,13 @@ export class Portal {
           trialUntil: u.trial_until,
         },
         account: u.account ? store.account(u.account) : null,
+        alerts: this.connections.list(u.id, (key) =>
+          this.meta.alertLabel(u.id, key),
+        ),
         numbers: this.numbers(u).map((a) => ({
           ...a,
           linked: sessions.hasLinkedSession(a.id),
+          history: sessions.historySummary(a.id),
           readReceipts:
             store.get("preferences", a.id, "read-receipts") === true,
         })),
@@ -434,6 +505,12 @@ export class Portal {
       const target =
         group.members.find((member) => this.wake.settings(member)) ?? group.id;
       this.wake.configure(target, v.settings);
+      track?.({
+        event: "agent",
+        outcome: v.settings ? "enabled" : "disabled",
+        source: "web",
+        target: "notifications",
+      });
       for (const member of group.members)
         if (member !== target && this.wake.settings(member))
           this.wake.configure(member, null);
@@ -450,6 +527,7 @@ export class Portal {
       store.transaction(() => {
         for (const member of group.members) access.revoke(member);
       });
+      track?.({ event: "agent", outcome: "revoked", source: "web" });
       res.json({ ok: true });
     });
     route("post", "/api/app/checkout", async (req, res) => {
@@ -517,10 +595,17 @@ export class Portal {
         store.transaction(() => {
           for (const key of access.channelTokens(u.id)) access.revoke(key.id);
           this.meta.forgetAccount(u.id);
+          this.connections.remove(u.id);
           this.accounts.invalidate(u.email, true);
           store.db.prepare("DELETE FROM customers WHERE id=?").run(u.id);
         });
         res.clearCookie("essoria_session", { path: "/" });
+        track?.({
+          event: "account",
+          outcome: "deleted",
+          source: "web",
+          target: "access",
+        });
         res.json({
           deleted: true,
           remoteUnlinked: unlinkRequested && !checkPhone,
@@ -704,6 +789,7 @@ export class Portal {
            ON CONFLICT(customer,month) DO UPDATE SET requests=requests+excluded.requests`,
         ).run(customer, account);
         this.access.removeNumber(account);
+        this.connections.remove(customer, account);
         const promoted = db
           .prepare(
             `UPDATE customers SET account=(
@@ -778,7 +864,7 @@ export class Portal {
     const channels = this.meta.selected(current);
     const permissions = current.permissions.filter((v) =>
       v === "meta:history"
-        ? channels.some((c) => c.kind !== "whatsapp")
+        ? channels.some((c) => c.historyAvailable)
         : channels.length > 0 || !v.startsWith("meta:"),
     );
     if (!permissions.length) return null;
@@ -903,7 +989,7 @@ export class Portal {
         .agentChannels(u)
         .filter((c) => metaIds.includes(c.id));
       const available = new Set(selected.map((c) => c.id));
-      historyAvailable = selected.some((c) => c.kind !== "whatsapp");
+      historyAvailable = selected.some((c) => c.historyAvailable);
       if (!pending || !connection || metaIds.some((id) => !available.has(id)))
         throw new Error("Selecciona canales de tu empresa.");
     }

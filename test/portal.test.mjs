@@ -1,7 +1,6 @@
 import test from "node:test";
 import { plan } from "../dist/plan.js";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -515,26 +514,28 @@ test("open registration leads to the trial and keeps commercial billing separate
   const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
   assert.equal((await f.get(new URL(card).pathname)).status, 200);
 });
-test("both motion layouts allow only the pinned timeline declaration inline", async (t) => {
-  const f = await portalFixture(t);
-  for (const path of [
+test("product page stays free of the old diagram and its playback code", async (t) => {
+  const { get } = await portalFixture(t);
+  const product = await get("/producto");
+  assert.equal(product.status, 200);
+  assert.doesNotMatch(
+    await product.text(),
+    /connection-motion|<iframe|motion-play|recorrido de una consulta|\/motion\//i,
+  );
+  assert.doesNotMatch(
+    product.headers.get("content-security-policy"),
+    /unsafe-inline|sha256-/,
+  );
+  for (const file of [
     "/assets/motion/index.html",
     "/assets/motion/mobile/index.html",
-  ]) {
-    const response = await f.get(path);
-    const policy = response.headers.get("content-security-policy");
-    const scripts = [
-      ...(await response.text()).matchAll(/<script>([\s\S]+?)<\/script>/g),
-    ];
-    assert.equal(scripts.length, 1);
-    const digest = createHash("sha256").update(scripts[0][1]).digest("base64");
-    assert(policy.includes(`'sha256-${digest}'`));
-    assert(!policy.includes("unsafe-inline"));
-    assert(
-      !(await f.get("/")).headers
-        .get("content-security-policy")
-        .includes(digest),
-    );
+    "/assets/motion/assets/composition.js",
+  ])
+    assert.equal((await get(file)).status, 404);
+  for (const theme of ["day", "night"]) {
+    const svg = await get("/assets/brand/essoria/v2/essoria-" + theme + ".svg");
+    assert.equal(svg.status, 200);
+    assert.match(await svg.text(), /viewBox="0 0 473 100"/);
   }
 });
 test("public pages preserve availability truth, support requests persist, and metadata excludes private areas", async (t) => {
@@ -1471,8 +1472,6 @@ test("HTML stays unmodified and only public files opt in to shared caching", asy
     "/entrar",
     "/dashboard",
     "/app/agentes",
-    "/assets/motion/index.html",
-    "/assets/motion/mobile/index.html",
     "/oauth/choose",
   ]) {
     const page = await get(path);

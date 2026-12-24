@@ -100,9 +100,17 @@ account identities, contacts, chats and receipt indexes are searchable plaintext
 inside the private SQLite database. Use full-disk encryption when required. An
 attacker who obtains the complete volume and its key files can decrypt it.
 
-Stop the service cleanly before copying the **entire data directory or volume**
-to an encrypted, access-controlled backup. Include both keys and all SQLite/WAL
-files. Restart promptly and verify `/health` and account status. Do not run two
+For the Linux installation below, run `deploy/backup.py` as root with the
+existing passphrase on standard input. The script uses SQLite online backups
+of both databases in a private directory on /dev/shm, checks their integrity
+and streams the archive to OpenSSL. It includes committed WAL data via the
+snapshot, excludes the live SQLite and sidecar files, and verifies both digests
+after decryption. Leave room for both databases plus at least 32 MiB of slack.
+Keep configuration and release files unchanged until the receipt is returned.
+Each database has a consistent read view. The pair is not a distributed transaction.
+
+For raw volume copies without online backup support, stop the writer first and
+include all keys, SQLite and WAL files. Verify recovery in isolation. Do not run two
 services against copies of the same paired session. A writer lease fences two
 services using the same live SQLite file; it cannot fence separate copied disks.
 
@@ -151,7 +159,7 @@ Conserva el inventario, el bundle Git del producto anterior y su recuperación c
 1. Ejecuta las pruebas y el audit de dependencias; congela el commit y verifica CI. Construye el Dockerfile fijado a su digest, con red host si el motor dedicado no tiene forwarding.
 2. Extrae Node 24, `dist`, `public` y las dependencias del contenedor a un release privado bajo `/opt/essoria-connect/releases/COMMIT`. Comprueba la versión efectiva del binario. El sistema puede conservar su Node global.
 3. Instala el usuario dedicado, directorio de estado 0700, claves 0600, EnvironmentFile privado y unidades de `deploy/`. Inicializa una sola vez. No copies credenciales de Signal que sigan activas en otro escritor.
-4. En actualizaciones, detén solo `essoria-connect`, realiza y verifica una copia cifrada, cambia atómicamente `current`, arranca y comprueba health, revisión, HTML/recursos, OAuth y autenticación MCP tanto local como públicamente. Revisa el estado de cada teléfono tras reiniciar.
+4. En actualizaciones, ejecuta y verifica una copia cifrada en línea. Comprueba la restauración de ambas bases de forma aislada. Detén solo `essoria-connect` al cambiar atómicamente `current`, arranca y comprueba health, revisión, HTML/recursos, OAuth y autenticación MCP tanto local como públicamente. Revisa el estado de cada teléfono tras reiniciar.
 5. Conserva el release previo para volver a su código. Una reversión de código no restaura una base ni autoriza dos escritores. Si cambia el esquema, valida la compatibilidad antes de volver.
 
 Las nuevas copias de Essoria Connect se cifran con el secreto existente del Keychain resuelto únicamente en el proceso local de backup y enviado por SSH stdin, según AGENTS.md. No se guarda esa clave en el servidor ni en Git. El timer de retención elimina esas nuevas copias a partir de 28 días para mantener un máximo de 30 días entre ejecuciones diarias; la recuperación histórica del producto anterior queda separada. Las copias se realizan al publicar y manualmente; este procedimiento no promete un backup diario automático. Prueba descifrado y lectura íntegra antes de considerarlas válidas.

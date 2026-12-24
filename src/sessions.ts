@@ -1,3 +1,17 @@
+import {
+  cleanName,
+  safeMime,
+  parseUpload,
+  type Upload,
+  type ParsedMedia,
+  type MediaKind,
+} from "./media.js";
+import {
+  qrOffline,
+  ConnectionError,
+  type ConnectionChange,
+} from "./connections.js";
+import type { Track, Reason } from "./operations.js";
 import type { Failure } from "./diagnostics.js";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import {
@@ -33,7 +47,52 @@ type Runtime = {
   retry?: NodeJS.Timeout;
   attempts: number;
   started: number;
+  opened?: number;
+  loggingOut?: boolean;
 };
+function qrMediaDetails(stored: StoredMessage) {
+  const raw = (stored.raw as any)?.message;
+  let content = raw;
+  for (let i = 0; i < 6 && content; i++) {
+    if (
+      content.viewOnceMessage ||
+      content.viewOnceMessageV2 ||
+      content.viewOnceMessageV2Extension
+    )
+      return { once: true };
+    content =
+      content.ephemeralMessage?.message ??
+      content.documentWithCaptionMessage?.message;
+  }
+  const normalized = normalizeMessageContent(raw);
+  const data = normalized && (normalized as any)[stored.type];
+  const mediaType: MediaKind | undefined = (
+    {
+      audioMessage: "audio",
+      imageMessage: "image",
+      videoMessage: "video",
+      documentMessage: "document",
+      ptvMessage: "video",
+      stickerMessage: "image",
+    } as Record<string, MediaKind>
+  )[stored.type];
+  const size = Number(data?.fileLength);
+  return {
+    once: !!data?.viewOnce,
+    mediaType,
+    fileName: cleanName(data?.fileName),
+    mimeType: safeMime(data?.mimetype),
+    bytes: Number.isSafeInteger(size) && size > 0 ? size : undefined,
+  };
+}
+export function qrAttachment(m: StoredMessage) {
+  const { once, mediaType, ...details } = qrMediaDetails(m);
+  return mediaType && !once
+    ? { attachment: { kind: mediaType, ...details } }
+    : once
+      ? { viewOnce: true }
+      : {};
+}
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Provider operation failed";
 export class Sessions {
@@ -47,10 +106,19 @@ export class Sessions {
   constructor(
     readonly store: Store,
     private driver: DriverFactory = baileysDriver,
-    private maxMediaBytes = 5 * 1024 * 1024,
+    readonly maxMediaBytes = 5 * 1024 * 1024,
     private beforeSend?: (account: string, requestId: string) => void,
     private failure?: Failure,
   ) {}
+  track?: Track;
+  onConnection?: (id: string, change: ConnectionChange, reason: Reason) => void;
+  private notify(id: string, change: ConnectionChange, reason: Reason) {
+    try {
+      this.onConnection?.(id, change, reason);
+    } catch (e) {
+      this.failure?.("connections", "Database", e);
+    }
+  }
   onIncoming?: (
     account: string,
     message: StoredMessage,
@@ -206,16 +274,21 @@ export class Sessions {
       this.providerError(account.id, rt, error);
       if (this.active.get(account.id) === rt) {
         rt.closed = true;
+        if (rt.creds.me?.id) this.notify(account.id, "interrupted", "network");
         this.retry(account.id, rt);
       }
       throw error;
     }
   }
   private retry(id: string, rt: Runtime, immediate = false): void {
-    const wait = immediate
-      ? 250
-      : Math.min(60000, 1000 * 2 ** Math.min(rt.attempts++, 6)) +
-        Math.floor(Math.random() * 500);
+    if (rt.retry) clearTimeout(rt.retry);
+    if (rt.opened && Date.now() - rt.opened >= 60000) rt.attempts = 0;
+    const attempt = rt.attempts++;
+    const wait =
+      immediate && attempt === 0
+        ? 250
+        : Math.min(60000, 1000 * 2 ** Math.min(attempt, 6)) +
+          Math.floor(Math.random() * 500);
     rt.retry = setTimeout(() => {
       if (this.active.get(id) === rt && !this.stopped)
         void this.start(id).catch(() => {});
@@ -231,8 +304,9 @@ export class Sessions {
     }
     this.failure?.("connections", "Provider", error);
     this.store.updateAccount(id, {
-      state: "error",
-      lastError: errorText(error).slice(0, 300),
+      // A nonfatal batch error must not leave a working transport offline.
+      ...(!rt.opened && !rt.closed ? { state: "error" } : {}),
+      lastError: "No se pudo procesar un evento de WhatsApp.",
     });
   }
   // Share one short synchronous turn between all phones. Yielding separately
@@ -293,7 +367,7 @@ export class Sessions {
     }
     if (connection?.connection === "open") {
       rt.qr = undefined;
-      rt.attempts = 0;
+      rt.opened = Date.now();
       const user = rt.socket?.user();
       const account = this.store.account(id);
       const selfJid = user?.id ? jidNormalizedUser(user.id) : null;
@@ -309,6 +383,7 @@ export class Sessions {
           lastError:
             "This account belongs to a different number. Create a new account for the new number.",
         });
+        this.notify(id, "relink", "identity_changed");
         void rt.socket
           ?.logout()
           .catch(() => {})
@@ -325,9 +400,23 @@ export class Sessions {
           account.syncStatus === "unknown" ? "syncing" : account.syncStatus,
       });
       this.store.put("auth", id, "creds", rt.creds);
+      this.track?.({
+        event: "connection",
+        channel: "qr",
+        outcome: "connected",
+        source: "provider",
+      });
+      this.notify(id, "connected", "startup");
     }
     const history = events["messaging-history.set"];
-    if (history) this.store.updateAccount(id, { syncStatus: "syncing" });
+    const batchStarted = Date.now();
+    const hasHistory = !!(
+      history &&
+      (history.chats?.length ||
+        history.messages?.length ||
+        typeof history.progress === "number")
+    );
+    if (hasHistory) this.store.updateAccount(id, { syncStatus: "syncing" });
     await this.writeBatch(
       id,
       rt,
@@ -350,7 +439,12 @@ export class Sessions {
     await this.writeBatch(
       id,
       rt,
-      events["lid-mapping.update"] ? [events["lid-mapping.update"]].flat() : [],
+      [
+        ...(history?.lidPnMappings ?? []),
+        ...(events["lid-mapping.update"]
+          ? [events["lid-mapping.update"]].flat()
+          : []),
+      ],
       (mapping) => {
         if (mapping.pn && mapping.lid)
           this.store.alias(id, mapping.pn, mapping.lid);
@@ -369,15 +463,22 @@ export class Sessions {
           this.store.saveChat(
             id,
             chat.id,
-            chat.name ?? null,
-            Number(chat.conversationTimestamp ?? 0),
-            chat.unreadCount ?? 0,
+            chat.name || chat.displayName || chat.subject || null,
+            Number(
+              chat.conversationTimestamp ?? chat.lastMessageRecvTimestamp ?? 0,
+            ),
+            typeof chat.unreadCount === "number"
+              ? Math.max(0, chat.unreadCount)
+              : undefined,
           );
       },
     );
-    await this.writeBatch(id, rt, history?.messages ?? [], (row) =>
-      this.ingest(id, row),
-    );
+    const imported = history?.messages?.length
+      ? history.messages
+      : (history?.chats ?? []).flatMap((chat: any) =>
+          (chat.messages ?? []).map((m: any) => m.message),
+        );
+    await this.writeBatch(id, rt, imported, (row) => this.ingest(id, row));
     await this.writeBatch(
       id,
       rt,
@@ -386,15 +487,49 @@ export class Sessions {
         this.ingest(id, row, events["messages.upsert"]?.type === "notify"),
     );
     if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
-    if (history)
+    if (hasHistory) {
+      // isLatest identifies a batch, not a guarantee that all chats arrived.
+      const progress =
+        typeof history.progress === "number"
+          ? Math.max(0, Math.min(100, history.progress))
+          : null;
       this.store.updateAccount(id, {
-        syncStatus: history.isLatest ? "latest_batch_received" : "syncing",
-        syncProgress:
-          typeof history.progress === "number" ? history.progress : null,
+        syncStatus: progress === 100 ? "latest_batch_received" : "partial",
+        syncProgress: progress,
       });
+      this.store.put("history", id, "latest", { at: Date.now(), progress });
+      this.track?.({
+        event: "history",
+        channel: "qr",
+        outcome: progress === 100 ? "ok" : "partial",
+        source: "phone",
+        chats: history.chats?.length ?? 0,
+        messages: imported.length,
+        duration_ms: Date.now() - batchStarted,
+      });
+    }
+    const advance = (
+      account: string,
+      key: { id: string; remoteJid?: string; fromMe?: boolean },
+      status: string,
+      participant?: string,
+    ) => {
+      if (!this.store.receipt(account, key, status, participant)) return;
+      const outcome = (
+        { DELIVERY_ACK: "delivered", READ: "read", PLAYED: "played" } as const
+      )[status as "DELIVERY_ACK" | "READ" | "PLAYED"];
+      if (outcome)
+        this.track?.({
+          event: "receipt",
+          channel: "qr",
+          outcome,
+          source: "phone",
+          count: 1,
+        });
+    };
     await this.writeBatch(id, rt, events["messages.update"] ?? [], (update) => {
       if (update.update?.status !== undefined)
-        this.store.receipt(
+        advance(
           id,
           update.key,
           ["ERROR", "PENDING", "SERVER_ACK", "DELIVERY_ACK", "READ", "PLAYED"][
@@ -408,14 +543,9 @@ export class Sessions {
       events["message-receipt.update"] ?? [],
       (receipt) => {
         if (receipt.receipt?.readTimestamp)
-          this.store.receipt(
-            id,
-            receipt.key,
-            "READ",
-            receipt.receipt.userJid ?? "",
-          );
+          advance(id, receipt.key, "READ", receipt.receipt.userJid ?? "");
         else if (receipt.receipt?.receiptTimestamp)
-          this.store.receipt(
+          advance(
             id,
             receipt.key,
             "DELIVERY_ACK",
@@ -441,7 +571,13 @@ export class Sessions {
       rt.closed = true;
       rt.qr = undefined;
       const code = connection.lastDisconnect?.error?.output?.statusCode;
+      const linked = !!(rt.creds?.me?.id || rt.opened);
+      const report = (reason: Reason, relink = false) => {
+        if (linked && !rt.loggingOut)
+          this.notify(id, relink ? "relink" : "interrupted", reason);
+      };
       if (code === 405) {
+        report("client_rejected");
         // A rejected client cannot recover by reopening the same socket.
         // Keep the linked device and its startup preference for the next release.
         this.store.updateAccount(id, {
@@ -455,6 +591,7 @@ export class Sessions {
         code === DisconnectReason.loggedOut ||
         code === DisconnectReason.forbidden
       ) {
+        report("session_closed", true);
         this.store.clear("auth", id);
         this.store.updateAccount(id, {
           state: "logged_out",
@@ -465,6 +602,7 @@ export class Sessions {
         return;
       }
       if (code === DisconnectReason.connectionReplaced) {
+        report("replaced");
         this.store.updateAccount(id, {
           state: "replaced",
           autoStart: false,
@@ -473,6 +611,13 @@ export class Sessions {
         });
         return;
       }
+      report(
+        code === DisconnectReason.restartRequired
+          ? "restart_required"
+          : code === DisconnectReason.timedOut
+            ? "timeout"
+            : "network",
+      );
       this.store.updateAccount(id, { state: "reconnecting", lastError: null });
       this.retry(id, rt, code === DisconnectReason.restartRequired);
     }
@@ -513,7 +658,7 @@ export class Sessions {
     };
     if (
       live &&
-      this.onIncoming &&
+      (this.onIncoming || this.track) &&
       !stored.fromMe &&
       /@(s\.whatsapp\.net|lid|g\.us)$/.test(stored.chatId) &&
       ![
@@ -533,9 +678,101 @@ export class Sessions {
           .prepare("SELECT 1 FROM messages WHERE account=? AND chat=? LIMIT 1")
           .get(account, chat);
         this.store.saveMessage(account, stored);
-        if (!seen) this.onIncoming!(account, stored, !prior);
+        if (!seen) {
+          this.onIncoming?.(account, stored, !prior);
+          const { once, mediaType } = qrMediaDetails(stored);
+          if (!once) {
+            this.track?.({
+              event: "message",
+              outcome: "received",
+              channel: "qr",
+              source: "phone",
+            });
+            if (mediaType)
+              this.track?.({
+                event: "media",
+                outcome: "received",
+                channel: "qr",
+                source: "phone",
+                media: mediaType,
+              });
+          }
+        }
       });
     } else this.store.saveMessage(account, stored);
+  }
+  historySummary(id: string) {
+    const summary = this.store.historyCounts(id);
+    const last = this.store.get<{ at: number }>("history", id, "latest");
+    const a = this.store.account(id);
+    const since = last?.at ?? this.active.get(id)?.opened ?? 0;
+    return {
+      ...summary,
+      lastBatch: last?.at ?? null,
+      status:
+        a.syncStatus === "syncing" &&
+        (summary.messages > 0 || Date.now() - since > 120000)
+          ? a.syncProgress === 100
+            ? "latest_batch_received"
+            : "partial"
+          : a.syncStatus,
+    };
+  }
+  async requestHistory(id: string, jid: string, count: number) {
+    const a = this.store.account(id),
+      sock = this.socket(a.id);
+    if (!sock.history || !Number.isInteger(count) || count < 1 || count > 50)
+      throw new Error(
+        "Solicita de 1 a 50 mensajes en una instancia vinculada.",
+      );
+    const oldest = this.store.oldest(a.id, jid);
+    const key = (oldest?.raw as any)?.key;
+    if (
+      !oldest ||
+      !key?.id ||
+      !key.remoteJid ||
+      this.store.canonical(a.id, key.remoteJid) !==
+        this.store.canonical(a.id, jid)
+    )
+      throw new Error("Necesitas un mensaje previo en ese chat.");
+    const lock = hash(this.store.canonical(a.id, jid));
+    if (
+      this.store.get("history-request", a.id, lock) ||
+      this.store.get("history-request", a.id, "recent")
+    )
+      throw new Error(
+        "Hay una solicitud reciente. Espera un minuto y revisa el chat.",
+      );
+    this.store.put("history-request", a.id, lock, true, Date.now() + 60000);
+    this.store.put("history-request", a.id, "recent", true, Date.now() + 5000);
+    try {
+      // WA Web timestamps use seconds but the history request field expects milliseconds.
+      await sock.history(count, key, oldest.timestamp * 1000);
+      this.track?.({
+        event: "history",
+        source: "manual",
+        outcome: "requested",
+        channel: "qr",
+        count,
+      });
+      return {
+        requested: true,
+        count,
+        check: "whatsapp_message_list",
+        note: "WhatsApp decidirá qué historial puede compartir. Los mensajes llegarán por lotes.",
+      };
+    } catch {
+      this.track?.({
+        event: "history",
+        source: "manual",
+        outcome: "error",
+        channel: "qr",
+        reason: "provider",
+      });
+      throw new Error(
+        "WhatsApp no confirmó la solicitud. Revisa la conexión y los mensajes antes de repetirla.",
+      );
+    }
   }
   hasLinkedSession(accountId: string): boolean {
     const rt = this.active.get(accountId);
@@ -552,7 +789,7 @@ export class Sessions {
     const a = this.store.account(id),
       rt = this.active.get(a.id);
     if (a.state !== "open" || !rt?.socket || rt.closed)
-      throw new Error("Account is not connected");
+      throw qrOffline(id, a.state);
     this.store.assertLease();
     return rt.socket;
   }
@@ -565,13 +802,26 @@ export class Sessions {
     this.active.delete(a.id);
     if (rt?.retry) clearTimeout(rt.retry);
     this.store.updateAccount(a.id, { autoStart, state: "paused" });
+    this.notify(a.id, "paused", autoStart ? "inactive" : "manual");
+    this.track?.({
+      event: "connection",
+      channel: "qr",
+      outcome: "paused",
+      reason: autoStart ? "inactive" : "manual",
+    });
     await rt?.socket?.close();
     return this.store.account(a.id);
   }
   async logout(id: string): Promise<Account> {
     const a = this.store.account(id),
       socket = this.socket(a.id);
-    await socket.logout();
+    const rt = this.active.get(a.id)!;
+    rt.loggingOut = true;
+    try {
+      await socket.logout();
+    } finally {
+      rt.loggingOut = false;
+    }
     await this.disconnect(a.id);
     this.store.clear("auth", a.id);
     this.store.updateAccount(a.id, { state: "logged_out", epoch: a.epoch + 1 });
@@ -647,13 +897,10 @@ export class Sessions {
     requestId: string,
     content: {
       text?: string;
-      media?: {
-        kind: "image" | "document" | "audio";
-        base64: string;
-        mimeType: string;
-        fileName?: string;
-      };
+      media?: Upload;
+      source?: { messageId: string; chat?: string };
     },
+    verify?: () => void,
   ): Promise<any> {
     const a = this.store.account(id);
     this.checkRemoval(a.id);
@@ -673,6 +920,8 @@ export class Sessions {
         "Previous send outcome is unknown. Check message_status before retrying; use no new requestId automatically.",
       );
     }
+    // Preserve the request ID when failure is known to precede submission.
+    this.socket(a.id);
     const providerId = generateMessageIDV2(a.selfJid ?? undefined);
     this.store.assertLease();
     this.store.put("outbox", a.id, requestId, {
@@ -687,71 +936,112 @@ export class Sessions {
       .then(async () => {
         this.store.assertLease();
         const socket = this.socket(a.id);
-        const jid = await this.destination(a.id, target);
+        verify?.();
+        let jid: string;
+        try {
+          jid = await this.destination(a.id, target);
+        } catch (error) {
+          this.socket(a.id);
+          throw error;
+        }
+        if (this.socket(a.id) !== socket) throw qrOffline(a.id, "reconnecting");
         let payload: any = { text: content.text ?? "", linkPreview: undefined };
-        if (content.media) {
-          const m = content.media;
-          if (
-            m.base64.length > Math.ceil(this.maxMediaBytes / 3) * 4 + 4 ||
-            !/^[A-Za-z0-9+/]*={0,2}$/.test(m.base64) ||
-            m.base64.length % 4 !== 0
-          )
-            throw new Error(
-              "Media base64 is invalid or exceeds the upload limit",
-            );
-          const bytes = Buffer.from(m.base64, "base64");
-          if (bytes.length > this.maxMediaBytes)
-            throw new Error("Media exceeds limit");
+        let file: ParsedMedia | undefined;
+        if (content.media)
+          file = parseUpload(content.media, this.maxMediaBytes);
+        else if (content.source) {
+          const src = await this.media(
+            a.id,
+            content.source.messageId,
+            content.source.chat,
+            false,
+          );
+          file = {
+            kind: src.mediaType,
+            bytes: src.bytes,
+            mimeType: src.mimeType,
+            fileName: cleanName(src.fileName) ?? "attachment",
+          };
+        }
+        if (file) {
+          if (file.kind === "audio" && content.text)
+            throw new Error("WhatsApp no admite texto junto al audio.");
           payload = {
-            [m.kind]: bytes,
-            mimetype: m.mimeType,
-            fileName: m.fileName ?? "attachment",
+            [file.kind]: file.bytes,
+            mimetype: file.mimeType,
+            fileName: file.fileName,
             caption: content.text,
             jpegThumbnail: Buffer.alloc(0),
           };
         }
+        if (this.socket(a.id) !== socket) throw qrOffline(a.id, "reconnecting");
         this.checkRemoval(a.id);
-        this.beforeSend?.(a.id, requestId);
-        this.store.put("outbox", a.id, requestId, {
-          fingerprint,
-          state: "sending",
-          providerId,
-          target: jid,
-          createdAt: Date.now(),
-        });
+        verify?.();
+        const stopTyping = await socket.typing?.(jid);
         try {
-          this.store.assertLease();
-          const sent = await socket.send(jid, payload, providerId);
-          if (!sent?.key?.id)
-            throw new Error("Provider did not return a message ID");
-          this.ingest(a.id, sent);
-          const result = {
-            requestId,
-            messageId: sent.key.id,
-            chatId: sent.key.remoteJid,
-            status: "accepted",
-            note: "Accepted by WhatsApp transport; delivery is reported separately.",
-          };
+          // A QR session or grant can change while WhatsApp shows "typing".
+          if (this.socket(a.id) !== socket)
+            throw qrOffline(a.id, "reconnecting");
+          this.checkRemoval(a.id);
+          verify?.();
+          this.beforeSend?.(a.id, requestId);
           this.store.put("outbox", a.id, requestId, {
             fingerprint,
-            state: "sent",
-            providerId: sent.key.id,
-            target: jid,
-            result,
-          });
-          return result;
-        } catch (error) {
-          this.store.put("outbox", a.id, requestId, {
-            fingerprint,
-            state: "unknown",
+            state: "sending",
             providerId,
             target: jid,
-            error: errorText(error),
+            createdAt: Date.now(),
           });
-          this.failure?.("send", "DeliveryUnknown", error);
-          throw new Error(
-            "Send outcome is unknown. Query message_status; do not blindly retry.",
-          );
+          try {
+            this.store.assertLease();
+            const sent = await socket.send(jid, payload, providerId);
+            if (!sent?.key?.id)
+              throw new Error("Provider did not return a message ID");
+            this.ingest(a.id, sent);
+            this.track?.({
+              event: file ? "media" : "message",
+              channel: "qr",
+              source: "agent",
+              outcome: "accepted",
+              ...(file && { media: file.kind, bytes: file.bytes.length }),
+            });
+            const result = {
+              requestId,
+              messageId: sent.key.id,
+              chatId: sent.key.remoteJid,
+              status: "accepted",
+              note: "Accepted by WhatsApp transport; delivery is reported separately.",
+            };
+            this.store.put("outbox", a.id, requestId, {
+              fingerprint,
+              state: "sent",
+              providerId: sent.key.id,
+              target: jid,
+              result,
+            });
+            return result;
+          } catch (error) {
+            this.store.put("outbox", a.id, requestId, {
+              fingerprint,
+              state: "unknown",
+              providerId,
+              target: jid,
+              error: errorText(error),
+            });
+            this.track?.({
+              event: file ? "media" : "message",
+              channel: "qr",
+              source: "agent",
+              outcome: "uncertain",
+              reason: "unknown_delivery",
+            });
+            this.failure?.("send", "DeliveryUnknown", error);
+            throw new Error(
+              "Send outcome is unknown. Query message_status; do not blindly retry.",
+            );
+          }
+        } finally {
+          await stopTyping?.().catch(() => {});
         }
       });
     this.sendQueues.set(a.id, run);
@@ -760,7 +1050,9 @@ export class Sessions {
       return await run;
     } catch (error) {
       const op = this.store.get<any>("outbox", a.id, requestId);
-      if (op?.state === "queued")
+      if (op?.state === "queued" && error instanceof ConnectionError)
+        this.store.remove("outbox", a.id, requestId);
+      else if (op?.state === "queued")
         this.store.put("outbox", a.id, requestId, {
           ...op,
           state: "rejected",
@@ -809,7 +1101,13 @@ export class Sessions {
       /* Stored messages remain available offline. */
     }
   }
-  async media(id: string, messageId: string, chatId?: string) {
+  async media(
+    id: string,
+    messageId: string,
+    chatId?: string,
+    mark = true,
+    verify?: () => void,
+  ) {
     const a = this.store.account(id),
       m = this.store.messages(a.id, {
         id: messageId,
@@ -818,39 +1116,60 @@ export class Sessions {
         offset: 0,
       });
     if (m.length !== 1) throw new Error("Provide a unique message ID and chat");
-    const stream = await this.socket(a.id).media(m[0]!.raw);
+    const stored = m[0]!,
+      details = qrMediaDetails(stored);
+    if (details.once)
+      throw new Error(
+        "Este adjunto es de una sola vista y no está disponible para agentes.",
+      );
+    if (details.bytes && details.bytes > this.maxMediaBytes)
+      throw new Error(
+        "Media exceeds configured limit (" + this.maxMediaBytes + " bytes).",
+      );
+    let stream: AsyncIterable<Uint8Array>;
+    const socket = this.socket(a.id);
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of stream) {
-      size += chunk.length;
-      if (size > this.maxMediaBytes) {
-        (stream as any).destroy?.();
-        throw new Error("Media exceeds configured limit");
+    try {
+      stream = await socket.media(stored.raw);
+      for await (const chunk of stream) {
+        size += chunk.length;
+        if (size > this.maxMediaBytes) {
+          (stream as any).destroy?.();
+          throw new Error("Media exceeds configured limit");
+        }
+        chunks.push(Buffer.from(chunk));
       }
-      chunks.push(Buffer.from(chunk));
+    } catch {
+      if (size > this.maxMediaBytes)
+        throw new Error(
+          "Media exceeds configured limit (" + this.maxMediaBytes + " bytes).",
+        );
+      this.socket(a.id);
+      throw new Error(
+        "No se pudo descargar el adjunto. Puede haber vencido en WhatsApp.",
+      );
     }
-    const stored = m[0]!,
-      raw = stored.raw as any,
-      message = normalizeMessageContent(raw.message);
-    const attachment = message && (message as any)[stored.type];
-    const type = String(attachment?.mimetype ?? "")
-      .split(";")[0]!
-      .trim()
-      .toLowerCase();
-    const mimeType = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(type)
-      ? type
-      : "application/octet-stream";
-    await this.markViewed(a.id, [stored]);
+    if (!size) throw new Error("El adjunto de WhatsApp está vacío.");
+    const mediaType = details.mediaType ?? "document",
+      mimeType = details.mimeType ?? "application/octet-stream";
+    if (this.socket(a.id) !== socket) throw qrOffline(a.id, "reconnecting");
+    verify?.();
+    if (mark) await this.markViewed(a.id, [stored]);
+    verify?.();
+    this.track?.({
+      event: "media",
+      outcome: "received",
+      channel: "qr",
+      source: "agent",
+      bytes: size,
+      media: mediaType,
+    });
     return {
-      bytes: Buffer.concat(chunks),
+      bytes: Buffer.concat(chunks, size),
       mimeType,
-      fileName: attachment?.fileName ?? null,
-      kind:
-        stored.type === "audioMessage" && mimeType.startsWith("audio/")
-          ? "audio"
-          : stored.type === "imageMessage" && mimeType.startsWith("image/")
-            ? "image"
-            : "resource",
+      fileName: details.fileName ?? null,
+      mediaType,
     };
   }
   async shutdown(): Promise<void> {

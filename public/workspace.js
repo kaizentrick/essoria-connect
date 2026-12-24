@@ -2,6 +2,7 @@ import { byId, route, request, notice } from "./essoria.js?v=3.1";
 let me = null,
   currentQR = null,
   qrTimer = null,
+  alertsBusy = false,
   expiryTimer = null,
   qrSequence = 0,
   qrController = null;
@@ -151,6 +152,8 @@ function showIdentity(user) {
       .toUpperCase() ?? "";
 }
 function clearPrivateView() {
+  byId("connection-alerts").replaceChildren();
+  delete byId("connection-alerts").dataset.rendered;
   stopQR();
   me = null;
   showIdentity(null);
@@ -195,6 +198,7 @@ function confirmAction(title, detail, action) {
 async function load() {
   me = await request("/api/app/me");
   showIdentity(me.user);
+  renderAlerts();
   if (route === "/app" || route === "/app/conexiones") {
     const selected = me.numbers.find((n) => n.id === selectedId);
     if (selected) renderDetail(selected);
@@ -203,7 +207,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes") {
-    const { messages } = await import("./messages.js?v=3.2");
+    const { messages } = await import("./messages.js?v=3.3");
     await messages({ root: content, escape, icon, confirmAction, me });
   } else if (route === "/app/agentes") renderAgentPage();
   else renderAccount();
@@ -295,6 +299,7 @@ function directoryCard(account) {
     <span class="card-head"><span class="wa-logo">${waLogo}</span>${status(account.state)}</span>
     <strong>${escape(numberName(account))}</strong>
     <span class="instance-phone">${escape(displayNumber(account) || "Sin teléfono vinculado")}</span>
+    ${account.history?.messages ? '<span class="instance-history">' + escape(historyCount(account.history)) + "</span>" : ""}
     <span class="card-foot">
       <span class="agent-stack" aria-hidden="true">${agents.length ? agents.slice(0, 3).map(agentLogo).join("") : icon("agent")}</span>
       ${agents.length ? countLabel(agents.length, "agente", "agentes") : "Sin agentes"}
@@ -434,7 +439,7 @@ function renderDetail(selected) {
         <h2>${icon("phone")} Conexión de WhatsApp</h2>
         <dl class="account-state">
           <div><dt>Teléfono</dt><dd id="phone-identity">${escape(phone || "Sin vincular")}</dd></div>
-          <div><dt>Historial</dt><dd id="history-state">${escape(syncText(selected.syncStatus))}</dd></div>
+          <div><dt>Historial</dt><dd id="history-state">${escape(historyLabel(selected))}</dd></div>
         </dl>
       </div>
       <div class="pair-actions">
@@ -817,6 +822,117 @@ async function refreshPlan(intent) {
     if (button) button.disabled = false;
   }
 }
+function incidentTitle(item) {
+  const phone = me.numbers.find((n) => n.id === item.key);
+  if (phone) return "WhatsApp QR · " + numberName(phone);
+  const channel =
+    item.channel === "whatsapp"
+      ? "WhatsApp Business"
+      : item.channel === "qr"
+        ? "WhatsApp QR"
+        : "Meta";
+  return item.label ? channel + " · " + item.label : channel;
+}
+function incidentStatus(item) {
+  if (item.paused) return "Pausada";
+  if (!item.ended) return item.relink ? "Necesita vinculación" : "Reconectando";
+  const seconds = Math.max(1, Math.round((item.ended - item.at) / 1000));
+  const delay =
+    seconds < 60
+      ? seconds + " s"
+      : seconds < 3600
+        ? Math.round(seconds / 60) + " min"
+        : Math.floor(seconds / 3600) +
+          " h " +
+          Math.floor((seconds / 60) % 60) +
+          " min";
+  return (item.relink ? "Vinculada de nuevo" : "Recuperada") + " · " + delay;
+}
+function renderAlerts() {
+  const box = byId("connection-alerts");
+  if (!me?.alerts || !box) return;
+  const active = me.alerts.active;
+  const html = active
+    .map((item) => {
+      const url =
+        item.channel === "qr"
+          ? instanceUrl({ id: item.key })
+          : "/app/mensajes?canal=" + encodeURIComponent(item.key);
+      return `<div class="relink-warning"><span><strong>${escape(incidentTitle(item))}</strong> Se cerró la sesión. Vuelve a vincular para recibir y enviar mensajes.</span><a href="${escape(url)}">Volver a vincular ${icon("next")}</a></div>`;
+    })
+    .join("");
+  if (box.dataset.rendered !== html) {
+    box.innerHTML = html;
+    box.dataset.rendered = html;
+  }
+  const list = byId("recent-incidents");
+  if (!list) return;
+  list.innerHTML =
+    me.alerts.recent
+      .map(
+        (item) =>
+          `<li><div><strong>${escape(incidentTitle(item))}</strong><small>${escape(date(item.at))} · ${escape(item.relink ? "Sesión cerrada" : "Interrupción")}</small></div><span>${escape(incidentStatus(item))}</span></li>`,
+      )
+      .join("") ||
+    "<li>Sin interrupciones registradas en los últimos 30 días.</li>";
+}
+async function checkAlerts() {
+  if (!me || document.hidden || alertsBusy) return;
+  const session = me;
+  alertsBusy = true;
+  try {
+    const next = await request("/api/app/alerts");
+    if (me === session) {
+      me.alerts = next;
+      renderAlerts();
+    }
+  } catch {
+    /* The request helper handles session expiration and offline reporting. */
+  } finally {
+    alertsBusy = false;
+  }
+}
+document.addEventListener("visibilitychange", checkAlerts);
+setInterval(checkAlerts, 45000);
+function preferencesBlock() {
+  return `<section id="avisos" class="block preferences">
+   <h2>${icon("chart")} Avisos y apariencia</h2>
+   <label class="settings-row" for="relink-mail"><div><strong>Avísame también por correo</strong>
+   <small>Verás un aviso en Essoria solo si tienes que volver a vincular una cuenta. Los cortes temporales quedan en el registro.</small>
+   <small>${me.identity?.emailEnabled ? escape(me.user.email) : "El envío de correo no está disponible."}</small></div>
+   <input type="checkbox" role="switch" id="relink-mail"${me.alerts?.email ? " checked" : ""}${!me.identity?.emailEnabled && !me.alerts?.email ? " disabled" : ""}></label>
+   <div class="preference-status" role="status" id="preference-status"></div>
+   <details class="connection-details"><summary>Registro de conexiones · 30 días</summary><ul id="recent-incidents"></ul></details>
+   <label class="settings-row" for="appearance"><span><strong>Apariencia</strong><small>Se guarda en este navegador.</small></span>
+    <select id="appearance" data-appearance-select><option value="auto">Usar la del sistema</option><option value="light">Clara</option><option value="dark">Oscura</option></select>
+   </label></section>`;
+}
+function bindPreferences() {
+  byId("appearance").value =
+    document.documentElement.dataset.appearance || "auto";
+  renderAlerts();
+  const mail = byId("relink-mail"),
+    result = byId("preference-status");
+  mail.onchange = async () => {
+    const session = me;
+    mail.disabled = true;
+    result.textContent = "";
+    try {
+      const res = await request("/api/app/alerts", { email: mail.checked });
+      if (me !== session) return;
+      mail.checked = me.alerts.email = res.email;
+      result.textContent = res.email
+        ? "Avisos por correo activados."
+        : "Avisos por correo desactivados.";
+    } catch (error) {
+      mail.checked = !mail.checked;
+      result.textContent = error.message;
+    } finally {
+      mail.disabled = !me?.identity?.emailEnabled && !mail.checked;
+    }
+  };
+}
+
 function renderAccount() {
   content.innerHTML =
     heading(
@@ -825,6 +941,7 @@ function renderAccount() {
     ) +
     inactive() +
     billingBlock() +
+    preferencesBlock() +
     `<section class="block account-security"><h2>${icon("lock")} Perfil y seguridad</h2>
       <div class="settings-row"><div><strong>${escape(me.user.name)}</strong><small>${escape(me.user.email)}</small></div><button type="button" class="secondary" id="open-password" aria-haspopup="dialog">Cambiar contraseña</button></div>
       ${me.identity?.googleEnabled ? `<div class="settings-row google-account"><div><strong>Acceso con Google</strong><small>${me.identity.googleLinked ? "Vinculado a " + escape(me.user.email) : "Usa la misma dirección de correo que en Essoria."}</small></div><button type="button" class="secondary" id="google-link">${me.identity.googleLinked ? "Desvincular Google" : "Vincular Google"}</button></div>` : ""}
@@ -833,6 +950,9 @@ function renderAccount() {
         <dialog id="password-dialog" aria-labelledby="password-title"><h2 id="password-title">Cambiar contraseña</h2><form class="app-form" id="password-form"><label>Contraseña actual<input type="password" name="current" required autocomplete="current-password"></label><label>Nueva contraseña<input type="password" name="password" required minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="min-length"></label><small id="min-length">Mínimo 8 caracteres.</small><p role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Guardar contraseña</button></div></form></dialog>
         <dialog id="delete-dialog" aria-labelledby="delete-title"><h2 id="delete-title">Eliminar mi cuenta</h2><p>Esta acción cierra sesiones, revoca agentes y elimina la conexión y los registros locales. Si existe una suscripción, se cancelará. Si WhatsApp no responde, tendrás que retirar el dispositivo desde el teléfono. Las copias de recuperación cifradas pueden conservar datos previos hasta 30 días.</p><form id="delete-form" class="app-form"><label for="delete-password">Confirma tu contraseña</label><input id="delete-password" name="password" type="password" minlength="8" required autocomplete="current-password"><label for="delete-word">Escribe ELIMINAR</label><input id="delete-word" name="confirm" required pattern="ELIMINAR" autocomplete="off"><p role="alert"></p><div class="dialog-actions"><button type="button" data-close class="secondary">Cancelar</button><button class="danger" type="submit">Eliminar mi cuenta y sus datos</button></div></form></dialog>`;
   bindBilling();
+  bindPreferences();
+  if (location.hash === "#avisos")
+    byId("avisos").scrollIntoView({ block: "nearest" });
   if (location.hash === "#facturacion")
     byId("facturacion").scrollIntoView({ block: "nearest" });
   const googleStatus = new URLSearchParams(location.search).get("google");
@@ -1209,6 +1329,26 @@ async function tool(name, confirm) {
   if (r.isError) throw new Error(r.content[0].text);
   return r;
 }
+function historyCount({ chats, messages }) {
+  return (
+    Number(chats).toLocaleString("es-MX") +
+    (chats === 1 ? " chat" : " chats") +
+    " · " +
+    Number(messages).toLocaleString("es-MX") +
+    (messages === 1 ? " mensaje" : " mensajes")
+  );
+}
+function historyLabel(account) {
+  const h = account.history;
+  return h?.messages
+    ? historyCount(h) +
+        (h.oldest
+          ? " desde el " + new Date(h.oldest * 1000).toLocaleDateString("es-MX")
+          : "") +
+        ". " +
+        syncText(h.status)
+    : syncText(h?.status ?? account.syncStatus);
+}
 function syncText(state) {
   if (state === "syncing") return "Sincronizando mensajes";
   return state === "latest_batch_received"
@@ -1245,7 +1385,8 @@ async function refreshState() {
       pairButtonText(selected) +
       "</span>";
     byId("pair-phone").disabled = !me.billing.accessActive;
-    byId("history-state").textContent = syncText(me.account.syncStatus);
+    byId("history-state").textContent = historyLabel(me.account);
+    renderAlerts();
   }
 }
 function stopQR() {

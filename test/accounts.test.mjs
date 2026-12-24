@@ -438,3 +438,62 @@ test("review duration extends only the authorized mailbox inbox and never enable
   meta.access = "closed";
   assert.equal((await inbox()).enabled, false);
 });
+
+test("only confirmed relinking requires an opt-in alert, never brief cuts, pauses or recovery", async (t) => {
+  const f = await fixture(t),
+    cookie = await f.joinUser(),
+    { connections, sessions } = f.service.portal;
+  const me = await (await f.get("/api/app/me", cookie)).json(),
+    id = me.user.id;
+  const key = me.account.id;
+  assert.equal(me.alerts.email, false);
+  assert.equal(
+    (await f.post("alerts", { email: true, customer: "other" }, cookie)).status,
+    400,
+  );
+  assert.equal((await f.post("alerts", { email: true }, cookie)).status, 200);
+  const count = f.mail.length;
+  assert.equal(connections.enabled(id), true);
+  assert.equal(connections.enabled("other"), false);
+  connections.record(id, key, "qr", "interrupted", "network");
+  connections.record(id, key, "qr", "interrupted", "timeout");
+  assert.equal(connections.list(id).recent.length, 1);
+  connections.record(id, key, "qr", "connected", "startup");
+  assert.ok(connections.list(id).recent[0].ended);
+  connections.record(id, key, "qr", "paused", "manual");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.mail.length, count);
+  connections.record(id, key, "qr", "interrupted", "network");
+  connections.record(id, key, "qr", "relink", "session_closed");
+  connections.record(id, key, "qr", "relink", "session_closed");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.mail.length, count + 1);
+  assert.equal(f.mail.at(-1).to, email);
+  assert.match(f.mail.at(-1).text, /app\/conexiones/);
+  assert.ok(!f.mail.at(-1).text.includes(key));
+  const status = await (await f.get("/api/app/alerts", cookie)).json();
+  assert.equal(status.active.length, 1);
+  assert.equal(status.active[0].key, key);
+  assert.equal(status.active[0].reason, "session_closed");
+  assert.equal(status.recent.length, 2);
+  assert.equal((await f.get("/api/app/alerts")).status, 401);
+  assert.equal(connections.list("stranger").recent.length, 0);
+  connections.record(id, key, "qr", "connected", "startup");
+  connections.record(id, "channel", "meta", "relink", "access_expired");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.mail.length, count + 2);
+  assert.match(f.mail.at(-1).text, /app\/mensajes/);
+  connections.remove(id, "channel");
+  assert.equal(connections.list(id).active.length, 0);
+  assert.equal((await f.post("alerts", { email: false }, cookie)).status, 200);
+  connections.record(id, key, "qr", "relink", "session_closed");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.mail.length, count + 2);
+  assert.equal(connections.list(id).active.length, 1);
+  connections.remove(id);
+  assert.deepEqual(connections.list(id), {
+    email: false,
+    active: [],
+    recent: [],
+  });
+});

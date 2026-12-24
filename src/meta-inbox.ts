@@ -1,3 +1,13 @@
+import {
+  cloudMedia,
+  mediaLabel,
+  socialMedia,
+  summarizeAttachment,
+  type Attachment,
+  type ParsedMedia,
+} from "./media.js";
+import { metaOffline } from "./connections.js";
+import type { Track } from "./operations.js";
 import type { Failure } from "./diagnostics.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { hash, type Store } from "./store.js";
@@ -17,7 +27,27 @@ type Binding = {
   since: number;
   generation?: string;
 };
-type Body = { peer: string; label: string; text: string };
+type Body = {
+  peer: string;
+  label: string;
+  text: string;
+  attachments?: Attachment[];
+  remoteId?: string;
+  fingerprint?: string;
+};
+export type CatalogEntry = {
+  peer: string;
+  label: string;
+  conversation: string;
+  stamp: number;
+};
+const content = (raw: unknown, attachments: Attachment[]) =>
+  attachments.length
+    ? {
+        text: clean(raw, 6000) || mediaLabel(attachments[0]!.kind),
+        attachments,
+      }
+    : { text: textOrNotice(raw) };
 type Row = Record<string, unknown>;
 const day = 86400000;
 const expiry = 30 * day;
@@ -93,6 +123,12 @@ export function signedUser(secret: string, body: unknown) {
 }
 
 export class MetaInbox {
+  track?: Track;
+  onExpired?: (customer: string, asset: string) => void;
+  offline?: (
+    customer: string,
+    route: string,
+  ) => "relink" | "blocked" | undefined;
   constructor(
     private store: Store,
     private failure?: Failure,
@@ -105,6 +141,12 @@ export class MetaInbox {
         remote TEXT, status TEXT NOT NULL, seen INTEGER NOT NULL, UNIQUE(route, remote));
       CREATE INDEX IF NOT EXISTS meta_timeline ON meta_messages(customer,route,thread,stamp);
       CREATE INDEX IF NOT EXISTS meta_expiry ON meta_messages(stamp);
+      CREATE INDEX IF NOT EXISTS meta_recent ON meta_messages(customer,route,stamp DESC,id);
+      CREATE TABLE IF NOT EXISTS meta_catalog(
+        route TEXT NOT NULL,thread TEXT NOT NULL,customer TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        stamp INTEGER NOT NULL,last_in INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL,PRIMARY KEY(route,thread));
+      CREATE INDEX IF NOT EXISTS meta_catalog_recent ON meta_catalog(customer,route,stamp DESC);
+      CREATE TABLE IF NOT EXISTS meta_imports(id TEXT PRIMARY KEY REFERENCES meta_messages(id) ON DELETE CASCADE);
       CREATE UNIQUE INDEX IF NOT EXISTS meta_unique_route ON slots(id) WHERE kind='meta-route';
       CREATE UNIQUE INDEX IF NOT EXISTS meta_unique_asset ON slots(id) WHERE kind='meta-channel';
       UPDATE meta_messages SET status='uncertain' WHERE status='sending';`);
@@ -112,13 +154,14 @@ export class MetaInbox {
   }
   purge() {
     const now = Date.now();
+    this.store.db.prepare("DELETE FROM meta_catalog WHERE expires<=?").run(now);
     this.store.db
       .prepare("DELETE FROM meta_messages WHERE stamp<=?")
       .run(now - expiry);
     this.store.db
       .prepare(
         `DELETE FROM slots WHERE expires>0 AND expires<=? AND kind IN
-      ('meta-grant','meta-body','meta-operation','meta-confirmation','meta-receipt','meta-removal','meta-request-alias','browser-flow','auth-enroll','auth-link')`,
+      ('meta-grant','meta-body','meta-directory','meta-avatar','meta-profile','history-request','connection-watch','meta-removed','meta-operation','meta-confirmation','meta-receipt','meta-removal','meta-request-alias','browser-flow','auth-enroll','auth-link')`,
       )
       .run(now);
   }
@@ -167,11 +210,103 @@ export class MetaInbox {
       this.store.remove("meta-route", "", route);
       this.store.clear("meta-body", route);
       this.store.clear("meta-receipt", route);
+      for (const name of [
+        "meta-directory",
+        "meta-removed",
+        "meta-profile",
+        "meta-avatar",
+        "meta-sync",
+      ])
+        this.store.clear(name, route);
+      this.store.db
+        .prepare("DELETE FROM meta_catalog WHERE customer=? AND route=?")
+        .run(customer, route);
       this.store.db
         .prepare("DELETE FROM meta_messages WHERE customer=? AND route=?")
         .run(customer, route);
     }
     return removed;
+  }
+  // Older social conversations are indexed by an opaque thread and time.
+  // Labels and the provider reference stay encrypted. Pre-link message text
+  // is only fetched on demand, never copied into the synchronized inbox.
+  catalog(customer: string, route: string, entry: CatalogEntry) {
+    this.requireRoute(customer, route);
+    const thread = hash(route + ":" + entry.peer),
+      expires = Date.now() + expiry;
+    const previous = this.directory(customer, route, thread);
+    if (previous && previous.stamp > entry.stamp) return thread;
+    this.store.put("meta-directory", route, thread, entry, expires);
+    this.store.db
+      .prepare(
+        "INSERT INTO meta_catalog(route,thread,customer,stamp,expires) VALUES(?,?,?,?,?) ON CONFLICT(route,thread) DO UPDATE SET stamp=excluded.stamp,expires=excluded.expires",
+      )
+      .run(route, thread, customer, entry.stamp, expires);
+    return thread;
+  }
+  directory(customer: string, route: string, thread: string) {
+    this.requireRoute(customer, route);
+    return this.store.get<CatalogEntry>("meta-directory", route, thread);
+  }
+  since(customer: string, route: string) {
+    return this.requireRoute(customer, route).since;
+  }
+  saveHistory(
+    customer: string,
+    route: string,
+    mid: string,
+    stamp: number,
+    body: Body,
+    outgoing: boolean,
+    sharedByPhone = false,
+  ) {
+    const bound = this.requireRoute(customer, route);
+    if (
+      !mid ||
+      !body.peer ||
+      !Number.isSafeInteger(stamp) ||
+      stamp > Date.now() + 60000 ||
+      stamp <= Date.now() - expiry ||
+      this.store.get("meta-removed", route, hash(mid))
+    )
+      return false;
+    const thread = hash(route + ":" + body.peer);
+    if (!sharedByPhone && stamp < bound.since - 2000) {
+      if (!outgoing && stamp + openWindow > Date.now())
+        this.store.db
+          .prepare(
+            "UPDATE meta_catalog SET last_in=MAX(last_in,?) WHERE customer=? AND route=? AND thread=?",
+          )
+          .run(stamp, customer, route, thread);
+      return false;
+    }
+    const key = hash(route + (outgoing ? ":sync:" : ":in:") + mid);
+    const result = this.store.db
+      .prepare("INSERT OR IGNORE INTO meta_messages VALUES(?,?,?,?,?,?,?,?,1)")
+      .run(
+        key,
+        customer,
+        route,
+        thread,
+        stamp,
+        Number(outgoing),
+        hash(mid),
+        outgoing ? "accepted" : "received",
+      );
+    if (result.changes) {
+      this.store.put(
+        "meta-body",
+        route,
+        key,
+        { ...body, remoteId: mid },
+        stamp + expiry,
+      );
+      if (sharedByPhone && stamp < bound.since - 2000)
+        this.store.db
+          .prepare("INSERT OR IGNORE INTO meta_imports(id) VALUES(?)")
+          .run(key);
+    }
+    return !!result.changes;
   }
   private receive(route: string, mid: string, stamp: number, body: Body) {
     const bound = this.linked(route);
@@ -180,6 +315,7 @@ export class MetaInbox {
       !body.peer ||
       !mid ||
       !Number.isSafeInteger(stamp) ||
+      this.store.get("meta-removed", route, hash(mid)) ||
       stamp < bound.since - 2000 ||
       stamp > Date.now() + 60000 ||
       stamp <= Date.now() - expiry
@@ -193,15 +329,69 @@ export class MetaInbox {
       (id,customer,route,thread,stamp,outgoing,remote,status,seen) VALUES(?,?,?,?,?,0,?,'received',0)`,
       )
       .run(key, bound.customer, route, thread, stamp, hash(mid));
-    if (stored.changes)
-      this.store.put("meta-body", route, key, body, stamp + expiry);
+    if (stored.changes) {
+      this.store.put(
+        "meta-body",
+        route,
+        key,
+        { ...body, remoteId: mid },
+        stamp + expiry,
+      );
+      const a = this.store.get<Asset>(
+        "meta-channel",
+        bound.customer,
+        bound.key,
+      );
+      const channel =
+        a && assetRoutes(a).find((c) => routeKey(c.kind, c.id) === route)?.kind;
+      this.track?.({
+        event: "message",
+        channel,
+        outcome: "received",
+        source: "webhook",
+      });
+      for (const m of body.attachments ?? [])
+        this.track?.({
+          event: "media",
+          channel,
+          media: m.kind,
+          outcome: "received",
+          source: "webhook",
+        });
+    }
   }
   private removeMessage(route: string, mid: string) {
     const key = hash(route + ":in:" + mid);
+    this.store.put("meta-removed", route, hash(mid), true, Date.now() + expiry);
     this.store.db
       .prepare("DELETE FROM meta_messages WHERE id=? AND route=?")
       .run(key, route);
     this.store.remove("meta-body", route, key);
+  }
+  private trackReceipt(route: string, status: Status, count: number) {
+    if (
+      !this.track ||
+      !count ||
+      !["delivered", "read", "failed"].includes(status)
+    )
+      return;
+    const bound = this.linked(route);
+    if (!bound) return;
+    const a = this.store.get<Asset>("meta-channel", bound.customer, bound.key);
+    const channel =
+      a && assetRoutes(a).find((c) => routeKey(c.kind, c.id) === route)?.kind;
+    this.track({
+      event: "receipt",
+      source: "webhook",
+      channel,
+      count,
+      outcome:
+        status === "delivered"
+          ? "delivered"
+          : status === "read"
+            ? "read"
+            : "rejected",
+    });
   }
   private progress(
     route: string,
@@ -251,6 +441,7 @@ export class MetaInbox {
       db.prepare(
         "UPDATE meta_messages SET status=?,remote=? WHERE route=? AND id=?",
       ).run(status, remote, route, String(existing.id));
+      this.trackReceipt(route, status, 1);
     }
   }
   private watermark(
@@ -261,12 +452,13 @@ export class MetaInbox {
   ) {
     if (!peer || !Number.isSafeInteger(stamp) || stamp > Date.now() + 60000)
       return;
-    this.store.db
+    const changed = this.store.db
       .prepare(
         `UPDATE meta_messages SET status=? WHERE route=? AND thread=? AND outgoing=1 AND stamp<=?
       AND (status='accepted' OR (status='delivered' AND ?='read'))`,
       )
       .run(status, route, hash(route + ":" + peer), stamp, status);
+    this.trackReceipt(route, status, Number(changed.changes));
   }
   ingest(payload: any) {
     if (
@@ -278,7 +470,12 @@ export class MetaInbox {
     for (const entry of items(payload.entry)) {
       if (payload.object === "whatsapp_business_account") {
         for (const change of items(entry?.changes)) {
-          if (change?.field !== "messages") continue;
+          if (
+            !["messages", "history", "smb_message_echoes"].includes(
+              change?.field,
+            )
+          )
+            continue;
           const value = change.value,
             phone = id(value?.metadata?.phone_number_id);
           if (!phone || !id(entry.id)) continue;
@@ -290,6 +487,80 @@ export class MetaInbox {
               ?.parent !== entry.id
           )
             continue;
+          if (
+            change.field === "history" ||
+            change.field === "smb_message_echoes"
+          ) {
+            // Official coexistence packets only. Never infer the direction
+            // of an ambiguous message or accept a different WABA or phone.
+            const self = clean(
+              value.metadata?.display_phone_number,
+              40,
+            ).replace(/[^0-9]/g, "");
+            let count = 0;
+            const ingest = (msg: any, peer: string, history: boolean) => {
+              const from = phoneOrUser(msg?.from);
+              if (
+                !peer ||
+                !from ||
+                !self ||
+                self === peer ||
+                (from !== self && from !== peer) ||
+                msg?.type === "system" ||
+                msg?.type === "reaction"
+              )
+                return;
+              const outgoing = from === self;
+              if (
+                (!history && !outgoing) ||
+                (msg?.to && phoneOrUser(msg.to) !== (outgoing ? peer : self))
+              )
+                return;
+              const text =
+                msg.text?.body ??
+                msg.image?.caption ??
+                msg.video?.caption ??
+                msg.document?.caption;
+              if (
+                this.saveHistory(
+                  bound.customer,
+                  route,
+                  clean(msg.id, 512),
+                  Number(msg.timestamp) * 1000,
+                  {
+                    peer,
+                    label: "Contacto · " + peer.slice(-4),
+                    ...content(text, cloudMedia(msg)),
+                  },
+                  outgoing,
+                  history,
+                )
+              )
+                count++;
+            };
+            if (change.field === "history") {
+              for (const batch of items(value.history)) {
+                for (const thread of items(batch?.threads)) {
+                  for (const msg of items(thread?.messages))
+                    ingest(msg, phoneOrUser(thread.id), true);
+                }
+              }
+              this.store.put("meta-sync", route, "phone", {
+                at: Date.now(),
+                count,
+              });
+            } else
+              for (const msg of items(value.message_echoes))
+                ingest(msg, phoneOrUser(msg?.to), false);
+            this.track?.({
+              event: change.field === "history" ? "history" : "message",
+              channel: "whatsapp",
+              outcome: "received",
+              source: "webhook",
+              count,
+            });
+            continue;
+          }
           for (const msg of items(value.messages)) {
             const peer =
               phoneOrUser(msg?.from) ||
@@ -320,7 +591,7 @@ export class MetaInbox {
                 label:
                   clean(contact?.profile?.name, 90) ||
                   "Contacto · " + peer.slice(-4),
-                text: textOrNotice(text),
+                ...content(text, cloudMedia(msg)),
               },
             );
           }
@@ -359,7 +630,7 @@ export class MetaInbox {
                 (kind === "instagram" ? "Instagram" : "Messenger") +
                 " · " +
                 peer.slice(-5),
-              text: textOrNotice(m.text),
+              ...content(m.text, socialMedia(m.attachments)),
             });
         }
         for (const item of items(ev.delivery?.mids))
@@ -377,7 +648,7 @@ export class MetaInbox {
       }
     }
   }
-  private show(row: Row) {
+  private show(row: Row, browser = false) {
     const body = this.store.get<Body>(
       "meta-body",
       String(row.route),
@@ -386,9 +657,17 @@ export class MetaInbox {
     return {
       id: row.id,
       thread: row.thread,
+      ...(browser &&
+        !!row.outgoing &&
+        body?.remoteId && {
+          historyId: hash(String(row.route) + ":sync:" + body.remoteId),
+        }),
       at: Number(row.stamp),
       label: body?.label ?? "Contacto",
       text: body?.text ?? "Mensaje caducado",
+      ...(body?.attachments?.length && {
+        attachments: body.attachments.map(summarizeAttachment),
+      }),
       outgoing: !!row.outgoing,
       status: row.status,
     };
@@ -399,35 +678,84 @@ export class MetaInbox {
     offset: number,
     limit = 50,
     unreadOnly = false,
+    history = false,
   ) {
     const routes = Array.isArray(route) ? route : [route];
     for (const key of routes) this.requireRoute(customer, key);
+    const scope = JSON.stringify(routes);
+    const now = Date.now();
     const rows = this.store.db
       .prepare(
-        `SELECT * FROM (
-      SELECT *, SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
-      MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
-      ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,rowid DESC) AS rank
-      FROM meta_messages WHERE customer=? AND route IN (SELECT value FROM json_each(?)) AND stamp>?
-    ) WHERE rank=1 AND (?=0 OR unread>0) ORDER BY stamp DESC,thread LIMIT ? OFFSET ?`,
+        `
+    WITH recent AS (
+      SELECT *,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
+        MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
+        ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,rowid DESC) AS rank
+        FROM meta_messages
+        WHERE customer=? AND route IN (SELECT value FROM json_each(?)) AND stamp>?
+          AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
+    ), directory AS (
+      SELECT * FROM meta_catalog WHERE ?=1 AND customer=? AND route IN (SELECT value FROM json_each(?)) AND expires>?
+    ), summary AS (
+      SELECT m.id, m.route, m.thread, MAX(m.stamp,COALESCE(d.stamp,0)) stamp,m.outgoing,m.status,m.unread,
+      MAX(COALESCE(m.last_in,0),COALESCE(d.last_in,0)) last_in,d.thread AS history
+      FROM recent m LEFT JOIN directory d ON d.route=m.route AND d.thread=m.thread WHERE m.rank=1
+      UNION ALL
+      SELECT NULL,d.route,d.thread,d.stamp,0,'history',0,d.last_in,d.thread FROM directory d
+      WHERE NOT EXISTS (SELECT 1 FROM recent m WHERE m.route=d.route AND m.thread=d.thread)
+    )
+    SELECT * FROM summary WHERE (?=0 OR unread>0) ORDER BY stamp DESC,route,thread LIMIT ? OFFSET ?`,
       )
       .all(
         customer,
-        JSON.stringify(routes),
-        Date.now() - expiry,
-        Number(unreadOnly),
+        scope,
+        now - expiry,
+        +history,
+        +history,
+        customer,
+        scope,
+        now,
+        +unreadOnly,
         limit + 1,
         offset,
       );
     return {
       more: rows.length > limit,
-      items: rows.slice(0, limit).map((row) => ({
-        ...this.show(row),
-        route: String(row.route),
-        unread: row.unread,
-        until: row.last_in ? Number(row.last_in) + openWindow : 0,
-      })),
+      items: rows.slice(0, limit).map((row) => {
+        const key = String(row.route);
+        const data = row.history
+          ? this.directory(customer, key, String(row.thread))
+          : undefined;
+        return {
+          ...this.show(row),
+          ...(data && { label: data.label, history: true }),
+          ...(!row.id && {
+            id: null,
+            historyOnly: true,
+            text: "Historial de Meta",
+          }),
+          route: key,
+          unread: Number(row.unread),
+          until: row.last_in ? Number(row.last_in) + openWindow : 0,
+        };
+      }),
     };
+  }
+  message(
+    customer: string,
+    route: string,
+    thread: string,
+    messageId: string,
+    history = false,
+  ) {
+    this.requireRoute(customer, route);
+    const row = this.store.db
+      .prepare(
+        "SELECT * FROM meta_messages WHERE customer=? AND route=? AND thread=? AND id=? AND stamp>? AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))",
+      )
+      .get(customer, route, thread, messageId, Date.now() - expiry, +history);
+    if (!row) throw unavailable();
+    return this.show(row);
   }
   conversation(
     customer: string,
@@ -435,21 +763,88 @@ export class MetaInbox {
     thread: string,
     offset: number,
     limit = 100,
+    history = false,
+    browser = false,
   ) {
     this.requireRoute(customer, route);
     const rows = this.store.db
       .prepare(
-        `SELECT * FROM meta_messages WHERE customer=? AND route=? AND thread=? AND stamp>?
-      ORDER BY stamp DESC,rowid DESC LIMIT ? OFFSET ?`,
+        "SELECT * FROM meta_messages WHERE customer=? AND route=? AND thread=? AND stamp>? AND (?=1 OR id NOT IN (SELECT id FROM meta_imports)) ORDER BY stamp DESC,rowid DESC LIMIT ? OFFSET ?",
       )
-      .all(customer, route, thread, Date.now() - expiry, limit + 1, offset);
+      .all(
+        customer,
+        route,
+        thread,
+        Date.now() - expiry,
+        +history,
+        limit + 1,
+        offset,
+      );
     return {
       more: rows.length > limit,
       items: rows
         .slice(0, limit)
-        .map((r) => this.show(r))
+        .map((r) => this.show(r, browser))
         .reverse(),
     };
+  }
+  candidates(
+    customer: string,
+    routes: string[],
+    thread: string | undefined,
+    before: number,
+    fromMe: boolean | undefined,
+    history: boolean,
+    position: { at: number; row: number } | undefined,
+    limit: number,
+  ) {
+    for (const route of routes) this.requireRoute(customer, route);
+    if (!routes.length) return [];
+    const rows = this.store.db
+      .prepare(
+        `SELECT rowid AS rid,* FROM meta_messages WHERE customer=? AND route IN (SELECT value FROM json_each(?))
+      AND stamp>? AND stamp<? AND (?='' OR thread=?) AND (?=-1 OR outgoing=?) AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
+      AND (stamp,rowid)<(?,?) ORDER BY stamp DESC,rowid DESC LIMIT ?`,
+      )
+      .all(
+        customer,
+        JSON.stringify(routes),
+        Date.now() - expiry,
+        before,
+        thread ?? "",
+        thread ?? "",
+        fromMe === undefined ? -1 : +fromMe,
+        +(fromMe ?? false),
+        +history,
+        position?.at ?? before,
+        position?.row ?? 0,
+        limit,
+      );
+    return rows.map((row) => ({
+      rid: Number(row.rid),
+      at: Number(row.stamp),
+      route: String(row.route),
+      read: () => this.show(row),
+    }));
+  }
+  attachment(
+    customer: string,
+    route: string,
+    thread: string,
+    messageId: string,
+    index: number,
+    history = false,
+  ) {
+    this.requireRoute(customer, route);
+    const row = this.store.db
+      .prepare(
+        "SELECT 1 FROM meta_messages WHERE id=? AND customer=? AND route=? AND thread=? AND stamp>? AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))",
+      )
+      .get(messageId, customer, route, thread, Date.now() - expiry, +history);
+    const body = row && this.store.get<Body>("meta-body", route, messageId);
+    const attachment = body?.attachments?.[index];
+    if (!attachment) throw unavailable();
+    return { attachment, remoteId: body?.remoteId };
   }
   seen(customer: string, route: string, thread: string, until: number) {
     this.requireRoute(customer, route);
@@ -512,34 +907,109 @@ export class MetaInbox {
     thread: string,
     requestId: string,
     text: string,
+    options: {
+      media?: ParsedMedia;
+      history?: boolean;
+      verify?: () => void;
+    } = {},
   ) {
     const bound = this.requireRoute(customer, route);
     const a = this.store.get<Asset>("meta-channel", customer, bound.key);
-    if (!a || a.expires <= Date.now())
-      throw new Error("Vuelve a conectar el canal para responder.");
+    const kind =
+      a && assetRoutes(a).find((c) => routeKey(c.kind, c.id) === route)?.kind;
+    if (!a || !kind) throw unavailable();
+    const file = options.media;
+    if (file) {
+      if (
+        kind === "instagram" &&
+        file.kind === "document" &&
+        file.mimeType !== "application/pdf"
+      )
+        throw new Error(
+          "Instagram solo admite PDF como documento. No se envió el archivo.",
+        );
+      if (text && (kind !== "whatsapp" || file.kind === "audio"))
+        throw new Error(
+          "Este canal no admite texto junto al adjunto. Envía el archivo sin descripción.",
+        );
+    }
+    const fingerprint = file
+      ? hash(
+          JSON.stringify([
+            file.kind,
+            file.fileName,
+            file.mimeType,
+            file.bytes.toString("base64"),
+            text,
+          ]),
+        )
+      : undefined;
     const { db } = this.store,
       { key, row: prior } = this.previousRequest(customer, requestId);
     if (prior) {
+      const previous = this.store.get<Body>(
+        "meta-body",
+        route,
+        key === prior.id ? key : String(prior.id),
+      );
       if (
         prior.route !== route ||
         prior.thread !== thread ||
-        this.show(prior).text !== text
+        !previous ||
+        previous.fingerprint !== fingerprint ||
+        (!file && previous.text !== text)
       )
         throw new Error("Este envío ya se utilizó con otro mensaje.");
       return this.show(prior);
     }
+    const offline = this.offline?.(customer, route);
+    if (a.expires <= Date.now() || offline)
+      throw metaOffline(a.expires <= Date.now() || offline === "relink");
     const last = db
       .prepare(
-        `SELECT id,stamp FROM meta_messages WHERE customer=? AND route=? AND thread=? AND outgoing=0 ORDER BY stamp DESC LIMIT 1`,
+        "SELECT id,stamp FROM meta_messages WHERE customer=? AND route=? AND thread=? AND outgoing=0 AND (?=1 OR id NOT IN (SELECT id FROM meta_imports)) ORDER BY stamp DESC LIMIT 1",
       )
-      .get(customer, route, thread);
-    if (!last) throw unavailable();
-    if (Number(last.stamp) + openWindow <= Date.now())
+      .get(customer, route, thread, Number(!!options.history));
+    const entry = options.history
+      ? this.directory(customer, route, thread)
+      : undefined;
+    const historical = entry
+      ? db
+          .prepare(
+            "SELECT last_in FROM meta_catalog WHERE customer=? AND route=? AND thread=? AND expires>?",
+          )
+          .get(customer, route, thread, Date.now())
+      : undefined;
+    const stamp = Math.max(
+      Number(last?.stamp ?? 0),
+      Number(historical?.last_in ?? 0),
+    );
+    if (!stamp) throw unavailable();
+    if (stamp + openWindow <= Date.now())
       throw new Error(
         "La ventana de respuesta terminó. Espera otro mensaje de esta persona.",
       );
-    const inbound = this.store.get<Body>("meta-body", route, String(last.id));
-    if (!inbound) throw unavailable();
+    const inbound = last
+      ? this.store.get<Body>("meta-body", route, String(last.id))
+      : entry;
+    if (!inbound || hash(route + ":" + inbound.peer) !== thread)
+      throw unavailable();
+    const output: Body = {
+      peer: inbound.peer,
+      label: inbound.label,
+      text: text || (file ? mediaLabel(file.kind) : ""),
+      fingerprint,
+      ...(file && {
+        attachments: [
+          {
+            kind: file.kind,
+            mimeType: file.mimeType,
+            fileName: file.fileName,
+            size: file.bytes.length,
+          },
+        ],
+      }),
+    };
     const now = Date.now();
     this.store.transaction(() => {
       // Reserve exactly once, after deduplication and the reply window checks.
@@ -547,20 +1017,52 @@ export class MetaInbox {
       db.prepare(
         "INSERT INTO meta_messages VALUES(?,?,?,?,?,1,NULL,'sending',1)",
       ).run(key, customer, route, thread, now);
-      this.store.put(
-        "meta-body",
-        route,
-        key,
-        { ...inbound, text },
-        now + expiry,
-      );
+      this.store.put("meta-body", route, key, output, now + expiry);
     });
-    let remote = "";
+    let remote = "",
+      submitted = false;
     try {
-      remote = await graph.reply(a, inbound.peer, text, key);
+      if (file) {
+        const uploaded = await graph.upload(a, kind, file);
+        // Approval, installation and reply window must still be current after upload.
+        options.verify?.();
+        const current = this.requireRoute(customer, route);
+        const latest = this.store.get<Asset>(
+          "meta-channel",
+          customer,
+          bound.key,
+        );
+        if (
+          current.key !== bound.key ||
+          current.since !== bound.since ||
+          current.generation !== bound.generation ||
+          latest?.token !== a.token ||
+          latest.expires <= Date.now() ||
+          this.offline?.(customer, route) ||
+          stamp + openWindow <= Date.now() ||
+          (last && !this.store.get("meta-body", route, String(last.id))) ||
+          (!last && !this.directory(customer, route, thread))
+        )
+          throw unavailable();
+        if (kind === "whatsapp") output.attachments![0]!.cloudId = uploaded;
+        submitted = true;
+        remote = await graph.replyMedia(
+          a,
+          inbound.peer,
+          key,
+          file,
+          uploaded,
+          text,
+        );
+      } else {
+        submitted = true;
+        remote = await graph.reply(a, inbound.peer, text, key);
+      }
     } catch (e) {
       const status =
-        e instanceof GraphError && !e.uncertain ? "failed" : "uncertain";
+        !submitted || (e instanceof GraphError && !e.uncertain)
+          ? "failed"
+          : "uncertain";
       db.prepare(
         "UPDATE meta_messages SET status=? WHERE id=? AND status='sending'",
       ).run(status, key);
@@ -569,9 +1071,49 @@ export class MetaInbox {
         status === "failed" ? "DeliveryRejected" : "DeliveryUnknown",
         e,
       );
+      this.track?.({
+        event: file ? "media" : "message",
+        channel: kind,
+        source: options.verify ? "agent" : "web",
+        outcome: status === "failed" ? "rejected" : "uncertain",
+        reason:
+          submitted && status === "uncertain" ? "unknown_delivery" : "provider",
+      });
+      if (
+        e instanceof GraphError &&
+        e.code === 190 &&
+        this.store.get<Asset>("meta-channel", customer, bound.key)?.token ===
+          a.token
+      )
+        this.onExpired?.(customer, bound.key);
+      if (!submitted)
+        throw new Error(
+          "No se envió el adjunto. Comprueba el acceso al canal, el formato y la ventana de respuesta. Consulta meta_message_status con el requestId antes de volver a intentarlo.",
+        );
       if (e instanceof GraphError && status === "failed") throw e;
     }
-    if (remote) {
+    if (
+      remote &&
+      db
+        .prepare(
+          "SELECT 1 FROM meta_messages WHERE id=? AND customer=? AND route=?",
+        )
+        .get(key, customer, route)
+    ) {
+      this.store.put(
+        "meta-body",
+        route,
+        key,
+        { ...output, remoteId: remote },
+        now + expiry,
+      );
+      this.track?.({
+        event: file ? "media" : "message",
+        channel: kind,
+        source: options.verify ? "agent" : "web",
+        outcome: "accepted",
+        ...(file && { bytes: file.bytes.length, media: file.kind }),
+      });
       const receipt = this.store.get<Status>(
         "meta-receipt",
         route,

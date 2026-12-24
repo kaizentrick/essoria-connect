@@ -64,10 +64,11 @@ const signed = (actor = "42424", at = Date.now()) => {
   ).toString("base64url");
   return digest(data).toString("base64url") + "." + data;
 };
-async function fixture(t, more = {}, historyRead) {
+async function fixture(t, more = {}, historyRead, diagnostics) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-official-"));
   initialize(dir);
   const calls = [];
+  let intercept;
   let fault = "",
     replyCount = 0,
     templateCount = 0;
@@ -88,7 +89,12 @@ async function fixture(t, more = {}, historyRead) {
     whatsappConfigId: "88822",
     existingConfigId: "88833",
     ...more,
-    transport: async (url, { method, headers, body }) => {
+    transport: async (url, init) => {
+      if (intercept) {
+        const response = await intercept(url, init);
+        if (response) return response;
+      }
+      const { method, headers, body } = init;
       const path = url.pathname.replace("/v27.0/", "");
       const bearer = headers.get("Authorization");
       calls.push({ path, method, body, bearer });
@@ -195,6 +201,7 @@ async function fixture(t, more = {}, historyRead) {
   const service = new Service(config, fakeDriver().factory, {
     signupOpen: true,
     commercialReady: false,
+    diagnostics,
     meta,
   });
   await service.start();
@@ -274,6 +281,9 @@ async function fixture(t, more = {}, historyRead) {
     (await (await api("threads?route=" + route)).json()).items;
   return {
     calls,
+    intercept: (handler) => {
+      intercept = handler;
+    },
     call,
     api,
     view,

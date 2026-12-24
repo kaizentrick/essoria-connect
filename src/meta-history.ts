@@ -1,3 +1,10 @@
+import { hash } from "./store.js";
+import {
+  socialMedia,
+  summarizeAttachment,
+  mediaLabel,
+  type Attachment,
+} from "./media.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Principal } from "./access.js";
@@ -9,7 +16,7 @@ import {
 } from "./meta-graph.js";
 import type { MetaInbox } from "./meta-inbox.js";
 
-type Context = {
+export type HistoryContext = {
   customer: string;
   grant: string;
   channel: string;
@@ -21,6 +28,7 @@ type Context = {
 };
 type Ref =
   | { type: "thread"; peer: string; conversation: string }
+  | { type: "media"; thread: string; attachments: Attachment[] }
   | { type: "cursor"; thread?: string; after: string };
 type Entry = {
   grant: string;
@@ -39,11 +47,59 @@ const conversation = z.object({
   updated_time: z.string().nullish(),
 });
 const message = z.object({
+  id: z.string().min(1).max(512).optional(),
+  attachments: z.unknown().optional(),
   created_time: z.string(),
   from: z.object({ id: graphId }),
   to: z.object({ data: z.array(z.object({ id: graphId })).length(1) }),
   message: z.string().nullish(),
 });
+type Context = HistoryContext;
+export function verifiedThread(value: unknown, self: string) {
+  const row = conversation.safeParse(value);
+  if (!row.success || !row.data.participants.data.some((m) => m.id === self))
+    return;
+  const peer = row.data.participants.data.find((m) => m.id !== self);
+  if (!peer) return;
+  const stamp = Date.parse(row.data.updated_time ?? "");
+  return {
+    conversation: row.data.id,
+    peer: peer.id,
+    label: (peer.name?.trim() || peer.username?.trim() || "Contacto").slice(
+      0,
+      128,
+    ),
+    stamp: Number.isFinite(stamp) && stamp <= Date.now() + 60000 ? stamp : 0,
+  };
+}
+export function verifiedMessage(value: unknown, self: string, peer: string) {
+  const row = message.safeParse(value);
+  if (!row.success) return;
+  const data = row.data,
+    at = Date.parse(data.created_time),
+    outgoing = data.from.id === self;
+  if (
+    !Number.isFinite(at) ||
+    at > Date.now() + 60000 ||
+    (!outgoing && data.from.id !== peer) ||
+    data.to.data[0]!.id !== (outgoing ? peer : self)
+  )
+    return;
+  const text = data.message?.trim(),
+    attachments = socialMedia(data.attachments);
+  return {
+    mid: data.id,
+    at,
+    outgoing,
+    attachments,
+    text:
+      text?.slice(0, 6000) ||
+      (attachments.length
+        ? mediaLabel(attachments[0]!.kind)
+        : "Mensaje sin texto disponible."),
+    incomplete: (!text && !attachments.length) || (text?.length ?? 0) > 6000,
+  };
+}
 const stale = () =>
   new Error(
     "Referencia de historial no disponible. Vuelve a listar las conversaciones de este canal.",
@@ -101,13 +157,65 @@ export class MetaHistory {
       throw stale();
     return entry.ref;
   }
-  async read(
+  reference(ctx: Context, thread: string) {
+    const entry = this.inbox.directory(ctx.customer, ctx.route, thread);
+    if (!entry) throw stale();
+    return this.add(ctx, {
+      type: "thread",
+      conversation: entry.conversation,
+      peer: entry.peer,
+    });
+  }
+  agentReference(p: Principal, channel: string, thread: string) {
+    return this.reference(this.resolve(p, channel), thread);
+  }
+  matches(ctx: Context, historyThread: string, thread: string) {
+    const parent = this.get(ctx, historyThread);
+    return (
+      parent.type === "thread" && hash(ctx.route + ":" + parent.peer) === thread
+    );
+  }
+  attachment(
+    ctx: Context,
+    historyThread: string,
+    messageId: string,
+    index: number,
+  ) {
+    const parent = this.get(ctx, historyThread),
+      item = this.get(ctx, messageId);
+    if (
+      parent.type !== "thread" ||
+      item.type !== "media" ||
+      item.thread !== historyThread ||
+      !item.attachments[index]
+    )
+      throw stale();
+    return item.attachments[index]!;
+  }
+  agentAttachment(
     p: Principal,
     channel: string,
+    historyThread: string,
+    messageId: string,
+    index: number,
+  ) {
+    return this.attachment(
+      this.resolve(p, channel),
+      historyThread,
+      messageId,
+      index,
+    );
+  }
+  read(p: Principal, channel: string, cursor?: string, historyThread?: string) {
+    return this.readWith(() => this.resolve(p, channel), cursor, historyThread);
+  }
+  async readWith(
+    resolve: () => Context,
     cursor?: string,
     historyThread?: string,
   ) {
-    const ctx = this.resolve(p, channel);
+    const ctx = resolve(),
+      channel = ctx.channel;
     const ref = historyThread ? this.get(ctx, historyThread) : undefined;
     const page = cursor ? this.get(ctx, cursor) : undefined;
     if (
@@ -123,8 +231,9 @@ export class MetaHistory {
       ref?.conversation,
     );
     // An authorization, subscription or provider link can change during a GET.
-    const current = this.resolve(p, channel);
+    const current = resolve();
     if (
+      current.channel !== ctx.channel ||
       current.grant !== ctx.grant ||
       current.customer !== ctx.customer ||
       current.asset.token !== ctx.asset.token ||
@@ -146,38 +255,25 @@ export class MetaHistory {
     let incomplete = result.incomplete;
     if (!ref) {
       const items = result.data.flatMap((value) => {
-        const row = conversation.safeParse(value);
-        if (
-          !row.success ||
-          !row.data.participants.data.some((m) => m.id === self)
-        ) {
-          incomplete = true;
-          return [];
-        }
-        const peer = row.data.participants.data.find((m) => m.id !== self);
-        if (!peer) {
+        const entry = verifiedThread(value, self);
+        if (!entry) {
           incomplete = true;
           return [];
         }
         const { thread, until } = this.inbox.synchronizedThread(
           ctx.customer,
           ctx.route,
-          peer.id,
+          entry.peer,
         );
-        const updatedAt = Date.parse(row.data.updated_time ?? "");
         return [
           {
             historyThread: this.add(ctx, {
               type: "thread",
-              conversation: row.data.id,
-              peer: peer.id,
+              conversation: entry.conversation,
+              peer: entry.peer,
             }),
-            label: (
-              peer.name?.trim() ||
-              peer.username?.trim() ||
-              "Contacto"
-            ).slice(0, 128),
-            updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
+            label: entry.label,
+            updatedAt: entry.stamp || null,
             thread,
             until,
             canReply: current.canReply && until > Date.now(),
@@ -195,29 +291,31 @@ export class MetaHistory {
     // returns a next page and a usable cursor for this conversation.
     const items = result.data
       .flatMap((value) => {
-        const row = message.safeParse(value);
-        if (!row.success) {
+        const row = verifiedMessage(value, self, ref.peer);
+        if (!row) {
           incomplete = true;
           return [];
         }
-        const { data } = row;
-        const at = Date.parse(data.created_time);
-        const outgoing = data.from.id === self;
-        if (
-          !Number.isFinite(at) ||
-          (!outgoing && data.from.id !== ref.peer) ||
-          data.to.data[0]!.id !== (outgoing ? ref.peer : self)
-        ) {
-          incomplete = true;
-          return [];
-        }
-        const text = data.message?.trim();
-        if (!text || text.length > 6000) incomplete = true;
+        if (row.incomplete) incomplete = true;
+        const { mid, at, text, outgoing, attachments } = row;
         return [
           {
-            outgoing,
+            id: hash(
+              ctx.route +
+                (outgoing ? ":sync:" : ":in:") +
+                (mid ?? hash(at + ":" + text)),
+            ),
             at,
-            text: text?.slice(0, 6000) || "Mensaje sin texto disponible.",
+            text,
+            outgoing,
+            ...(attachments.length && {
+              messageId: this.add(ctx, {
+                type: "media",
+                thread: historyThread!,
+                attachments,
+              }),
+              attachments: attachments.map(summarizeAttachment),
+            }),
           },
         ];
       })

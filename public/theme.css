@@ -1,0 +1,280 @@
+/* The same controls and the same preference on the site, consent and app. */
+/* Default to a neutral light canvas if local settings are unavailable. */
+html:not([data-theme="dark"]) {
+  --canvas: #fff;
+  --strong: #171925;
+  --subtle: #505568;
+  --stroke: #dfe2ed;
+  --border: #bbc0d6;
+  --glow: #dbe0ff;
+  --selected: #eceeff;
+  --accent: #464dbb;
+  --action: #222435;
+  --action-hover: #3b408c;
+  --tinted-action: #464dbb;
+  --layer: #f2f3fb;
+  --haze: #a5afff45;
+  --glint: #727bd73d;
+  --shade: #151621;
+  --glass: #fffffff0;
+  --muted: #f3f4fa;
+  --paper: #f6f7fb;
+  --soft-shadow: 0 2px 10px -5px #27275216;
+  accent-color: var(--accent);
+}
+html:not([data-theme="dark"]) .hero h1 span {
+  background-image: linear-gradient(108deg, #4d56c7, #6542bd);
+}
+html:not([data-theme="dark"]) .rail {
+  background: #f6f7fb;
+}
+html:not([data-theme="dark"]) .plan {
+  --accent: #bdc6ff;
+  background:
+    radial-gradient(ellipse at top left, #383b64, transparent 77%), #141520;
+}
+html:not([data-theme="dark"]) .plan .amount {
+  color: #d6d9ef;
+}
+html:not([data-theme="dark"]) .mc-out {
+  background: #eff0ff;
+}
+html:not([data-theme="dark"]) .mc-pending {
+  background: linear-gradient(110deg, #f3f4ff, #fff);
+}
+html:not([data-theme="dark"]) .compact.secondary:hover {
+  background: #efefff;
+}
+html:not([data-theme="dark"]) .wa-status[data-state="open"] {
+  color: #474ea9;
+}
+html:not([data-theme="dark"]) .plan-state {
+  color: #464da8;
+}
+html:not([data-theme="dark"]) img[src$="essoria-light.svg"] {
+  content: url("/assets/brand/essoria/v2/essoria-day.svg");
+}
+html:not([data-theme="dark"]) img[src$="mark-light.svg"] {
+  content: url("/assets/brand/essoria/v2/mark-day.svg");
+}
+html:not([data-theme="dark"]) img[src$="mark-dark.svg"] {
+  content: url("/assets/brand/essoria/v2/mark-night.svg");
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #101116;
+  --panel: #1a1b23;
+  --layer: #262835;
+  --stroke: #363945;
+  --border: #63687b;
+  --strong: #f3f4fb;
+  --subtle: #b9becf;
+  --glow: #394170;
+  --selected: #2b3157;
+  --accent: #b1beff;
+  --action: #5259ca;
+  --action-hover: #464bb0;
+  --tinted-action: #5059bf;
+  --danger-ink: #ffadb2;
+  --danger-button: #b43b50;
+  --danger-hover: #9a3348;
+  --danger-line: #804150;
+  --danger-fill: #41232f;
+  --warning-ink: #ffcf8a;
+  --warning-fill: #362b23;
+  --warning-line: #79512e;
+  --glass: #181922ed;
+  --glint: #a5acff4a;
+  --haze: #555fed36;
+  --shade: #242948;
+  --muted: var(--layer);
+  --soft-shadow: 0 1px 3px #0002, 0 6px 20px -10px #0005;
+  background-color: var(--canvas);
+  accent-color: var(--accent);
+}
+[data-theme="dark"] .rail {
+  background: #15161d;
+}
+[data-theme="dark"] .rail nav a[aria-current] {
+  background: var(--selected);
+}
+html .core img {
+  filter: hue-rotate(80deg) saturate(0.82);
+}
+[data-theme="dark"] .agent-tile {
+  background: #f5f6fc;
+}
+[data-theme="dark"] .hero h1 span {
+  background-image: linear-gradient(112deg, #aebeff, #c2a4ff);
+}
+[data-theme="dark"] #read-receipts {
+  background: #666b7f;
+}
+[data-theme="dark"] #read-receipts:checked {
+  background: #616bdd;
+}
+[data-theme="dark"] .plan {
+  background:
+    radial-gradient(ellipse at top left, #353d72, transparent 80%), #1b1d30;
+}
+[data-theme="dark"] .plan .primary {
+  color: #121427;
+}
+[data-theme="dark"] img[src$="essoria-light.svg"] {
+  content: url("/assets/brand/essoria/v2/essoria-night.svg");
+}
+[data-theme="dark"] img:is([src$="mark-light.svg"], [src$="mark-dark.svg"]) {
+  content: url("/assets/brand/essoria/v2/mark-night.svg");
+}
+button.theme-control {
+  cursor: pointer;
+  display: inline-grid;
+  vertical-align: middle;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line, var(--rule, #dfe7e8));
+  border-radius: 50%;
+  background: var(--panel, #fff);
+  color: var(--ink);
+  box-shadow: none;
+  line-height: 1;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
+}
+button.theme-control:hover {
+  background: var(--layer, #f2f6f6);
+  color: var(--brand-ink);
+  transform: none;
+  box-shadow: none;
+}
+button.theme-control:focus-visible {
+  outline: 3px solid var(--brand-ink);
+  outline-offset: 3px;
+}
+button.theme-control svg {
+  display: block;
+}
+html:not([data-theme="dark"]) .theme-sun,
+[data-theme="dark"] .theme-moon {
+  display: none;
+}
+.theme-row,
+.rail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rail-top .home-link {
+  margin: 0 0 0 10px;
+  min-width: 0;
+}
+.rail-top .brand {
+  max-width: 100%;
+}
+.consent-screen {
+  position: relative;
+}
+.consent-screen button.theme-control {
+  position: absolute;
+  top: 20px;
+  right: 0;
+}
+main > header button.theme-control {
+  margin-left: auto;
+}
+.nav-actions .theme-control {
+  margin-right: -4px;
+}
+@media (min-width: 971px) and (max-width: 1180px) {
+  .nav-wrap .nav-actions,
+  .nav-wrap .navigation {
+    gap: 14px;
+  }
+}
+@media (max-width: 860px) {
+  .rail-top .home-link {
+    margin: 0;
+  }
+}
+@media (max-width: 650px) {
+  .nav-wrap .nav-actions {
+    gap: 10px;
+  }
+  .nav-actions .theme-control {
+    margin: 0;
+  }
+}
+@media (max-width: 460px) {
+  .nav-wrap .brand {
+    width: 104px;
+  }
+  .nav-wrap .nav-actions {
+    gap: 8px;
+  }
+  .nav-wrap .nav-actions .compact {
+    padding-inline: 10px;
+  }
+  .nav-wrap .nav-actions .compact svg {
+    display: none;
+  }
+  .nav-wrap .nav-mobile summary {
+    width: 34px;
+  }
+  .rail-top .brand {
+    width: 108px;
+  }
+  .rail-top {
+    gap: 8px;
+  }
+}
+@media (max-width: 380px) {
+  .nav-wrap .brand {
+    width: 89px;
+  }
+  .nav-wrap .nav-actions .compact {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .topbar .nav-wrap {
+    gap: 5px;
+    width: calc(100% - 24px);
+  }
+}
+@media (max-width: 355px) {
+  .nav-wrap .nav-actions .compact {
+    display: none;
+  }
+  .rail-top .brand {
+    width: 92px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button.theme-control {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  button.theme-control {
+    border-color: ButtonText;
+  }
+}
+
+[data-theme="dark"] img[src*="/platforms/marks/"] {
+  filter: brightness(0) invert(1);
+}
+[data-theme="dark"] .agent-tile img[src*="/platforms/marks/"] {
+  filter: none;
+}
+@media (min-width: 541px) {
+  #avisos #appearance {
+    width: auto;
+    min-width: 226px;
+  }
+}

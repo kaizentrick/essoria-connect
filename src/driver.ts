@@ -8,15 +8,37 @@ import makeWASocket, {
   type WAMessage,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
+import { createRequire } from "node:module";
+import { inspect } from "node:util";
 import { randomInt } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+
+// libsignal 6 logs SessionEntry objects directly via console, bypassing
+// Baileys' logger. Redact inspection only, leaving serialization untouched.
+const requireBaileys = createRequire(
+  import.meta.resolve("@whiskeysockets/baileys"),
+);
+const { SessionRecord } = requireBaileys("libsignal");
+const entryPrototype = Object.getPrototypeOf(SessionRecord.createEntry());
+if (entryPrototype === Object.prototype)
+  throw new Error("Unsupported session format");
+Object.defineProperty(entryPrototype, inspect.custom, {
+  value: () => "[WhatsApp session]",
+  configurable: true,
+});
 
 export type EventBatch = Record<string, any>;
 export interface SocketPort {
   user(): { id: string; name?: string } | undefined;
   close(): Promise<void>;
   logout(): Promise<void>;
+  typing?(jid: string): Promise<() => Promise<void>>;
   send(jid: string, content: any, messageId: string): Promise<any>;
+  history?(
+    count: number,
+    oldest: WAMessage["key"],
+    timestamp: number,
+  ): Promise<unknown>;
   readMessages(keys: NonNullable<WAMessage["key"]>[]): Promise<void>;
   check(numbers: string[]): Promise<any[]>;
   groups(): Promise<Record<string, any>>;
@@ -67,18 +89,20 @@ export const baileysDriver: DriverFactory = async (options) => {
     async logout() {
       await sock.logout();
     },
+    history: (count, oldest, timestamp) =>
+      sock.fetchMessageHistory(count, oldest, timestamp),
     readMessages: (keys) => sock.readMessages(keys),
-    async send(jid, content, messageId) {
+    async typing(jid) {
       try {
         await sock.sendPresenceUpdate("composing", jid);
         await delay(randomInt(900, 2301));
       } catch {}
-      try {
-        return await sock.sendMessage(jid, content, { messageId });
-      } finally {
+      return async () => {
         await sock.sendPresenceUpdate("paused", jid).catch(() => {});
-      }
+      };
     },
+    send: (jid, content, messageId) =>
+      sock.sendMessage(jid, content, { messageId }),
     check: async (numbers) => (await sock.onWhatsApp(...numbers)) ?? [],
     groups: () => sock.groupFetchAllParticipating(),
     group: (jid) => sock.groupMetadata(jid),

@@ -413,3 +413,370 @@ test("discovery queries only the authorized subset, including an empty or duplic
     }
   }
 });
+
+test("the runtime masks dependency session objects without changing serialization", async () => {
+  const { createRequire } = await import("node:module");
+  const { format } = await import("node:util");
+  const { SessionRecord } = createRequire(
+    import.meta.resolve("@whiskeysockets/baileys"),
+  )("libsignal");
+  const entry = SessionRecord.createEntry();
+  entry.testOnly = "secret-sentinel";
+  assert.match(format("Closing session:", entry), /WhatsApp session/);
+  assert.doesNotMatch(format("Closing session:", entry), /secret-sentinel/);
+  assert.match(JSON.stringify(entry), /secret-sentinel/);
+});
+test("history batches reconcile names and pending mappings without manufacturing completion or a read event", async (t) => {
+  const f = fixture(t),
+    one = await connected(f),
+    other = await connected(f, "B", "15550000008");
+  const { account, socket } = one,
+    id = account.id,
+    phone = "15550000002@s.whatsapp.net",
+    lid = "900001@lid";
+  const requests = [],
+    notes = [];
+  f.sessions.onIncoming = (...args) => notes.push(args);
+  socket.socket.history = async (...args) => requests.push(args);
+  await socket.emit({
+    "messaging-history.set": {
+      chats: [
+        {
+          id: phone,
+          unreadCount: 7,
+          messages: [{ message: message("older", phone) }],
+        },
+      ],
+      isLatest: true,
+      progress: 72,
+    },
+  });
+  await socket.emit({
+    "messaging-history.set": {
+      contacts: [{ id: phone, name: "Tienda %Norte" }],
+      lidPnMappings: [{ lid, pn: phone }],
+    },
+    "chats.update": [{ id: lid }],
+  });
+  const result = f.store.chats(id, 5, 0, "%norte", true);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].jid, lid);
+  assert.equal(result[0].name, "Tienda %Norte");
+  assert.equal(result[0].unread, 7);
+  assert.equal(f.store.chats(id, 5, 0, "5550000002").length, 1);
+  assert.equal(f.store.chats(other.account.id, 5, 0, "Tienda").length, 0);
+  assert.equal(f.sessions.historySummary(id).messages, 1);
+  assert.equal(f.sessions.historySummary(id).status, "partial");
+  const requested = await f.sessions.requestHistory(id, lid, 35);
+  assert.equal(requested.requested, true);
+  assert.deepEqual(requests, [[35, message("older", phone).key, 1000000]]);
+  await assert.rejects(f.sessions.requestHistory(id, phone, 35), /reciente/);
+  assert.equal(notes.length, 0);
+  await socket.emit({
+    "messaging-history.set": {
+      isLatest: false,
+      progress: 100,
+      messages: [message("older", phone), message("new", lid)],
+    },
+  });
+  assert.equal(f.sessions.historySummary(id).messages, 2);
+  assert.equal(f.sessions.historySummary(id).status, "latest_batch_received");
+});
+test("connection errors distinguish offline preflight from unknown delivery and keep a safe retry id", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    calls = [];
+  f.sessions.onConnection = (...args) => calls.push(args);
+  f.tools.origin = "https://essoria.example";
+  const a = {
+    account: account.id,
+    to: "15550000002",
+    text: "example",
+    requestId: "same-offline-send-1",
+  };
+  const act = () =>
+    f.tools.execute("whatsapp_message_send", a, f.access.owner());
+  const close = (s, statusCode) =>
+    s.emit({
+      "connection.update": {
+        connection: "close",
+        lastDisconnect: { error: { output: { statusCode } } },
+      },
+    });
+  await socket.emit({ "creds.update": { me: { id: socket.self } } });
+  await close(socket, 408);
+  assert.equal(calls.at(-1)[1], "interrupted");
+  const error = await act();
+  assert.ok(error.isError);
+  const info = JSON.parse(error.content[0].text);
+  assert.equal(info.sent, false);
+  assert.equal(info.code, "RECONNECTING");
+  assert.equal(f.store.get("outbox", a.account, a.requestId), undefined);
+  assert.equal(socket.sends.length, 0);
+  await f.sessions.start(a.account);
+  const live = f.fake.sockets.at(-1);
+  live.self = socket.self;
+  await live.emit({ "connection.update": { connection: "open" } });
+  assert.equal(calls.at(-1)[1], "connected");
+  assert.equal(JSON.parse((await act()).content[0].text).status, "accepted");
+  await close(live, 401);
+  assert.equal(calls.at(-1)[1], "relink");
+  const retry = await act();
+  assert.equal(JSON.parse(retry.content[0].text).status, "accepted");
+  const next = await f.tools.execute(
+    "whatsapp_message_send",
+    { ...a, requestId: "other-offline-send-2" },
+    f.access.owner(),
+  );
+  assert.equal(JSON.parse(next.content[0].text).code, "RELINK_REQUIRED");
+  assert.equal(live.sends.length, 1);
+});
+
+test("compact search scopes, pages equal timestamps, normalizes accents and numbers and never marks seen", async (t) => {
+  const f = fixture(t),
+    a = await connected(f),
+    b = await connected(f, "B", "15550000007"),
+    id = a.account.id,
+    chat = "15550000003@s.whatsapp.net";
+  const p = f.access.identify(f.access.issue(id, ["read"]).token);
+  const read = async (args) => {
+    const r = await f.tools.execute("essoria_search", args, p);
+    assert.ok(!r.isError, r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  f.store.put("preferences", id, "read-receipts", true);
+  f.store.saveContact(id, chat, "José Pérez");
+  f.store.saveChat(id, chat, null, 0, 4);
+  for (let n = 0; n < 15; n++)
+    f.sessions.ingest(
+      id,
+      message(
+        "id" + n,
+        chat,
+        false,
+        "Antes " + "abc ".repeat(200) + "Órdenes pendientes de entregar",
+      ),
+    );
+  f.sessions.ingest(
+    b.account.id,
+    message("other", chat, false, "Órdenes privadas de entregar"),
+  );
+  assert.equal(
+    (await read({ target: "contacts", query: "Jose Perez" })).items[0].name,
+    "José Pérez",
+  );
+  assert.equal(
+    (
+      await read({
+        target: "chats",
+        query: "+1 (555) 000-0003",
+        unreadOnly: true,
+      })
+    ).items.length,
+    1,
+  );
+  assert.deepEqual(
+    (await read({ target: "accounts" })).items.map((o) => o.account),
+    [id],
+  );
+  const args = { target: "messages", query: "orden entreg", limit: 7 };
+  const first = await read(args);
+  assert.equal(first.sources.length, 1);
+  assert.equal(first.sources[0].account, id);
+  assert.equal(first.sources[0].chat, chat);
+  assert.equal(first.items.length, 7);
+  assert.ok(
+    first.items.every(
+      (x) => x.text.includes("Órdenes") && x.text.length < 100 && x.via === 0,
+    ),
+  );
+  const next = await read({ ...args, cursor: first.nextCursor });
+  const third = await read({ ...args, cursor: next.nextCursor });
+  assert.equal(third.nextCursor, undefined);
+  assert.equal(
+    new Set([...first.items, ...next.items, ...third.items].map((x) => x.id))
+      .size,
+    15,
+  );
+  assert.ok(
+    (
+      await f.tools.execute(
+        "essoria_search",
+        { ...args, cursor: first.nextCursor },
+        f.access.owner(),
+      )
+    ).isError,
+  );
+  assert.ok(
+    (
+      await f.tools.execute(
+        "essoria_search",
+        { ...args, source: b.account.id },
+        p,
+      )
+    ).isError,
+  );
+  assert.deepEqual((await read({ ...args, query: "privadas" })).items, []);
+  assert.deepEqual((await read({ ...args, query: "%" })).items, []);
+  assert.equal(a.socket.reads.length, 0);
+  f.sessions.ingest(id, message("id0", chat, false, "Cotización"));
+  assert.equal((await read({ ...args, query: "cotiza" })).items.length, 1);
+  f.store.db.prepare("DELETE FROM messages WHERE account=?").run(id);
+  assert.equal((await read(args)).items.length, 0);
+  if (f.store.fullText)
+    f.store.db.exec(
+      "INSERT INTO qr_text(qr_text,rank) VALUES('integrity-check',1)",
+    );
+});
+test("QR media by reference sends video once without placing bytes in lists or reading protected attachments", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    chat = "15550000003@s.whatsapp.net";
+  const execute = (method, v) =>
+    f.tools.execute(
+      "whatsapp_" + method,
+      { account: account.id, ...v },
+      f.access.owner(),
+    );
+  for (const [kind, mimeType] of [
+    ["image", "image/jpeg"],
+    ["video", "video/mp4"],
+    ["audio", "audio/ogg"],
+    ["document", "application/pdf"],
+  ]) {
+    const type = kind + "Message",
+      sample = {
+        ...message(kind, chat),
+        message: { [type]: { mimetype: mimeType, fileName: "test" } },
+      };
+    f.sessions.ingest(account.id, sample);
+    const get = await execute("media_get", { messageId: kind, chat });
+    assert.equal(
+      get.content[1].type,
+      ["image", "audio"].includes(kind) ? kind : "resource",
+    );
+    const args = {
+      to: "15550000004",
+      source: { messageId: kind, chat },
+      requestId: "copy-example-media-" + kind,
+    };
+    const sent = await execute("media_send", args);
+    assert.ok(!sent.isError, sent.content[0].text);
+    assert.deepEqual(
+      socket.sends.at(-1).content[kind],
+      Buffer.from("test-media"),
+    );
+    assert.deepEqual(await execute("media_send", args), sent);
+  }
+  assert.equal(socket.sends.length, 4);
+  const stored = await execute("message_list", { chat });
+  assert.doesNotMatch(JSON.stringify(stored), /dGVzdC1tZWRpYQ/);
+  f.sessions.ingest(account.id, {
+    ...message("once", chat),
+    message: {
+      viewOnceMessageV2: {
+        message: { imageMessage: { viewOnce: true, mimetype: "image/jpeg" } },
+      },
+    },
+  });
+  assert.ok((await execute("media_get", { messageId: "once", chat })).isError);
+  assert.equal(socket.reads.length, 0);
+});
+
+test("the typing delay keeps consent revocable up to submission and always clears presence", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    presence = [];
+  let allowed = true;
+  f.tools.verifyQr = () => allowed;
+  socket.socket.typing = async (jid) => {
+    presence.push(["composing", jid]);
+    allowed = false;
+    return async () => {
+      presence.push(["paused", jid]);
+    };
+  };
+  const args = {
+    account: account.id,
+    to: "15550000002",
+    text: "prueba",
+    requestId: "testing-typing-and-cancel",
+  };
+  const apply = () =>
+    f.tools.execute("whatsapp_message_send", args, f.access.owner());
+  const stopped = await apply();
+  assert.equal(JSON.parse(stopped.content[0].text).code, "CONSENT_REQUIRED");
+  assert.deepEqual(
+    presence.map((x) => x[0]),
+    ["composing", "paused"],
+  );
+  assert.equal(socket.sends.length, 0);
+  assert.equal(f.store.get("outbox", account.id, args.requestId), undefined);
+  allowed = true;
+  socket.socket.typing = async (jid) => {
+    presence.push(["composing", jid]);
+    return async () => {
+      presence.push(["paused", jid]);
+    };
+  };
+  const sent = await apply();
+  assert.equal(JSON.parse(sent.content[0].text).status, "accepted");
+  assert.deepEqual(await apply(), sent);
+  assert.equal(socket.sends.length, 1);
+  assert.deepEqual(
+    presence.map((x) => x[0]),
+    ["composing", "paused", "composing", "paused"],
+  );
+});
+test("QR media streaming hides source failures, respects revocation and counts receipts once", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    events = [];
+  const chat = "15550000003@s.whatsapp.net";
+  f.sessions.track = (e) => events.push(e);
+  f.store.put("preferences", account.id, "read-receipts", true);
+  const incoming = {
+    ...message("testmedia", chat),
+    message: { imageMessage: { mimetype: "image/jpeg" } },
+  };
+  f.sessions.ingest(account.id, incoming, true);
+  f.sessions.ingest(account.id, incoming, true);
+  assert.equal(events.filter((e) => e.event === "media").length, 1);
+  const read = () =>
+    f.tools.execute(
+      "whatsapp_media_get",
+      { account: account.id, messageId: "testmedia", chat },
+      f.access.owner(),
+    );
+  socket.socket.media = async () =>
+    (async function* () {
+      yield Buffer.from("SENTINEL");
+      throw Error("SENTINEL in provider URL");
+    })();
+  const failed = await read();
+  assert.ok(failed.isError);
+  assert.ok(!JSON.stringify(failed).includes("SENTINEL"));
+  let allowed = true;
+  f.tools.verifyQr = () => allowed;
+  socket.socket.media = async () =>
+    (async function* () {
+      yield Buffer.from("SENTINEL");
+      allowed = false;
+    })();
+  const blocked = await read();
+  assert.ok(blocked.isError);
+  assert.equal(blocked.content.length, 1);
+  assert.equal(socket.reads.length, 0);
+  const sent = message("test-receipt", chat, true);
+  f.sessions.ingest(account.id, sent);
+  const receipt = {
+    "messages.update": [{ key: sent.key, update: { status: 3 } }],
+  };
+  await socket.emit(receipt);
+  await socket.emit(receipt);
+  assert.equal(
+    events.filter((e) => e.event === "receipt" && e.outcome === "delivered")
+      .length,
+    1,
+  );
+});

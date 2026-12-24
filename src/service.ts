@@ -83,6 +83,7 @@ export class Service {
       { ...options, diagnostics: this.diagnostics },
     );
     this.oauth = createOAuth({
+      track: this.diagnostics.track,
       diagnostics: this.diagnostics.enabled,
       config: { ...config, ownerProfileId: this.access.ownerProfileId },
       revokeCompany: (id: string) => this.access.revoke(id),
@@ -229,6 +230,16 @@ export class Service {
           } catch {}
         }
         if (!principal) {
+          if (token)
+            this.diagnostics.track({
+              event: "agent",
+              outcome: "denied",
+              reason: "authorization",
+              target: req.path.startsWith("/api/operator/")
+                ? "operator"
+                : "access",
+              source: req.path.startsWith("/api/operator/") ? "web" : "agent",
+            });
           res.set(
             "WWW-Authenticate",
             req.path === "/mcp/code"
@@ -380,7 +391,14 @@ export class Service {
       if (!cursor.success)
         return void res.status(400).json({ error: "Página no válida." });
       res.set("Cache-Control", "private, no-store, no-transform");
-      res.json(this.portal.operatorUsers(cursor.data.before));
+      const page = this.portal.operatorUsers(cursor.data.before);
+      this.diagnostics.track({
+        event: "account",
+        target: "dashboard",
+        outcome: "ok",
+        source: "web",
+      });
+      res.json(page);
     });
     this.app.post("/api/tools/call", requireAuth, body, async (req, res) => {
       if (typeof req.body?.name !== "string")
@@ -418,6 +436,11 @@ export class Service {
         });
       });
       this.diagnostics.start();
+      this.diagnostics.track({
+        event: "service",
+        outcome: "started",
+        source: "startup",
+      });
       this.portal.accounts.outbox.start();
       this.portal.meta.start();
       this.portal.wake.start();
@@ -458,6 +481,11 @@ export class Service {
   async close(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    this.diagnostics.track({
+      event: "service",
+      outcome: "stopped",
+      source: "worker",
+    });
     if (this.heartbeat) clearInterval(this.heartbeat);
     if (this.sessionCheck) clearInterval(this.sessionCheck);
     this.http.closeAllConnections();

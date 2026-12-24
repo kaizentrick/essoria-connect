@@ -1,3 +1,4 @@
+import { operationRecord } from "./operations.js";
 import { SourceMap } from "node:module";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -187,13 +188,47 @@ function posthog(
     enableExceptionAutocapture: false,
     flushAt: 4,
     flushInterval: 2400,
-    maxQueueSize: 32,
+    maxQueueSize: 256,
+    logs: {
+      serviceName: "essoria",
+      maxBufferSize: 32,
+      flushIntervalMs: 2400,
+      rateCap: { maxLogs: 256, windowMs: 10000 },
+    },
     fetchRetryCount: 0,
     requestTimeout: 2500,
     disableRemoteConfig: true,
     disableRemoteFeatureFlags: true,
     privacyMode: true,
     beforeSend(e) {
+      if (e.event.startsWith("essoria_")) {
+        const op = operationRecord.safeParse(e.properties?.operation);
+        if (!op.success || e.event !== "essoria_" + op.data.activity.event)
+          return null;
+        const {
+          activity: { event, ...properties },
+          reference,
+          revision,
+          occurredAt,
+        } = op.data;
+        return {
+          event: "essoria_" + event,
+          uuid: reference,
+          distinctId: reference,
+          disableGeoip: true,
+          timestamp: new Date(occurredAt),
+          options: { process_person_profile: false },
+          properties: {
+            ...properties,
+            reference,
+            release: revision,
+            environment:
+              revision === "development" ? "development" : "production",
+            $geoip_disable: true,
+            $process_person_profile: false,
+          },
+        };
+      }
       const r = report.safeParse(e.properties?.diagnostic);
       if (!r.success || e.event !== "$exception") return null;
       const { type, reference, frame, tags, message, release } = fields(r.data);
@@ -242,9 +277,50 @@ function posthog(
     },
   });
   return {
+    operation: (entry) => {
+      const checked = operationRecord.safeParse(entry);
+      if (!checked.success) return;
+      const { activity, reference, revision } = checked.data;
+      client.capture({
+        event: "essoria_" + activity.event,
+        distinctId: reference,
+        uuid: reference,
+        properties: { operation: entry },
+        options: { process_person_profile: false },
+      });
+      const level = ["error", "uncertain"].includes(activity.outcome)
+        ? "error"
+        : ["interrupted", "relink", "rejected", "denied", "partial"].includes(
+              activity.outcome,
+            )
+          ? "warn"
+          : "info";
+      client.captureLog({
+        level,
+        body: "essoria_" + activity.event + "." + activity.outcome,
+        attributes: {
+          ...activity,
+          reference,
+          release: revision,
+          environment:
+            revision === "development" ? "development" : "production",
+        },
+      });
+    },
     write: (r) => {
       const clean = new Error("Essoria");
       clean.stack = "";
+      client.captureLog({
+        level: "error",
+        body: "essoria_exception." + r.fault.kind,
+        attributes: {
+          ...r.fault,
+          release: r.revision,
+          reference: r.reference,
+          environment:
+            r.revision === "development" ? "development" : "production",
+        },
+      });
       client.captureException(clean, {
         distinctId: r.reference,
         uuid: r.reference,

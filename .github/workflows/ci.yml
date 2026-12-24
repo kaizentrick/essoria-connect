@@ -19,6 +19,7 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm run audit:runtime
+      - run: python3 -B test/backup_test.py
   container:
     runs-on: ubuntu-latest
     steps:

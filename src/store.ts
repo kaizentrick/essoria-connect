@@ -9,6 +9,27 @@ import {
 } from "node:crypto";
 
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+export const fold = (v: string) =>
+  v
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+export function matchName(
+  query: string,
+  ...values: (string | null | undefined)[]
+) {
+  const haystack = fold(values.filter(Boolean).join(" "));
+  return (
+    query.split(/\s+/).every((term) => haystack.includes(term)) ||
+    (/^[\d+ ().-]+$/.test(query) &&
+      !!query.replace(/\D/g, "") &&
+      values.some((v) =>
+        v?.replace(/\D/g, "").includes(query.replace(/\D/g, "")),
+      ))
+  );
+}
 const encode = (value: unknown) =>
   JSON.stringify(value, (_k, v) =>
     v instanceof Uint8Array
@@ -54,6 +75,7 @@ type Row = Record<string, unknown>;
 export class Store {
   readonly db: DatabaseSync;
   private lease?: { owner: string; fence: number };
+  readonly fullText: boolean;
   constructor(
     file: string,
     private readonly key: Buffer,
@@ -69,11 +91,50 @@ export class Store {
       CREATE TABLE IF NOT EXISTS aliases(account TEXT,alias TEXT,canonical TEXT,PRIMARY KEY(account,alias));
       CREATE TABLE IF NOT EXISTS chats(account TEXT,jid TEXT,name TEXT,kind TEXT,ts INTEGER DEFAULT 0,unread INTEGER DEFAULT 0,PRIMARY KEY(account,jid));
       CREATE TABLE IF NOT EXISTS contacts(account TEXT,jid TEXT,name TEXT,phone TEXT,lid TEXT,PRIMARY KEY(account,jid));
+      CREATE INDEX IF NOT EXISTS contacts_lid ON contacts(account,lid);
+      CREATE INDEX IF NOT EXISTS contacts_phone ON contacts(account,phone);
+      CREATE INDEX IF NOT EXISTS alias_by_contact ON aliases(account,canonical);
       CREATE TABLE IF NOT EXISTS messages(account TEXT,id TEXT,chat TEXT,from_me INTEGER,ts INTEGER,type TEXT,text TEXT,status TEXT,raw BLOB,PRIMARY KEY(account,id,chat,from_me));
       CREATE INDEX IF NOT EXISTS message_page ON messages(account,ts DESC,id DESC);
       CREATE INDEX IF NOT EXISTS message_chat ON messages(account,chat,ts DESC,id DESC);
       CREATE TABLE IF NOT EXISTS receipts(account TEXT,id TEXT,chat TEXT,participant TEXT NOT NULL DEFAULT '',status TEXT,updated INTEGER,PRIMARY KEY(account,id,chat,participant));
       CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY CHECK(id=1),owner TEXT,expires INTEGER,fence INTEGER);`);
+    this.db.function(
+      "essoria_match",
+      { deterministic: true, varargs: true },
+      (q, ...values) =>
+        Number(
+          matchName(
+            String(q),
+            ...values.map((v) => (v == null ? null : String(v))),
+          ),
+        ),
+    );
+    this.fullText = !!this.db
+      .prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') enabled")
+      .get()?.enabled;
+    // Only QR text was already stored for search. Meta content never enters
+    // this index. External content keeps the body in its original table.
+    if (this.fullText)
+      this.transaction(() => {
+        const fresh = !this.db
+          .prepare("SELECT 1 FROM sqlite_master WHERE name='qr_text'")
+          .get();
+        this.db.exec(`
+       CREATE VIRTUAL TABLE IF NOT EXISTS qr_text USING fts5(text,content='messages',content_rowid='rowid',tokenize='unicode61 remove_diacritics 2');
+       CREATE TRIGGER IF NOT EXISTS qr_search_create AFTER INSERT ON messages BEGIN
+         INSERT INTO qr_text(rowid,text) VALUES(new.rowid,new.text);
+       END;
+       CREATE TRIGGER IF NOT EXISTS qr_search_remove AFTER DELETE ON messages BEGIN
+         INSERT INTO qr_text(qr_text,rowid,text) VALUES('delete',old.rowid,old.text);
+       END;
+       CREATE TRIGGER IF NOT EXISTS qr_search_replace AFTER UPDATE OF text ON messages WHEN new.text IS NOT old.text BEGIN
+         INSERT INTO qr_text(qr_text,rowid,text) VALUES('delete',old.rowid,old.text);
+         INSERT INTO qr_text(rowid,text) VALUES(new.rowid,new.text);
+       END;`);
+        if (fresh)
+          this.db.exec("INSERT INTO qr_text(qr_text) VALUES('rebuild')");
+      });
   }
   transaction<T>(fn: () => T): T {
     // A history chunk may itself contain an atomic alias migration.
@@ -225,6 +286,7 @@ export class Store {
     if (/^\d+$/.test(alias)) alias += "@s.whatsapp.net";
     if (!alias.endsWith("@s.whatsapp.net") || !canonical.endsWith("@lid"))
       return;
+    if (this.canonical(account, alias) === canonical) return;
     this.transaction(() => {
       this.db
         .prepare("INSERT OR REPLACE INTO aliases VALUES(?,?,?)")
@@ -292,18 +354,28 @@ export class Store {
     limit: number,
     offset: number,
   ): Row[] {
+    return this.searchContacts([account], query, limit, offset).map(
+      ({ account, ...c }) => c,
+    );
+  }
+  searchContacts(
+    accounts: string[],
+    query: string,
+    limit: number,
+    offset: number,
+  ) {
+    const q = fold(query);
     return this.db
       .prepare(
-        "SELECT jid,name,phone,lid FROM contacts WHERE account=? AND (name LIKE ? ESCAPE '\\' OR jid LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\') ORDER BY name,jid LIMIT ? OFFSET ?",
+        "SELECT account,jid,name,phone,lid FROM contacts WHERE account IN(SELECT value FROM json_each(?)) AND (?='' OR essoria_match(?,name,phone,jid,lid)) ORDER BY name,account,jid LIMIT ? OFFSET ?",
       )
-      .all(
-        account,
-        "%" + query.replace(/[\\%_]/g, "\\$&") + "%",
-        "%" + query.replace(/[\\%_]/g, "\\$&") + "%",
-        "%" + query.replace(/[\\%_]/g, "\\$&") + "%",
-        limit,
-        offset,
-      ) as Row[];
+      .all(JSON.stringify(accounts), q, q, limit, offset) as {
+      account: string;
+      jid: string;
+      name: string | null;
+      phone: string | null;
+      lid: string | null;
+    }[];
   }
   saveChat(
     account: string,
@@ -327,12 +399,88 @@ export class Store {
         unread ?? null,
       );
   }
-  chats(account: string, limit: number, offset: number): Row[] {
+  chats(
+    account: string,
+    limit: number,
+    offset: number,
+    query = "",
+    unreadOnly = false,
+  ): Row[] {
+    // Resolve saved names lazily, including chats synced before contacts or
+    // the phone-to-LID mapping. Keep aliases private to their account.
+    return this.searchChats([account], limit, offset, query, unreadOnly).map(
+      ({ account, ...row }) => row,
+    );
+  }
+  searchChats(
+    accounts: string[],
+    limit: number,
+    offset: number,
+    query = "",
+    unreadOnly = false,
+  ) {
+    const q = fold(query),
+      ids = JSON.stringify(accounts);
     return this.db
       .prepare(
-        "SELECT jid,name,kind,ts,unread FROM chats WHERE account=? ORDER BY ts DESC,jid LIMIT ? OFFSET ?",
+        `
+      SELECT account,jid,display AS name,kind,ts,unread FROM (
+        SELECT c.account,c.jid,c.kind,c.ts,c.unread,
+          COALESCE(NULLIF(c.name,''),
+           (SELECT name FROM contacts WHERE account=c.account AND jid=c.jid AND name<>'' LIMIT 1),
+           (SELECT name FROM contacts WHERE account=c.account AND lid=c.jid AND name<>'' LIMIT 1),
+           (SELECT name FROM contacts WHERE account=c.account AND phone=c.jid AND name<>'' LIMIT 1),
+           (SELECT x.name FROM aliases a JOIN contacts x ON x.account=a.account AND x.jid=a.alias
+           WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' LIMIT 1)) display
+        FROM chats c WHERE c.account IN (SELECT value FROM json_each(?)) AND (?=0 OR c.unread>0)
+      ) WHERE (?='' OR essoria_match(?,display,jid)
+        OR (account,jid) IN(SELECT account,canonical FROM aliases WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,alias))
+        OR (account,jid) IN(SELECT account,lid FROM contacts WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,phone,jid)))
+      ORDER BY ts DESC,account,jid LIMIT ? OFFSET ?
+    `,
       )
-      .all(account, limit, offset) as Row[];
+      .all(ids, Number(unreadOnly), q, q, ids, q, ids, q, limit, offset) as {
+      account: string;
+      jid: string;
+      name: string | null;
+      kind: string;
+      ts: number;
+      unread: number;
+    }[];
+  }
+  historyCounts(account: string) {
+    const { chats, messages, oldest, newest } = this.db
+      .prepare(
+        `
+      SELECT (SELECT count(*) FROM chats WHERE account=?) chats,
+      (SELECT count(*) FROM messages WHERE account=?) messages,
+      (SELECT min(ts) FROM messages WHERE account=? AND ts>0) oldest,
+      (SELECT max(ts) FROM messages WHERE account=?) newest`,
+      )
+      .get(account, account, account, account)!;
+    return {
+      chats: Number(chats),
+      messages: Number(messages),
+      oldest: oldest ? Number(oldest) : null,
+      newest: newest ? Number(newest) : null,
+    };
+  }
+  oldest(account: string, jid: string) {
+    const chat = this.canonical(account, jid);
+    const row = this.db
+      .prepare(
+        "SELECT id,from_me FROM messages WHERE account=? AND chat=? AND ts>0 AND type NOT IN ('protocolMessage','senderKeyDistributionMessage') ORDER BY ts,id LIMIT 1",
+      )
+      .get(account, chat);
+    return row
+      ? this.messages(account, {
+          id: String(row.id),
+          chat,
+          fromMe: !!row.from_me,
+          limit: 1,
+          offset: 0,
+        })[0]
+      : undefined;
   }
   saveMessage(account: string, m: StoredMessage): void {
     const chat = this.canonical(account, m.chatId);
@@ -407,7 +555,7 @@ export class Store {
     id: string,
     chat: string,
     status: string,
-  ): void {
+  ): boolean {
     const rank = (s: string) =>
       [
         "ERROR",
@@ -417,25 +565,29 @@ export class Store {
         "READ",
         "PLAYED",
       ].indexOf(s);
+    let advanced = false;
     for (const row of this.db
       .prepare(
         "SELECT status FROM messages WHERE account=? AND id=? AND chat=? AND from_me=1",
       )
       .all(account, id, chat) as Row[])
-      if (rank(status) > rank(String(row.status)))
+      if (rank(status) > rank(String(row.status))) {
+        advanced = true;
         this.db
           .prepare(
             "UPDATE messages SET status=? WHERE account=? AND id=? AND chat=? AND from_me=1",
           )
           .run(status, account, id, chat);
+      }
+    return advanced;
   }
   receipt(
     account: string,
     key: { id: string; remoteJid?: string; fromMe?: boolean },
     status: string,
     participant = "",
-  ): void {
-    if (!key.id || !key.remoteJid || key.fromMe === false) return;
+  ): boolean {
+    if (!key.id || !key.remoteJid || key.fromMe === false) return false;
     const chat = this.canonical(account, key.remoteJid),
       rank = (s: string) =>
         [
@@ -456,7 +608,8 @@ export class Store {
         .prepare("INSERT OR REPLACE INTO receipts VALUES(?,?,?,?,?,?)")
         .run(account, key.id, chat, participant, status, Date.now());
     if (!participant || !chat.endsWith("@g.us"))
-      this.advanceStatus(account, key.id, chat, status);
+      return this.advanceStatus(account, key.id, chat, status);
+    return false;
   }
   receipts(account: string, id: string): Row[] {
     return this.db

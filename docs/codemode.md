@@ -6,13 +6,13 @@ Usa el SDK oficial `@cloudflare/codemode/mcp` 0.5.6 y un ejecutor propio QuickJS
 
 ## Aislamiento
 
-El código del agente no recibe `process`, `require`, `fetch`, archivos ni credenciales. Solo puede consultar la especificación autorizada y llamar al adaptador de las herramientas WhatsApp. El adaptador admite únicamente POST a rutas locales `/tools/whatsapp_*`, valida el esquema, vuelve a resolver la autorización y conserva la intersección de permisos OAuth. No acepta URL arbitraria ni cuerpo sin validar.
+El código del agente no recibe `process`, `require`, `fetch`, archivos ni credenciales. Solo puede consultar la especificación autorizada y llamar a las herramientas habilitadas para el agente. El adaptador admite únicamente POST a rutas locales de `essoria_search`, `whatsapp_*` y `meta_*`, valida el esquema, vuelve a resolver la autorización y conserva la intersección de permisos OAuth. No acepta URL arbitraria ni cuerpo sin validar.
 
 Límites por ejecución: 500 ms de CPU, 45 s de reloj, 16 MiB de memoria, 256 KiB de pila, 12 llamadas y 64.000 caracteres de resultado. Máximo cuatro aislamientos activos en el proceso. Filtra y pagina dentro de la composición; para archivos grandes usa MCP directo. Un timeout no autoriza a repetir un envío: consulta su mismo `requestId`.
 
 ## Comparación medida
 
-En la prueba de descubrimiento con una clave de solo lectura, el catálogo directo contiene 13 herramientas. Code Mode presenta dos. Se compara la longitud del JSON de ambos catálogos y se exige que Code Mode sea menor; el resultado exacto queda en la salida de `test/codemode.test.mjs`. La medición local inicial fue aproximadamente 29% menos caracteres de catálogo.
+En la prueba de descubrimiento con una clave QR de solo lectura, el catálogo directo contiene 15 herramientas. Code Mode presenta dos. Se compara la longitud del JSON de ambos catálogos y se exige que Code Mode sea menor; el resultado exacto queda en la salida de `test/codemode.test.mjs`.
 
 Esta medición **no** demuestra ahorro total de tokens, latencia ni dinero de un modelo. La búsqueda adicional y el aislamiento añaden trabajo. Una llamada simple suele ser más directa con `/mcp`; Code Mode resulta útil para componer varias lecturas y devolver solo un resumen. Los envíos siguen necesitando permiso y la intención explícita del usuario.
 

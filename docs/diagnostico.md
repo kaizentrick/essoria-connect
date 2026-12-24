@@ -8,6 +8,20 @@ Para investigar un fallo, abre la revisión de Git indicada en `build` y consult
 
 El navegador envía al mismo origen un tipo y una ubicación de código predefinidos. Las aplicaciones de terceros, credenciales, mensajes de error originales, contenidos de formularios, conversaciones, teléfonos, nombres, cookies, títulos de página y direcciones web quedan fuera de los informes. Los SDK solo se ejecutan en el servidor. Las grabaciones de sesión, perfiles de personas y trazas de actividad están desactivados.
 
+## Actividad en PostHog
+
+En Analytics filtra por `environment=production` y `release`. En Logs filtra por servicio `essoria`. El cuerpo tiene la forma `essoria_connection.interrupted`. La propiedad `reference` relaciona un evento y su registro, es aleatoria y cambia en cada operación. Los recuentos representan operaciones. Una misma acción puede producir varios eventos y la identificación de personas está deshabilitada.
+
+| Eventos con prefijo `essoria_` | Qué se registra |
+| --- | --- |
+| `service`, `connection`, `alert` | Inicio y parada, interrupción, recuperación, tiempo de corte, pérdida de sesión y resultado del aviso |
+| `profile`, `history`, `webhook` | Canal, disponibilidad de foto, cantidades y resultados parciales o rechazados |
+| `tool`, `search` | Herramienta o tipo de búsqueda, duración, tamaño, cantidad y resultado |
+| `message`, `media`, `receipt` | Operación, tipo de adjunto, tamaño, aceptación, incertidumbre y recibos |
+| `account`, `consent`, `agent`, `theme`, `billing` | Acciones y resultados de ajustes y conexiones |
+
+El esquema cerrado de `src/operations.ts` excluye consultas, conversaciones, contenido binario, nombres de archivo, identificadores de personas o cuentas, enlaces y credenciales. El navegador solo envía categorías al propio servicio. Cada destino tiene límites de cola y tasa. Los registros pueden perderse si hay saturación, fallo de red o parada abrupta. Para confirmar un envío consulta su estado en Essoria. Una solicitud aceptada no demuestra entrega.
+
 ## Configuración
 
 Ambos destinos son opcionales. Usa el gestor de credenciales de la instalación o `providers/monitoring.json` dentro del directorio de datos con propietario del servicio y modo `0600`. Las propiedades admitidas son `sentryDsn`, `posthogKey` y `posthogHost`. El host de ingesta debe corresponder a la región del proyecto. El archivo tiene prioridad sobre las variables `SENTRY_DSN`, `POSTHOG_PROJECT_TOKEN` y `POSTHOG_HOST`. El archivo `posthog.json` del repositorio solo indica el proyecto para las herramientas de administración.
@@ -16,4 +30,4 @@ El sistema agrupa fallos repetidos durante dos minutos, admite hasta seis ubicac
 
 ## Verificación
 
-Ejecuta `npm test` antes de publicar. Las pruebas inspeccionan los envíos reales de ambos SDK mediante transportes locales, prueban el rechazo de datos ajenos al esquema y simulan una caída en un subproceso. Después de publicar, comprueba la revisión de `/health`, confirma que se carga el script propio de diagnóstico y usa un único error sintético sin datos de clientes. Filtra por `signal=verification` en ambos destinos y comprueba la revisión y el tipo de prueba antes de resolver únicamente los avisos de prueba.
+Ejecuta `npm test` antes de publicar. Las pruebas inspeccionan los envíos reales de ambos SDK mediante transportes locales, prueban el rechazo de datos ajenos al esquema y simulan una caída en un subproceso. Después de publicar, comprueba la revisión de `/health`, confirma que se carga el script propio de diagnóstico y contrasta una operación real con Analytics y Logs por referencia. Las pruebas de fallos se realizan con transportes locales o en un entorno de prueba separado.

@@ -64,6 +64,12 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
   let sending = false,
     lastRequest = null;
   const drafts = new Map();
+  let remoteRows = [],
+    remoteThread = "",
+    nextCursor = "",
+    remoteState = "",
+    remotePartial = false,
+    localMore = false;
   const allRoutes = () =>
     state.channels.flatMap((a) =>
       a.channels.map((c) => ({
@@ -82,19 +88,112 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     if (Object.hasOwn(warnings, status)) notice(warnings[status]);
   }
   const label = (a) => a.channels.map((c) => names[c.kind]).join(" e ");
-  const connectCard = (a, pending) => `<div class="mc-account">
-      ${stack(a.channels.map((c) => c.kind))}
-      <div><h3>${esc(a.name)}</h3>
-      <p>${[a.business, label(a), a.channels.find((c) => c.kind === "instagram")?.name].filter(Boolean).map(esc).join(" · ")}</p>
-      ${pending ? "" : `<small>${a.expires <= Date.now() ? "Acceso vencido" : a.status === "PENDING" ? "Registro pendiente" : "Acceso hasta el " + esc(new Date(a.expires).toLocaleDateString("es-MX"))}</small>`}
+  const assetFocus = new URLSearchParams(location.search).get("canal");
+  const profile = (c, size = 32) =>
+    c.avatar
+      ? `<img class="mc-avatar" width="${size}" height="${size}" alt="" src="${esc(c.avatar)}" referrerpolicy="no-referrer">`
+      : platform(c.kind, size);
+  const profileGroup = (a) =>
+    `<span class="mc-profiles">${a.channels.map((c) => `<span>${profile(c, 40)}${c.avatar ? platform(c.kind, 17) : ""}</span>`).join("")}</span>`;
+  function historyStatus(sync) {
+    if (!sync) return "";
+    const count =
+      Number(sync.chats ?? 0).toLocaleString("es-MX") +
+      (sync.chats === 1 ? " chat" : " chats");
+    switch (sync.state) {
+      case "pending":
+        return "Preparando el historial";
+      case "syncing":
+        return count + " · Sincronizando";
+      case "ready":
+        return count + " en el historial disponible";
+      case "partial":
+        return count + " · Historial parcial";
+      case "shared":
+        return "Historial compartido por WhatsApp";
+      case "waiting":
+        return "En espera del historial compartido";
+      case "webhooks":
+        return "Mensajes desde la conexión";
+      default:
+        return "";
+    }
+  }
+  const unavailable = (a) =>
+    a.expires <= Date.now() ||
+    a.channels.some((c) => c.connection === "relink");
+  const connectCard = (
+    a,
+    pending,
+  ) => `<div class="mc-account" id="mc-card-${a.key}">
+      ${pending ? stack(a.channels.map((c) => c.kind)) : profileGroup(a)}
+      <div class="mc-profile-copy"><h3>${esc(a.name)}</h3>
+      <p>${[a.business, label(a), a.channels.find((c) => c.kind === "instagram")?.handle || a.channels.find((c) => c.kind === "instagram")?.name].filter(Boolean).map(esc).join(" · ")}</p>
+      ${
+        pending
+          ? ""
+          : `<small>${unavailable(a) ? "Vuelve a vincular esta cuenta" : a.status === "PENDING" ? "Registro pendiente" : "Acceso hasta el " + esc(new Date(a.expires).toLocaleDateString("es-MX"))}</small>
+        ${a.channels.map((c) => `<small>${names[c.kind]} · ${esc(c.connection === "blocked" ? "Revisa la conexión" : historyStatus(c.sync))}</small>`).join("")}`
+      }
       </div><div class="mc-actions">
       ${
         pending
           ? `<button data-do="connect" data-key="${a.key}">Conectar</button>`
           : `${state.enabled && a.status === "PENDING" ? `<button data-do="register" data-key="${a.key}">Registrar número</button>` : ""}
-      ${state.enabled && a.expires > Date.now() && a.status !== "PENDING" ? `<button class="secondary" data-do="open" data-key="${a.channels[0].key}">Abrir bandeja</button>` : ""}
+      ${
+        state.enabled && unavailable(a)
+          ? `<button data-do="${a.type === "pages" ? "pages" : "existing"}">Volver a vincular</button>`
+          : state.enabled && a.status !== "PENDING"
+            ? `<button class="secondary" data-do="open" data-key="${a.channels[0].key}">Abrir bandeja</button>
+         <button class="mc-icon" data-do="sync" data-key="${a.key}" aria-label="Actualizar perfil e historial de ${esc(a.name)}" title="Actualizar perfil e historial">${icon("refresh")}</button>`
+            : ""
+      }
       <button class="danger-link" data-do="disconnect" data-key="${a.key}">Desconectar</button>`
       }</div></div>`;
+
+  function refreshProfiles(attempt = 0) {
+    clearTimeout(poll);
+    const n = epoch;
+    if (attempt >= 12 || signal.aborted || tab !== "channels") return;
+    poll = setTimeout(
+      async () => {
+        if (n !== epoch || signal.aborted || tab !== "channels") return;
+        if (document.hidden) {
+          refreshProfiles(attempt + 1);
+          return;
+        }
+        try {
+          const next = await api();
+          if (n !== epoch || signal.aborted) return;
+          if (
+            JSON.stringify(next.channels) !== JSON.stringify(state.channels)
+          ) {
+            const active = document.activeElement?.closest?.("[data-key]");
+            state = next;
+            channels();
+            if (active)
+              Array.from(root.querySelectorAll("[data-key]"))
+                .find(
+                  (b) =>
+                    b.dataset.key === active.dataset.key &&
+                    b.dataset.do === active.dataset.do,
+                )
+                ?.focus({ preventScroll: true });
+          }
+          if (
+            attempt < 3 ||
+            allRoutes().some((c) =>
+              ["pending", "syncing"].includes(c.sync?.state),
+            )
+          )
+            refreshProfiles(attempt + 1);
+        } catch {
+          /* A manual refresh can be tried later. */
+        }
+      },
+      attempt < 3 ? 3000 : 9000,
+    );
+  }
   function channels() {
     const can = state.enabled;
     const avail = can ? "" : "<span class='mc-pill'>Prueba privada</span>";
@@ -102,7 +201,7 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
       ${
         state.pending.length
           ? `<section class="mc-group mc-pending"><div class="mc-between"><h2>Elige lo que quieres conectar</h2><button class="mc-text" data-do="discard">Descartar</button></div>
-      <p>Recibirás mensajes nuevos de los canales que conectes. Podrás retirarlos cuando quieras.</p>${state.pending.map((a) => connectCard(a, true)).join("")}</section>`
+      <p>Al conectar, Essoria consultará los chats que Meta permita recuperar. Podrás retirar cada canal cuando quieras.</p>${state.pending.map((a) => connectCard(a, true)).join("")}</section>`
           : ""
       }
       ${state.channels.length ? `<section class="mc-group"><h2>Conectados</h2>${state.channels.map((a) => connectCard(a, false)).join("")}</section>` : ""}
@@ -110,12 +209,12 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
       <div class="mc-grid">
         <section class="mc-provider">
           <div class="mc-between">${stack(["messenger", "instagram"])}${avail}</div>
-          <h2>Messenger e Instagram</h2><p>Conecta una página de Facebook y, si la tienes, la cuenta profesional de Instagram vinculada a ella.</p>
+          <h2>Messenger e Instagram</h2><p>Conecta una página y su Instagram profesional. Verás las conversaciones disponibles y podrás abrir mensajes anteriores desde Meta.</p>
           ${can ? `<button data-do="pages">Continuar con Facebook ${icon("next")}</button>` : ""}
         </section>
         <section class="mc-provider">
           <div class="mc-between">${stack(["whatsapp"])}${avail}</div>
-          <h2>WhatsApp Business</h2><p>Elige un número de tu cuenta de Cloud API o registra uno nuevo en Meta. Tus dispositivos QR se mantienen aparte.</p>
+          <h2>WhatsApp Business</h2><p>Elige un número de Cloud API o registra uno nuevo. Los mensajes anteriores requieren que WhatsApp Business permita compartir el historial.</p>
           ${can ? `<div class="mc-actions"><button data-do="existing">Conectar cuenta ${icon("next")}</button><a href="/app/whatsapp">Registrar número</a></div>` : ""}
         </section>
       </div>
@@ -144,7 +243,17 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     root.innerHTML = `<div class="section-bar mc-head"><div><h1>Mensajes</h1><p>${description[tab]}</p></div>
     ${visible.length > 1 ? `<nav class="mc-tabs" aria-label="Opciones de mensajes">${visible.map(([id, title]) => `<button data-do="tab" data-tab="${id}" ${id === tab ? 'aria-current="page"' : ""}>${title}</button>`).join("")}</nav>` : ""}</div>
     <div id="mc-view" class="mc-view"></div>`;
-    if (tab === "channels") channels();
+    if (tab === "channels") {
+      channels();
+      if (
+        allRoutes().some(
+          (c) =>
+            ["pending", "syncing"].includes(c.sync?.state) ||
+            c.connection === "unchecked",
+        )
+      )
+        refreshProfiles();
+    }
     if (tab === "inbox") inbox();
     if (tab === "templates") templates();
   }
@@ -154,12 +263,13 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     $("mc-view").innerHTML = `<div class="mc-inbox" id="mc-inbox">
       <div class="mc-list">
         <div class="mc-selector"><label for="mc-channel">Canal</label>
-          <div>${platform(c.kind, 23)}<select id="mc-channel">${allRoutes()
+          <div>${profile(c, 26)}<select id="mc-channel">${allRoutes()
             .map(
               (o) =>
                 `<option value="${o.key}" ${o.key === chosen ? "selected" : ""}>${names[o.kind]} · ${esc(o.name)}</option>`,
             )
             .join("")}</select></div>
+          <small id="mc-history-state">${esc(historyStatus(c.sync))}</small>
         </div>
         <div class="mc-between mc-list-head"><h2>Conversaciones</h2><button class="mc-icon" data-do="refresh" aria-label="Actualizar conversaciones">${icon("refresh")}</button></div>
         <div id="mc-threads" class="mc-threads"><div class="loading">Cargando…</div></div>
@@ -202,6 +312,9 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     stop();
     current = key;
     historyOffset = 0;
+    remoteRows = [];
+    remoteThread = nextCursor = remoteState = "";
+    remotePartial = localMore = false;
     rows = [];
     lastRequest = null;
     const c = selected(),
@@ -209,7 +322,7 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
       item = threads.find((t) => t.thread === key);
     $("mc-inbox").classList.toggle("mc-active", !!item);
     if (!item) {
-      room.innerHTML = `<div class="mc-zero"><div>${platform(c.kind, 38)}</div><h2>${esc(c.name)}</h2><p>${c.status === "PENDING" ? "Completa el registro del número en Canales." : c.expires <= Date.now() ? "Vuelve a conectar esta cuenta desde Canales." : "Elige una conversación para responder desde " + names[c.kind] + ". Solo verás mensajes recibidos desde la conexión."}</p></div>`;
+      room.innerHTML = `<div class="mc-zero"><div>${profile(c, 48)}</div><h2>${esc(c.name)}</h2><p>${c.status === "PENDING" ? "Completa el registro del número en Canales." : c.expires <= Date.now() || c.connection === "relink" ? "Vuelve a conectar esta cuenta desde Canales." : "Selecciona un chat para consultar los mensajes disponibles de " + names[c.kind] + "."}</p></div>`;
     } else {
       room.innerHTML = `<header class="mc-room-head">
         <button class="mc-icon mc-back" data-do="back" aria-label="Volver a conversaciones">${icon("back")}</button>${platform(c.kind, 28)}
@@ -292,14 +405,22 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     sync(true);
   }
   function compose(item) {
-    const stopped = selected().expires <= Date.now();
-    const active = item.until > Date.now() && !stopped;
+    const stopped =
+      selected().expires <= Date.now() || selected().connection === "relink";
+    const active =
+      item.until > Date.now() &&
+      !stopped &&
+      selected().connection !== "blocked";
     $("mc-closed").hidden = active;
     $("mc-entry").hidden = !active;
     $("mc-entry").querySelector("textarea").disabled = !active;
     $("mc-closed").textContent = stopped
       ? "El permiso venció. Vuelve a conectar el canal."
-      : "La ventana de atención terminó. Espera otro mensaje para responder.";
+      : selected().connection === "blocked"
+        ? "Revisa el estado del canal en Canales."
+        : item.historyOnly
+          ? "Historial de Meta. Espera un nuevo mensaje para responder."
+          : "La ventana de atención terminó. Espera otro mensaje para responder.";
     $("mc-until").textContent = active
       ? "Puedes responder hasta el " +
         when(item.until) +
@@ -307,21 +428,104 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
         humanTime(item.until)
       : "";
   }
+  function attachments(m) {
+    return (m.attachments || [])
+      .map((media, index) => {
+        const name =
+          media.fileName ||
+          {
+            image: "Foto",
+            audio: "Audio",
+            video: "Video",
+            document: "Archivo",
+          }[media.kind] ||
+          "Archivo";
+        if (m.outgoing && selected().kind === "whatsapp" && !m.remote)
+          return `<small>${esc(name)}</small>`;
+        const q = new URLSearchParams({
+          route: chosen,
+          thread: current,
+          messageId: m.messageId || m.id,
+          index: String(index),
+        });
+        if (m.remote && m.messageId) q.set("historyThread", remoteThread);
+        return `<a class="mc-file" href="/api/app/meta/media?${esc(q.toString())}" download referrerpolicy="no-referrer">Descargar ${esc(name)}</a>`;
+      })
+      .join("");
+  }
   function log(more, down = false, older = false) {
     const el = $("mc-log");
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    el.innerHTML = `${more ? '<button class="mc-text mc-history" data-do="history">Ver mensajes anteriores</button>' : ""}${rows
-      .map(
-        (
-          m,
-          i,
-        ) => `${!i || when(rows[i - 1].at) !== when(m.at) ? `<p class="mc-date">${today(m.at) ? "Hoy" : when(m.at)}</p>` : ""}
-      <div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
-      <p dir="auto">${esc(m.text)}</p><small class="mc-${esc(m.status)}">${humanTime(m.at)}${m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`,
-      )
-      .join("")}`;
+    localMore = more;
+    const available = threads.find((t) => t.thread === current)?.history;
+    const known = new Set(rows.flatMap((m) => [m.id, m.historyId]));
+    const combined = [
+      ...remoteRows.filter((m) => !known.has(m.id)),
+      ...rows,
+    ].sort((a, b) => a.at - b.at);
+    const historyText =
+      remoteState === "error"
+        ? "Volver a consultar Meta"
+        : nextCursor
+          ? "Ver más mensajes de Meta"
+          : "Ver historial de Meta";
+    el.innerHTML = `${more ? '<button class="mc-text mc-history" data-do="history">Ver mensajes anteriores</button>' : ""}
+       ${!more && available && remoteState !== "loading" && (remoteState !== "done" || nextCursor) ? `<button class="mc-text mc-history" data-do="remote">${historyText}</button>` : ""}
+       ${remoteState === "loading" ? '<p class="mc-date">Consultando el historial…</p>' : remotePartial ? '<p class="mc-date">Meta solo devolvió una parte de los mensajes.</p>' : remoteState === "done" && !combined.length ? '<p class="mc-date">Meta no devolvió mensajes disponibles.</p>' : ""}
+       ${combined
+         .map(
+           (
+             m,
+             i,
+           ) => `${!i || when(combined[i - 1].at) !== when(m.at) ? `<p class="mc-date">${today(m.at) ? "Hoy" : when(m.at)}</p>` : ""}
+        <div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
+        <p dir="auto">${esc(m.text)}</p>${attachments(m)}
+        <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`,
+         )
+         .join("")}`;
     if (older) el.scrollTop = el.scrollHeight - el.clientHeight - distance;
     else if (down || distance < 80) el.scrollTop = el.scrollHeight;
+  }
+  async function fetchHistory(initial) {
+    if (
+      !current ||
+      remoteState === "loading" ||
+      !threads.find((t) => t.thread === current)?.history
+    )
+      return;
+    const n = epoch;
+    remoteState = "loading";
+    log(localMore, initial, !initial);
+    try {
+      const params = new URLSearchParams({ route: chosen, thread: current });
+      if (nextCursor && remoteThread) {
+        params.set("historyThread", remoteThread);
+        params.set("cursor", nextCursor);
+      }
+      const remote = await api("history?" + params.toString());
+      if (epoch !== n) return;
+      if (remote.historyThread !== remoteThread) {
+        remoteRows = [];
+        remotePartial = false;
+      }
+      remoteThread = remote.historyThread;
+      nextCursor = remote.nextCursor || "";
+      const known = new Set(remoteRows.map((m) => m.id));
+      for (const m of remote.items)
+        if (!known.has(m.id)) {
+          remoteRows.push({ ...m, remote: true });
+          known.add(m.id);
+        }
+      remotePartial =
+        remotePartial || remote.incomplete || !!remote.unavailable;
+      remoteState = "done";
+    } catch (e) {
+      if (epoch !== n) return;
+      remoteState = "error";
+      nextCursor = "";
+      notice(e.message);
+    }
+    log(localMore, initial, !initial);
   }
   let lastList = "",
     lastLog = "";
@@ -340,6 +544,7 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
       );
       if (n !== epoch) return;
       threads = list.items;
+      $("mc-history-state").textContent = historyStatus(list.sync);
       const snapshot = JSON.stringify(list);
       if (snapshot !== lastList || down) {
         lastList = snapshot;
@@ -352,6 +557,10 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
         return;
       }
       compose(item);
+      if (item.historyOnly) {
+        if (!remoteState) await fetchHistory(true);
+        return;
+      }
       const batch = await api(
         "messages?route=" + chosen + "&thread=" + current,
       );
@@ -364,12 +573,7 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
           ? rows.filter((m) => !known.has(m.id) && m.at <= batch.items[0]?.at)
           : [];
         rows = [...earlier, ...batch.items];
-        log(
-          historyOffset
-            ? $("mc-log").querySelector(".mc-history") != null
-            : batch.more,
-          down,
-        );
+        log(historyOffset ? localMore : batch.more, down);
       }
       if (item.unread && !document.hidden)
         await api("seen", { route: chosen, thread: current, until: item.at });
@@ -523,6 +727,13 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     if (op === "back") return openThread("", false);
     if (op === "refresh") return sync(true);
     if (op === "history") return older();
+    if (op === "remote") return fetchHistory(false);
+    if (op === "sync") {
+      await api("sync", { key });
+      notice("Actualizando el perfil y el historial disponible.");
+      refreshProfiles();
+      return;
+    }
     if (op === "older" || op === "newer") {
       pageOffset = Math.max(0, pageOffset + (op === "older" ? 50 : -50));
       return change("inbox");
@@ -551,7 +762,7 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
       notice(
         "Conectaste " +
           asset.name +
-          ". Los nuevos mensajes llegarán a la bandeja.",
+          ". Estamos consultando los mensajes disponibles.",
       );
     }
     if (op === "discard") {
@@ -586,6 +797,17 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
       );
     }
   }
+  root.addEventListener(
+    "error",
+    (e) => {
+      const image = e.target;
+      if (image.matches?.("img.mc-avatar")) {
+        image.classList.remove("mc-avatar");
+        image.src = "/assets/brand/essoria/v2/mark-light.svg";
+      }
+    },
+    { signal, capture: true },
+  );
   const destroy = () => {
     stop();
     controller.abort();
@@ -593,6 +815,8 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
     lastRequest = null;
     threads = [];
     rows = [];
+    remoteRows = [];
+    remoteThread = nextCursor = "";
     lastList = lastLog = "";
   };
   root.addEventListener(
@@ -624,5 +848,10 @@ export async function messages({ root, escape: esc, icon, confirmAction, me }) {
   );
   window.addEventListener("pagehide", destroy, { signal, once: true });
   document.addEventListener("sessionexpired", destroy, { signal, once: true });
-  change(status || state.pending.length ? "channels" : "inbox", true);
+  change(
+    status || assetFocus || state.pending.length ? "channels" : "inbox",
+    true,
+  );
+  if (assetFocus && state.channels.some((a) => a.key === assetFocus))
+    $("mc-card-" + assetFocus)?.scrollIntoView({ block: "center" });
 }
