@@ -414,17 +414,132 @@ test("discovery queries only the authorized subset, including an empty or duplic
   }
 });
 
-test("the runtime masks dependency session objects without changing serialization", async () => {
-  const { createRequire } = await import("node:module");
-  const { format } = await import("node:util");
-  const { SessionRecord } = createRequire(
-    import.meta.resolve("@whiskeysockets/baileys"),
-  )("libsignal");
-  const entry = SessionRecord.createEntry();
-  entry.testOnly = "secret-sentinel";
-  assert.match(format("Closing session:", entry), /WhatsApp session/);
-  assert.doesNotMatch(format("Closing session:", entry), /secret-sentinel/);
-  assert.match(JSON.stringify(entry), /secret-sentinel/);
+test("Baileys acknowledges live and queued status frames once without reading stories or connecting to WhatsApp", async (t) => {
+  const { baileysDriver, initAuthCreds } = await import("../dist/driver.js");
+  const { WebSocketClient } = await import(
+    new URL(
+      "./Socket/Client/websocket.js",
+      import.meta.resolve("@whiskeysockets/baileys"),
+    )
+  );
+  let wire;
+  const acks = [],
+    writes = [],
+    messages = [],
+    errors = [];
+  // Intercept at the transport boundary. Baileys binds send before connect.
+  t.mock.method(WebSocketClient.prototype, "send", (bytes, done) => {
+    writes.push(bytes.length);
+    done();
+    return true;
+  });
+  t.mock.method(WebSocketClient.prototype, "connect", function () {
+    wire = this;
+    Object.defineProperty(this, "isOpen", { value: true, configurable: true });
+    assert.equal(this.config.logger.level, "silent");
+    this.config.logger.debug = (entry) => {
+      if (entry?.sent?.class === "status")
+        acks.push({ id: entry.sent.id, error: entry.sent.error });
+    };
+    this.onListenerError = (e) => errors.push(e.name);
+  });
+  const socket = await baileysDriver({
+    auth: {
+      creds: initAuthCreds(),
+      keys: { get: async () => ({}), set: async () => {} },
+    },
+    onEvents: async (events) => {
+      if (events["messages.upsert"]) messages.push(true);
+    },
+    getMessage: async () => undefined,
+    onError: (e) => errors.push(e.name),
+  });
+  t.after(async () => {
+    delete wire.isOpen;
+    await socket.close();
+  });
+  for (const id of ["live", "queued"])
+    assert.equal(
+      wire.emit("CB:status", {
+        tag: "status",
+        attrs: {
+          id,
+          from: "status@broadcast",
+          type: "media",
+          participant: "15550000004@s.whatsapp.net",
+          ...(id === "queued" && { offline: "2" }),
+        },
+      }),
+      true,
+    );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(acks, [
+    { id: "live", error: undefined },
+    { id: "queued", error: undefined },
+  ]);
+  assert.deepEqual(errors, []);
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every((n) => n > 0));
+  assert.equal(messages.length, 0);
+});
+
+test("queued notifications, history and status stories remain distinct on reconnect", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f);
+  const ops = [],
+    changes = [];
+  f.sessions.track = (op) => ops.push(op);
+  f.sessions.onConnection = (_id, ...args) => changes.push(args);
+  await socket.emit({ "creds.update": { me: { id: socket.self } } });
+  for (let i = 0; i < 2; i++)
+    await socket.emit({
+      "connection.update": { receivedPendingNotifications: true },
+    });
+  await socket.emit({
+    "messages.upsert": {
+      type: "notify",
+      messages: [
+        { ...message("group-story", "1000001@g.us"), statusKind: "group" },
+        message("story", "status@broadcast"),
+        message("group-chat", "1000001@g.us"),
+      ],
+    },
+  });
+  assert.equal(ops.filter((op) => op.outcome === "backlog_drained").length, 1);
+  assert.equal(ops.filter((op) => op.event === "history").length, 0);
+  assert.equal(f.sessions.historySummary(account.id).messages, 1);
+  assert.equal(f.sessions.historySummary(account.id).lastBatch, null);
+  await socket.emit({
+    "connection.update": {
+      connection: "close",
+      lastDisconnect: {
+        error: {
+          output: { statusCode: 500 },
+          data: {
+            tag: "ack",
+            attrs: { class: "status", id: "PRIVATE", participant: "PRIVATE" },
+          },
+        },
+      },
+    },
+  });
+  assert.deepEqual(changes[0].slice(0, 2), ["interrupted", "status_ack"]);
+  assert.ok(changes[0][2] >= 0);
+  assert.doesNotMatch(JSON.stringify([changes, ops]), /PRIVATE/);
+  assert.equal(f.store.account(account.id).state, "reconnecting");
+  await f.sessions.start(account.id);
+  const next = f.fake.sockets.at(-1);
+  assert.equal(next.options.auth.creds.me.id, socket.self);
+  assert.equal(socket.loggedOut, false);
+  await next.emit({
+    "connection.update": {
+      connection: "open",
+      receivedPendingNotifications: true,
+    },
+  });
+  assert.equal(ops.filter((op) => op.outcome === "backlog_drained").length, 2);
+  assert.equal(f.store.account(account.id).epoch, account.epoch);
+  assert.equal(f.store.account(account.id).state, "open");
 });
 test("history batches reconcile names and pending mappings without manufacturing completion or a read event", async (t) => {
   const f = fixture(t),

@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   NodeClient,
+  Scope,
+  logger,
   defaultStackParser,
   makeNodeTransport,
 } from "@sentry/node";
@@ -101,6 +103,12 @@ function fields({ reference, revision, fault: f }: Report) {
       source_file: at.file.split("/")[1],
       build: revision,
       signal: f.test ? "verification" : "runtime",
+      ...(f.surface === "server" &&
+        f.connection && {
+          reason: f.connection.reason,
+          interruptions_2h: String(f.connection.interruptions),
+          connection_reference: f.connection.reference,
+        }),
     },
     release: "essoria@" + revision,
     fingerprint: [
@@ -124,6 +132,8 @@ function sentry(
     dsn,
     transport: override ?? makeNodeTransport,
     integrations: [],
+    // Preserve the validated fault.connection object until beforeSend.
+    normalizeDepth: 5,
     stackParser: defaultStackParser,
     sendClientReports: false,
     attachStacktrace: false,
@@ -143,6 +153,29 @@ function sentry(
       stackFrameVariables: false,
       frameContextLines: 0,
     },
+    // Rebuild from the closed schema after SDK enrichment. In particular,
+    // never forward a host name, request context or original provider error.
+    beforeSendLog(log) {
+      const checked = operationRecord.safeParse(log.attributes?.operation);
+      if (!checked.success || checked.data.activity.event !== "connection")
+        return null;
+      const { activity, revision, reference } = checked.data;
+      return {
+        level:
+          activity.outcome === "interrupted" || activity.outcome === "relink"
+            ? "warn"
+            : "info",
+        message: "essoria_connection." + activity.outcome,
+        attributes: {
+          ...activity,
+          reference,
+          "service.name": "essoria",
+          "sentry.release": "essoria@" + revision,
+          "sentry.environment":
+            revision === "development" ? "development" : "production",
+        },
+      };
+    },
     beforeSend(event) {
       const r = report.safeParse(event.extra?.diagnostic);
       if (!r.success) return null;
@@ -157,7 +190,8 @@ function sentry(
         platform: r.data.fault.surface === "server" ? "node" : "javascript",
         release,
         tags,
-        level: "error",
+        level:
+          r.data.fault.kind === "WhatsAppReconnectLoop" ? "warning" : "error",
         fingerprint,
         exception: {
           values: [{ type, value: message, stacktrace: { frames: [frame] } }],
@@ -167,6 +201,12 @@ function sentry(
   });
   client.init();
   return {
+    operation: (entry) => {
+      if (entry.activity.event !== "connection") return;
+      const scope = new Scope();
+      scope.setClient(client);
+      logger.info("essoria_connection", { operation: entry }, { scope });
+    },
     write: (r) => {
       client.captureEvent({
         event_id: r.reference.replaceAll("-", ""),
@@ -247,7 +287,8 @@ function posthog(
           reference,
           $geoip_disable: true,
           $process_person_profile: false,
-          $exception_level: "error",
+          $exception_level:
+            r.data.fault.kind === "WhatsAppReconnectLoop" ? "warning" : "error",
           $exception_list: [
             {
               type,
@@ -311,7 +352,7 @@ function posthog(
       const clean = new Error("Essoria");
       clean.stack = "";
       client.captureLog({
-        level: "error",
+        level: r.fault.kind === "WhatsAppReconnectLoop" ? "warn" : "error",
         body: "essoria_exception." + r.fault.kind,
         attributes: {
           ...r.fault,

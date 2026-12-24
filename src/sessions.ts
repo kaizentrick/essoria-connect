@@ -49,8 +49,38 @@ type Runtime = {
   attempts: number;
   started: number;
   opened?: number;
+  drained?: boolean;
   loggingOut?: boolean;
 };
+// Only the protocol category leaves this function. The original node may
+// include message IDs, recipients, or other private provider data.
+function disconnectReason(error: any): Reason {
+  const node = error?.data;
+  if (node?.tag === "ack") {
+    switch (node.attrs?.class) {
+      case "status":
+        return "status_ack";
+      case "message":
+        return "message_ack";
+      case "receipt":
+        return "receipt_ack";
+      default:
+        return "other_ack";
+    }
+  }
+  switch (error?.output?.statusCode) {
+    case DisconnectReason.restartRequired:
+      return "restart_required";
+    case DisconnectReason.timedOut:
+      return "timeout";
+    case DisconnectReason.connectionClosed:
+      return "connection_closed";
+    case DisconnectReason.unavailableService:
+      return "service_unavailable";
+    default:
+      return "unknown_disconnect";
+  }
+}
 function qrMediaDetails(stored: StoredMessage) {
   const raw = (stored.raw as any)?.message;
   let content = raw;
@@ -112,10 +142,20 @@ export class Sessions {
     private failure?: Failure,
   ) {}
   track?: Track;
-  onConnection?: (id: string, change: ConnectionChange, reason: Reason) => void;
-  private notify(id: string, change: ConnectionChange, reason: Reason) {
+  onConnection?: (
+    id: string,
+    change: ConnectionChange,
+    reason: Reason,
+    uptimeMs?: number,
+  ) => void;
+  private notify(
+    id: string,
+    change: ConnectionChange,
+    reason: Reason,
+    uptimeMs?: number,
+  ) {
     try {
-      this.onConnection?.(id, change, reason);
+      this.onConnection?.(id, change, reason, uptimeMs);
     } catch (e) {
       this.failure?.("connections", "Database", e);
     }
@@ -409,6 +449,18 @@ export class Sessions {
       });
       this.notify(id, "connected", "startup");
     }
+    // WhatsApp confirmed that the queued notifications finished. This does
+    // not prove that the phone shared its complete chat history.
+    if (connection?.receivedPendingNotifications === true && !rt.drained) {
+      rt.drained = true;
+      this.track?.({
+        event: "connection",
+        channel: "qr",
+        source: "provider",
+        outcome: "backlog_drained",
+        ...(rt.opened && { uptime_ms: Math.max(0, Date.now() - rt.opened) }),
+      });
+    }
     const history = events["messaging-history.set"];
     const batchStarted = Date.now();
     const hasHistory = !!(
@@ -575,7 +627,14 @@ export class Sessions {
       const linked = !!(rt.creds?.me?.id || rt.opened);
       const report = (reason: Reason, relink = false) => {
         if (linked && !rt.loggingOut)
-          this.notify(id, relink ? "relink" : "interrupted", reason);
+          this.notify(
+            id,
+            relink ? "relink" : "interrupted",
+            reason,
+            rt.opened === undefined
+              ? undefined
+              : Math.max(0, Date.now() - rt.opened),
+          );
       };
       if (code === 405) {
         report("client_rejected");
@@ -612,13 +671,7 @@ export class Sessions {
         });
         return;
       }
-      report(
-        code === DisconnectReason.restartRequired
-          ? "restart_required"
-          : code === DisconnectReason.timedOut
-            ? "timeout"
-            : "network",
-      );
+      report(disconnectReason(connection.lastDisconnect?.error));
       this.store.updateAccount(id, { state: "reconnecting", lastError: null });
       this.retry(id, rt, code === DisconnectReason.restartRequired);
     }
@@ -626,6 +679,15 @@ export class Sessions {
   ingest(account: string, raw: any, live = false): void {
     const key = raw?.key;
     if (!key?.id || !key.remoteJid || !raw.message) return;
+    // Status stories can also arrive with a group JID or in a history batch.
+    if (
+      typeof key.remoteJid !== "string" ||
+      raw.statusKind ||
+      raw.isGroupStatus ||
+      key.remoteJid === "status@broadcast" ||
+      key.remoteJid.endsWith("@newsletter")
+    )
+      return;
     const message = normalizeMessageContent(raw.message) ?? raw.message,
       type = getContentType(message) ?? "unknown";
     const value = (message as any)[type];
