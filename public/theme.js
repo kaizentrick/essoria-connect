@@ -11,7 +11,8 @@
   function apply() {
     const dark =
       preference === "dark" || (preference === "auto" && system.matches);
-    root.dataset.theme = dark ? "dark" : "light";
+    const theme = dark ? "dark" : "light";
+    root.dataset.theme = theme;
     root.dataset.appearance = preference;
     const label = dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
     for (const button of document.querySelectorAll("[data-theme-toggle]")) {
@@ -21,22 +22,18 @@
     for (const field of document.querySelectorAll("[data-appearance-select]"))
       field.value = preference;
     const color = document.querySelector('meta[name="theme-color"]');
-    if (color) color.content = dark ? "#101116" : "#ffffff";
+    if (color) color.content = dark ? "#111214" : "#ffffff";
     const icon = document.querySelector('link[rel="icon"][href*="/mark-"]');
-    if (icon)
-      icon.href =
-        "/assets/brand/essoria/v2/mark-" + (dark ? "night" : "day") + ".svg";
+    if (icon) icon.href = `/assets/brand/essoria/v2/mark-${theme}.svg`;
     // Use a real source as well as pre-paint CSS so Firefox and assistive
     // technology see the same vector as the visual preview.
     for (const img of document.querySelectorAll(
       'img[src^="/assets/brand/essoria/v2/"]',
     )) {
       const file = img.getAttribute("src");
-      if (!/\/(?:essoria|mark)-(?:light|dark|night|day)\.svg$/.test(file))
-        continue;
       const next = file.replace(
-        /-(?:light|dark|night|day)\.svg$/,
-        "-" + (dark || img.closest(".plan") ? "night" : "day") + ".svg",
+        /\/(essoria|mark)-(?:light|dark)\.svg$/,
+        `/$1-${img.closest(".plan") ? "dark" : theme}.svg`,
       );
       if (file !== next) img.setAttribute("src", next);
     }

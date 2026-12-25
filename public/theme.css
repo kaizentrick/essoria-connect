@@ -1,80 +1,39 @@
-/* The same controls and the same preference on the site, consent and app. */
-/* Default to a neutral light canvas if local settings are unavailable. */
-html:not([data-theme="dark"]) {
+/* Keep surfaces neutral. The brand color belongs to text, icons and controls. */
+:root {
   --canvas: #fff;
-  --strong: #171925;
-  --subtle: #505568;
-  --stroke: #dfe2ed;
-  --border: #bbc0d6;
-  --glow: #dbe0ff;
-  --selected: #eceeff;
-  --accent: #464dbb;
-  --action: #222435;
-  --action-hover: #3b408c;
-  --tinted-action: #464dbb;
-  --layer: #f2f3fb;
-  --haze: #a5afff45;
-  --glint: #727bd73d;
-  --shade: #151621;
+  --panel: #fff;
+  --layer: #f4f5f6;
+  --strong: #0c171c;
+  --subtle: #515c64;
+  --stroke: #e2e5e8;
+  --border: #c3c9ce;
+  --glow: #e6eaed;
+  --selected: #eceff1;
+  --accent: #006f68;
+  --action: var(--strong);
+  --action-hover: #293136;
+  --tinted-action: #00746d;
+  --haze: #b8c1cb28;
+  --glint: #59657338;
   --glass: #fffffff0;
-  --muted: #f3f4fa;
-  --paper: #f6f7fb;
-  --soft-shadow: 0 2px 10px -5px #27275216;
+  --muted: #f6f7f8;
+  --paper: #f7f8f9;
+  --soft-shadow: 0 2px 10px -5px #16191d16;
   accent-color: var(--accent);
-}
-html:not([data-theme="dark"]) .hero h1 span {
-  background-image: linear-gradient(108deg, #4d56c7, #6542bd);
-}
-html:not([data-theme="dark"]) .rail {
-  background: #f6f7fb;
-}
-html:not([data-theme="dark"]) .plan {
-  --accent: #bdc6ff;
-  background:
-    radial-gradient(ellipse at top left, #383b64, transparent 77%), #141520;
-}
-html:not([data-theme="dark"]) .plan .amount {
-  color: #d6d9ef;
-}
-html:not([data-theme="dark"]) .mc-out {
-  background: #eff0ff;
-}
-html:not([data-theme="dark"]) .mc-pending {
-  background: linear-gradient(110deg, #f3f4ff, #fff);
-}
-html:not([data-theme="dark"]) .compact.secondary:hover {
-  background: #efefff;
-}
-html:not([data-theme="dark"]) .wa-status[data-state="open"] {
-  color: #474ea9;
-}
-html:not([data-theme="dark"]) .plan-state {
-  color: #464da8;
-}
-html:not([data-theme="dark"]) img[src$="essoria-light.svg"] {
-  content: url("/assets/brand/essoria/v2/essoria-day.svg");
-}
-html:not([data-theme="dark"]) img[src$="mark-light.svg"] {
-  content: url("/assets/brand/essoria/v2/mark-day.svg");
-}
-html:not([data-theme="dark"]) img[src$="mark-dark.svg"] {
-  content: url("/assets/brand/essoria/v2/mark-night.svg");
 }
 html[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #101116;
-  --panel: #1a1b23;
-  --layer: #262835;
-  --stroke: #363945;
-  --border: #63687b;
-  --strong: #f3f4fb;
-  --subtle: #b9becf;
-  --glow: #394170;
-  --selected: #2b3157;
-  --accent: #b1beff;
-  --action: #5259ca;
-  --action-hover: #464bb0;
-  --tinted-action: #5059bf;
+  --canvas: #111214;
+  --panel: #1b1c1f;
+  --layer: #26282c;
+  --strong: #f4f5f6;
+  --subtle: #bec2c8;
+  --stroke: #37393e;
+  --border: #686c74;
+  --glow: #36393e;
+  --selected: #2c2f34;
+  --accent: #51dfcd;
+  --action-hover: #dce0e4;
   --danger-ink: #ffadb2;
   --danger-button: #b43b50;
   --danger-hover: #9a3348;
@@ -83,48 +42,34 @@ html[data-theme="dark"] {
   --warning-ink: #ffcf8a;
   --warning-fill: #362b23;
   --warning-line: #79512e;
-  --glass: #181922ed;
-  --glint: #a5acff4a;
-  --haze: #555fed36;
-  --shade: #242948;
+  --glass: #17181bed;
+  --glint: #adb4c139;
+  --haze: #a1a8b414;
   --muted: var(--layer);
+  --paper: var(--panel);
   --soft-shadow: 0 1px 3px #0002, 0 6px 20px -10px #0005;
   background-color: var(--canvas);
-  accent-color: var(--accent);
+}
+.rail {
+  background: var(--paper);
 }
 [data-theme="dark"] .rail {
-  background: #15161d;
-}
-[data-theme="dark"] .rail nav a[aria-current] {
-  background: var(--selected);
-}
-html .core img {
-  filter: hue-rotate(80deg) saturate(0.82);
+  background: #161719;
 }
 [data-theme="dark"] .agent-tile {
-  background: #f5f6fc;
+  background: #f6f7f8;
 }
 [data-theme="dark"] .hero h1 span {
-  background-image: linear-gradient(112deg, #aebeff, #c2a4ff);
+  background-image: linear-gradient(110deg, #51e2cf, #1bcebd);
 }
-[data-theme="dark"] #read-receipts {
-  background: #666b7f;
-}
-[data-theme="dark"] #read-receipts:checked {
-  background: #616bdd;
-}
-[data-theme="dark"] .plan {
-  background:
-    radial-gradient(ellipse at top left, #353d72, transparent 80%), #1b1d30;
-}
-[data-theme="dark"] .plan .primary {
-  color: #121427;
+[data-theme="dark"] #read-receipts:not(:checked) {
+  background: #737985;
 }
 [data-theme="dark"] img[src$="essoria-light.svg"] {
-  content: url("/assets/brand/essoria/v2/essoria-night.svg");
+  content: url("/assets/brand/essoria/v2/essoria-dark.svg");
 }
-[data-theme="dark"] img:is([src$="mark-light.svg"], [src$="mark-dark.svg"]) {
-  content: url("/assets/brand/essoria/v2/mark-night.svg");
+[data-theme="dark"] img[src$="mark-light.svg"] {
+  content: url("/assets/brand/essoria/v2/mark-dark.svg");
 }
 button.theme-control {
   cursor: pointer;

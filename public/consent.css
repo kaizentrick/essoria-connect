@@ -6,9 +6,9 @@
 }
 :root {
   color-scheme: light;
-  --ink: var(--strong, #181925);
-  --brand-ink: var(--accent, #464dbb);
-  --line: var(--stroke, #dfe2ec);
+  --ink: var(--strong, #0c171c);
+  --brand-ink: var(--accent, #006f68);
+  --line: var(--stroke, #e2e5e8);
   font:
     16px/1.52 Geist,
     "Helvetica Neue",
@@ -27,7 +27,7 @@ body {
   min-height: 100svh;
   background: radial-gradient(
     ellipse at 50% 0%,
-    var(--glow, #dbe0ff),
+    var(--glow, #e6eaed),
     transparent 65%
   );
 }
@@ -49,8 +49,8 @@ section {
   border: 1px solid var(--line);
   border-radius: 24px;
   box-shadow:
-    0 12px 44px #211e4209,
-    0 2px 6px #211e4205;
+    0 12px 44px #11141809,
+    0 2px 6px #11141805;
 }
 h1 {
   font-size: clamp(1.65rem, 5vw, 2rem);
@@ -62,7 +62,7 @@ h1 {
 }
 p {
   margin: 10px 0 0;
-  color: var(--subtle, #54596e);
+  color: var(--subtle, #515c64);
 }
 fieldset {
   border: 0;
@@ -87,7 +87,7 @@ legend {
   padding: 13px 16px;
   min-height: 66px;
   border-radius: 13px;
-  border: 1px solid var(--border, #c9cddd);
+  border: 1px solid var(--border, #c3c9ce);
   cursor: pointer;
 }
 .send-option {
@@ -97,11 +97,11 @@ legend {
   margin-top: 10px;
 }
 .number:hover {
-  border-color: var(--border, #c9cddd);
+  border-color: var(--border, #c3c9ce);
 }
 .number:has(input:checked) {
-  border-color: var(--accent, #464dbb);
-  background: var(--selected, #eef0ff);
+  border-color: var(--accent, #006f68);
+  background: var(--selected, #eceff1);
 }
 input {
   width: 20px;
@@ -121,7 +121,7 @@ input {
 }
 .number-info > span {
   font-size: 0.875rem;
-  color: var(--subtle, #54596e);
+  color: var(--subtle, #515c64);
   font-variant-numeric: tabular-nums;
 }
 .grant-duration {
@@ -136,7 +136,7 @@ input {
   letter-spacing: inherit;
   color: var(--ink);
   background: var(--panel, white);
-  border: 1px solid var(--border, #c9cddd);
+  border: 1px solid var(--border, #c3c9ce);
   border-radius: 11px;
   padding: 11px;
   width: 100%;
@@ -181,36 +181,36 @@ button,
   cursor: pointer;
   text-decoration: none;
   padding: 10px 16px;
-  box-shadow: 0 1px 2px #211e420d;
+  box-shadow: 0 1px 2px #1114180d;
 }
 .cancel {
-  color: var(--strong, #181925);
+  color: var(--strong, #0c171c);
   background: var(--panel, white);
-  border-color: var(--border, #c9cddd);
+  border-color: var(--border, #c3c9ce);
 }
 .cancel:hover {
-  background: var(--layer, #f3f4fc);
+  background: var(--layer, #f4f5f6);
 }
 .primary {
   flex: 1;
-  color: white;
+  color: var(--canvas, white);
   background: var(--action, var(--ink));
 }
 .primary:hover {
   background: var(--action-hover, #383b52);
 }
 .primary:disabled {
-  background: var(--layer, #f3f4fc);
-  color: var(--subtle, #54596e);
+  background: var(--layer, #f4f5f6);
+  color: var(--subtle, #515c64);
   cursor: not-allowed;
 }
 .destination {
   margin-top: 14px;
   text-align: center;
-  color: var(--subtle, #54596e);
+  color: var(--subtle, #515c64);
 }
 .destination bdi {
-  color: var(--strong, #181925);
+  color: var(--strong, #0c171c);
   font-weight: 545;
 }
 :focus-visible {
@@ -254,7 +254,7 @@ button,
   display: flex;
   gap: 12px;
   align-items: center;
-  color: var(--accent, #464dbb);
+  color: var(--accent, #006f68);
   font-weight: 570;
   padding: 12px 0;
   margin: 12px 0 -12px;
@@ -264,12 +264,12 @@ button,
   min-width: 0;
 }
 .number.send-option {
-  background: var(--panel, #f6f7fb);
+  background: var(--panel, #f6f7f8);
   border-style: dashed;
 }
 .number.send-option:has(input:checked) {
   border-style: solid;
-  background: var(--selected, #eef0ff);
+  background: var(--selected, #eceff1);
 }
 .send-option:has(input:disabled),
 input:disabled {
@@ -279,5 +279,5 @@ input:disabled {
   font-size: 0.88rem;
 }
 .sharing a {
-  color: var(--accent, #464dbb);
+  color: var(--accent, #006f68);
 }

@@ -228,10 +228,10 @@ function shell(
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
-        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.2"><script src="/assets/workspace.js?v=4.4" type="module"></script>'
-        : '<link rel="stylesheet" href="/assets/home.css?v=4.2"><script src="/assets/home.js?v=4.0" defer></script>'
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.3"><script src="/assets/workspace.js?v=4.4" type="module"></script>'
+        : '<link rel="stylesheet" href="/assets/home.css?v=4.3"><script src="/assets/home.js?v=4.0" defer></script>'
     }
-    ${path === "/app/mensajes" ? '<link rel="stylesheet" href="/assets/messages.css?v=3.2">' : ""}
+    ${path === "/app/mensajes" ? '<link rel="stylesheet" href="/assets/messages.css?v=3.3">' : ""}
     ${isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.2" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${app ? workspaceHeader(path) : header(path, state)}
@@ -363,7 +363,7 @@ export function siteRouter(
       })
       .type("html")
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=4.2"><link rel="stylesheet" href="/assets/messages.css?v=3.2">
+    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=4.3"><link rel="stylesheet" href="/assets/messages.css?v=3.3">
     ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}
     ${themeHead}<script type="module" src="/assets/whatsapp-signup.js?v=3.1"></script></head>
     <body class="mc-embedded" data-route="/app/whatsapp"><main><div class="theme-row"><a href="/app/mensajes">← Volver a Mensajes</a>${themeButton}</div>

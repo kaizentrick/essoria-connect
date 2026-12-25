@@ -8,9 +8,9 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <meta name="robots" content="noindex">
     <title>Dashboard · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
-    <link rel="stylesheet" href="/assets/essoria.css?v=4.2">
+    <link rel="stylesheet" href="/assets/essoria.css?v=4.3">
     <link rel="stylesheet" href="/admin.css?v=3.1">
-    <link rel="stylesheet" href="/assets/operator-users.css?v=1.2">
+    <link rel="stylesheet" href="/assets/operator-users.css?v=1.3">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}
     <script src="/admin.js?v=3.1" type="module"></script>
     ${themeHead}

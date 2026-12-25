@@ -584,7 +584,7 @@ export function createOAuth({
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="refresh" content="0;url=${href}">
-      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.2">${themeHead}</head>
+      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.3">${themeHead}</head>
       <body><main class="consent-screen">${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section><h1>${title}</h1><p>Volviendo a <bdi>${escape(redirect.host)}</bdi>…</p>
       <footer><a class="primary" rel="noreferrer" href="${href}">Volver al agente</a></footer></section></main></body></html>`);
@@ -734,7 +734,7 @@ function consentProblem(res, retryId) {
   return res.status(400).type("html")
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Essoria</title>
-    <link rel="stylesheet" href="/assets/consent.css?v=3.2">${themeHead}</head><body><main class="consent-screen">
+    <link rel="stylesheet" href="/assets/consent.css?v=3.3">${themeHead}</head><body><main class="consent-screen">
     ${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
     <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">Revisar permisos</a></footer>` : ""}</section></main></body></html>`);
 }
@@ -801,7 +801,7 @@ function consentPage(
     .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
     <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css?v=3.2">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script>${themeHead}</head>
+    <link rel="stylesheet" href="/assets/consent.css?v=3.3">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script>${themeHead}</head>
     <body><main class="consent-screen">
       ${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">

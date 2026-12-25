@@ -1,7 +1,7 @@
 // A small blocking same-origin script applies the saved appearance before
 // first paint. No inline scripts or relaxed CSP are required.
 export const themeHead =
-  '<link rel="stylesheet" href="/assets/theme.css?v=1.0"><script src="/assets/theme.js?v=1.0"></script>';
+  '<link rel="stylesheet" href="/assets/theme.css?v=1.1"><script src="/assets/theme.js?v=1.1"></script>';
 export const themeButton = `<button class="theme-control" type="button" data-theme-toggle title="Cambiar apariencia" aria-label="Cambiar apariencia">
 <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path class="theme-moon" d="M20.7 14a9 9 0 0 1-10.6-10.7A9 9 0 1 0 20.7 14Z"/>

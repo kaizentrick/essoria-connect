@@ -2,7 +2,7 @@
   display: flex;
   gap: 24px;
   margin-bottom: 26px;
-  border-bottom: 1px solid var(--stroke, #dfe2ec);
+  border-bottom: 1px solid var(--stroke, #e2e5e8);
 }
 #operator-nav button {
   background: none;
@@ -120,8 +120,8 @@ select#user-filter {
 #user-directory > .directory-columns {
   border-radius: var(--radius) var(--radius) 0 0;
   padding-block: 13px;
-  background: var(--layer, #f3f4fc);
-  color: var(--subtle, #54596e);
+  background: var(--layer, #f4f5f6);
+  color: var(--subtle, #515c64);
   font-size: 0.83rem;
   font-weight: 550;
 }
@@ -138,7 +138,7 @@ select#user-filter {
 }
 .user-row summary:hover,
 .user-row[open] summary {
-  background: var(--panel, #f6f7fb);
+  background: var(--panel, #f6f7f8);
 }
 .user-row small {
   font-size: 0.83rem;
@@ -171,18 +171,18 @@ select#user-filter {
   display: inline-block;
   padding: 4px 10px;
   border-radius: 16px;
-  color: var(--subtle, #54596e);
-  background: var(--layer, #f3f4fc);
+  color: var(--subtle, #515c64);
+  background: var(--layer, #f4f5f6);
   font-size: 0.82rem;
   font-weight: 550;
 }
 .user-badge[data-access="trial"] {
-  color: var(--accent, #464dbb);
-  background: var(--selected, #eef0ff);
+  color: var(--accent, #006f68);
+  background: var(--selected, #eceff1);
 }
 .user-badge[data-access="paid"] {
-  color: var(--accent, #464dbb);
-  background: var(--selected, #eef0ff);
+  color: var(--accent, #006f68);
+  background: var(--selected, #eceff1);
 }
 .user-badge[data-access="inactive"] {
   color: var(--warning-ink, #86410c);
