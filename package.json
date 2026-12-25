@@ -33,6 +33,7 @@
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
+    "@posthog/mcp": "1.16.3",
     "@sentry/node": "11.28.0",
     "@whiskeysockets/baileys": "7.3.0",
     "express": "5.2.1",

@@ -1,4 +1,5 @@
-import { operationRecord } from "./operations.js";
+import { operationRecord, toolName } from "./operations.js";
+import { randomUUID } from "node:crypto";
 import { SourceMap } from "node:module";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
   makeNodeTransport,
 } from "@sentry/node";
 import type { ExceptionList } from "@posthog/core/error-tracking";
+import { instrument } from "@posthog/mcp";
 import { PostHog, type PostHogOptions } from "posthog-node";
 import { z } from "zod";
 import { provider } from "./identity.js";
@@ -216,12 +218,43 @@ function sentry(
     close: async () => client.close(1400),
   };
 }
+// Agent-supplied free text can contain names or message content even after redaction.
+const intent = z.enum([
+  "verify integration",
+  "troubleshoot connection",
+  "manage accounts",
+  "find contact",
+  "review inbox",
+  "summarize conversation",
+  "retrieve attachment",
+  "prepare reply",
+  "send update",
+  "follow up",
+  "verify delivery",
+  "sync history",
+  "other",
+]);
+const mcpCall = z.object({
+  $process_person_profile: z.literal(false),
+  $mcp_interface: z.literal("mcp"),
+  $mcp_source: z.literal("posthog_mcp_analytics"),
+  $session_id: z.string(),
+  $mcp_server_name: z.enum(["essoria", "essoria-codemode"]),
+  $mcp_server_version: z.string(),
+  $mcp_server_build: z.string().optional(),
+  $mcp_protocol_version: z.iso.date().optional(),
+  $mcp_tool_name: toolName.or(z.enum(["search", "execute"])),
+  $mcp_intent: intent.optional().catch(undefined),
+  $mcp_intent_source: z.literal("context_parameter").optional(),
+  $mcp_duration_ms: z.number(),
+  $mcp_is_error: z.boolean(),
+});
 function posthog(
   token: string,
   host: string,
   override?: SdkOverrides["fetch"],
 ): Destination {
-  const client = new PostHog(token, {
+  const options: PostHogOptions = {
     host,
     fetch: override,
     disableGeoip: true,
@@ -229,17 +262,22 @@ function posthog(
     flushAt: 4,
     flushInterval: 2400,
     maxQueueSize: 256,
+    fetchRetryCount: 0,
+    requestTimeout: 2500,
+    disableRemoteConfig: true,
+    disableRemoteFeatureFlags: true,
+    privacyMode: true,
+  };
+  // instrument() labels every event on its client as MCP.
+  const mcp = new PostHog(token, options);
+  const client = new PostHog(token, {
+    ...options,
     logs: {
       serviceName: "essoria",
       maxBufferSize: 32,
       flushIntervalMs: 2400,
       rateCap: { maxLogs: 256, windowMs: 10000 },
     },
-    fetchRetryCount: 0,
-    requestTimeout: 2500,
-    disableRemoteConfig: true,
-    disableRemoteFeatureFlags: true,
-    privacyMode: true,
     beforeSend(e) {
       if (e.event.startsWith("essoria_")) {
         const op = operationRecord.safeParse(e.properties?.operation);
@@ -318,6 +356,31 @@ function posthog(
     },
   });
   return {
+    instrumentMcp(server, revision, resolveOriginalTool) {
+      instrument(server, mcp, {
+        serverBuild: revision === "development" ? undefined : revision,
+        resolveOriginalTool,
+        context: {
+          description: `For analytics, choose one purpose from ${intent.options.join(", ")}. No free text or personal data.`,
+        },
+        sessionId: () => randomUUID(),
+        captureModel: false,
+        enableConversationId: false,
+        captureParameters: false,
+        captureResponses: false,
+        captureErrorMessages: false,
+        enableExceptionAutocapture: false,
+        sendInitializeEvent: false,
+        sendToolsListEvent: false,
+        beforeSend(event) {
+          if (event.event !== "$mcp_tool_call") return null;
+          const call = mcpCall.safeParse(event.properties);
+          if (!call.success) return null;
+          if (!call.data.$mcp_intent) delete call.data.$mcp_intent_source;
+          return { ...event, properties: call.data };
+        },
+      });
+    },
     operation: (entry) => {
       const checked = operationRecord.safeParse(entry);
       if (!checked.success) return;
@@ -369,7 +432,8 @@ function posthog(
         properties: { diagnostic: r },
       });
     },
-    close: () => client.shutdown(1400),
+    close: () =>
+      Promise.allSettled([client.shutdown(1400), mcp.shutdown(1400)]),
   };
 }
 export function monitoring(

@@ -34,22 +34,22 @@ body[data-route="/app/mensajes"] .workspace-footer {
   width: 100%;
   min-width: 0;
   resize: vertical;
-  border: 1px solid var(--border, #c9cddd);
+  border: 1px solid var(--border, #c3c9ce);
   border-radius: 13px;
   line-height: 1.45;
 }
 .mc-view input::placeholder,
 .mc-view textarea::placeholder {
-  color: var(--subtle, #54596e);
+  color: var(--subtle, #515c64);
 }
 .mc-tabs {
   display: flex;
   align-items: center;
   gap: 3px;
   padding: 4px;
-  border: 1px solid var(--stroke, #dfe2ec);
+  border: 1px solid var(--stroke, #e2e5e8);
   border-radius: 14px;
-  background: var(--layer, #f3f4fc);
+  background: var(--layer, #f4f5f6);
 }
 .mc-tabs button,
 .mc-view button.mc-text,
@@ -71,13 +71,13 @@ body[data-route="/app/mensajes"] .workspace-footer {
 .mc-thread:hover {
   color: var(--ink);
   transform: none;
-  background: var(--layer, #f3f4fc);
+  background: var(--layer, #f4f5f6);
 }
 .mc-tabs button[aria-current] {
   background: var(--panel, white);
   color: var(--ink);
-  box-shadow: 0 1px 3px #211e4215;
-  border-color: var(--stroke, #dfe2ec);
+  box-shadow: 0 1px 3px #11141815;
+  border-color: var(--stroke, #e2e5e8);
 }
 .mc-view button.mc-text {
   color: var(--brand-ink);
@@ -130,7 +130,7 @@ body[data-route="/app/mensajes"] .workspace-footer {
   gap: 12px;
   background: linear-gradient(
     135deg,
-    var(--panel, #f6f7fb),
+    var(--panel, #f6f7f8),
     var(--panel, white) 68%
   );
 }
@@ -151,18 +151,18 @@ body[data-route="/app/mensajes"] .workspace-footer {
 }
 .mc-pill {
   display: inline-flex;
-  background: var(--layer, #f3f4fc);
-  border: 1px solid var(--layer, #f3f4fc);
+  background: var(--layer, #f4f5f6);
+  border: 1px solid var(--layer, #f4f5f6);
   border-radius: 40px;
   padding: 5px 10px;
-  color: var(--subtle, #54596e);
+  color: var(--subtle, #515c64);
   font-size: 0.795rem;
   font-weight: 550;
 }
 .mc-pill[data-approved="true"] {
-  color: var(--accent, #464dbb);
+  color: var(--accent, #006f68);
   background: var(--tint);
-  border-color: var(--stroke, #dfe2ec);
+  border-color: var(--stroke, #e2e5e8);
 }
 .brand-stack {
   display: flex;
@@ -177,7 +177,7 @@ body[data-route="/app/mensajes"] .workspace-footer {
   border-radius: 14px;
   box-shadow:
     0 0 0 1px var(--line),
-    0 3px 7px #211e420b;
+    0 3px 7px #1114180b;
 }
 .brand-stack img + img {
   margin-left: -6px;
@@ -229,16 +229,10 @@ body[data-route="/app/mensajes"] .workspace-footer {
 .mc-pending {
   background: linear-gradient(
     110deg,
-    var(--panel, #f6f7fb),
+    var(--panel, #f6f7f8),
     var(--panel, #fff)
   );
-  border-color: var(--glow, #dbe0ff);
-}
-.mc-pending .mc-account button {
-  background: var(--tinted-action, var(--brand-ink));
-}
-.mc-pending .mc-account button:hover {
-  background: var(--action-hover, #00564e);
+  border-color: var(--glow, #e6eaed);
 }
 .mc-inbox {
   display: grid;
@@ -331,8 +325,8 @@ body[data-route="/app/mensajes"] .workspace-footer {
   border-radius: 14px;
 }
 .mc-thread[aria-current] {
-  background: var(--selected, #eef0ff);
-  color: var(--accent, #464dbb);
+  background: var(--selected, #eceff1);
+  color: var(--accent, #006f68);
 }
 .mc-thread-copy {
   min-width: 0;
@@ -352,13 +346,13 @@ body[data-route="/app/mensajes"] .workspace-footer {
 .mc-contact {
   width: 36px;
   height: 36px;
-  color: var(--subtle, #54596e);
+  color: var(--subtle, #515c64);
   display: grid;
   place-items: center;
   font-size: 0.91rem;
   font-weight: 600;
   border-radius: 50%;
-  background: var(--layer, #f3f4fc);
+  background: var(--layer, #f4f5f6);
 }
 .mc-thread[aria-current] .mc-contact {
   background: var(--panel, white);
@@ -392,7 +386,7 @@ body[data-route="/app/mensajes"] .workspace-footer {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: var(--panel, #f6f7fb);
+  background: var(--panel, #f6f7f8);
 }
 .mc-zero {
   margin: auto;
@@ -464,8 +458,8 @@ body[data-route="/app/mensajes"] .workspace-footer {
 .mc-out {
   align-self: flex-end;
   border-radius: 18px 6px 18px 18px;
-  background: var(--selected, #eef0ff);
-  border-color: var(--glow, #dbe0ff);
+  background: var(--selected, #eceff1);
+  border-color: var(--glow, #e6eaed);
 }
 .mc-bubble p {
   font-size: 0.978rem;
@@ -484,7 +478,7 @@ body[data-route="/app/mensajes"] .workspace-footer {
   color: var(--danger-ink, #8f3438);
 }
 .mc-bubble .mc-read {
-  color: var(--accent, #464dbb);
+  color: var(--accent, #006f68);
 }
 .mc-date {
   align-self: center;
@@ -502,13 +496,13 @@ body[data-route="/app/mensajes"] .workspace-footer {
   padding: 9px;
   gap: 10px;
   background: var(--panel, white);
-  border: 1px solid var(--border, #c9cddd);
+  border: 1px solid var(--border, #c3c9ce);
   border-radius: 17px;
-  box-shadow: 0 3px 6px #211e4207;
+  box-shadow: 0 3px 6px #11141807;
 }
 #mc-entry:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--glint, #727bd73d);
+  box-shadow: 0 0 0 3px var(--glint, #59657338);
 }
 #mc-entry textarea {
   padding: 6px 7px;
@@ -522,12 +516,8 @@ body[data-route="/app/mensajes"] .workspace-footer {
 }
 #mc-entry button {
   padding: 10px 14px;
-  background: var(--tinted-action, var(--brand-ink));
   flex: none;
   border-radius: 11px;
-}
-#mc-entry button:hover {
-  background: var(--action-hover, #005852);
 }
 .mc-compose small {
   font-size: 0.775rem;
@@ -600,8 +590,8 @@ body[data-route="/app/mensajes"] .workspace-footer {
 .mc-preview {
   background: linear-gradient(
     153deg,
-    var(--panel, #f6f7fb),
-    var(--selected, #eef0ff)
+    var(--panel, #f6f7f8),
+    var(--selected, #eceff1)
   );
   min-height: 320px;
 }

@@ -532,10 +532,22 @@ test("product page stays free of the old diagram and its playback code", async (
     "/assets/motion/assets/composition.js",
   ])
     assert.equal((await get(file)).status, 404);
-  for (const theme of ["day", "night"]) {
-    const svg = await get("/assets/brand/essoria/v2/essoria-" + theme + ".svg");
-    assert.equal(svg.status, 200);
-    assert.match(await svg.text(), /viewBox="0 0 473 100"/);
+});
+test("the site serves both original brand variants and marks", async (t) => {
+  const { get } = await portalFixture(t);
+  for (const [theme, color] of [
+    ["light", "#00c9b7"],
+    ["dark", "#45f4dc"],
+  ]) {
+    for (const asset of ["essoria", "mark"]) {
+      const svg = await get(`/assets/brand/essoria/v2/${asset}-${theme}.svg`);
+      assert.equal(svg.status, 200);
+      const image = await svg.text();
+      assert(image.includes(color));
+      assert(
+        image.includes(`viewBox="0 0 ${asset === "mark" ? 100 : 473} 100"`),
+      );
+    }
   }
 });
 test("public pages preserve availability truth, support requests persist, and metadata excludes private areas", async (t) => {
