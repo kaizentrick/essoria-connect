@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { monitoring } from "../dist/monitoring.js";
 import { Diagnostics } from "../dist/diagnostics.js";
 import {
   fixture,
@@ -218,6 +223,90 @@ function denied(r) {
     /private-.*-grant|Pedido en|"15551234567"|"7021003210566001"|"9033003820566101"|¿A qué hora/,
   );
 }
+test("MCP v1, v2 and Code Mode flush one private event per tool call with only declared intent", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "essoria-mcp-analytics-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const events = [];
+  const revision = "a".repeat(40);
+  const diagnostics = monitoring(
+    dir,
+    {
+      POSTHOG_PROJECT_TOKEN: "phc_" + "b".repeat(32),
+      POSTHOG_HOST: "https://us.i.posthog.com",
+      ESSORIA_REVISION: revision,
+    },
+    {
+      fetch: async (_, options) => {
+        const b = Buffer.from(options.body);
+        const data = JSON.parse((b[0] === 31 ? gunzipSync(b) : b).toString());
+        events.push(...(data.batch ?? []));
+        return Response.json({ results: {} });
+      },
+    },
+  );
+  const f = await fixture(t, {}, undefined, diagnostics);
+  const { account } = await me(f);
+  const { token } = f.service.access.issue(account.id, ["read"]);
+  const client = agent(f, token);
+  const context = "verify integration";
+  const health = (await client.list()).find(
+    (t) => t.name === "whatsapp_health_get",
+  );
+  assert(health.annotations.readOnlyHint);
+  assert.deepEqual(Object.keys(health.inputSchema.properties), ["context"]);
+  assert(health.inputSchema.properties.context.description.includes(context));
+  assert.equal((await client.read(health.name, { context })).status, "ok");
+  await agent(f, token, true).read("whatsapp_account_list", {
+    context: "SENTINEL",
+  });
+  const code = agent(f, token, false, "/mcp/code");
+  assert(
+    !(await code.call("search", { code: 'async () => "SENTINEL"' })).result
+      .isError,
+  );
+  denied(await client.call("SENTINEL"));
+  await f.service.close();
+  const calls = events.filter((e) => e.event === "$mcp_tool_call");
+  assert.deepEqual(
+    calls.map(({ properties: p }) => [
+      p.$mcp_server_name,
+      p.$mcp_tool_name,
+      p.$mcp_protocol_version,
+      p.$mcp_intent,
+      p.$mcp_intent_source,
+    ]),
+    [
+      [
+        "essoria",
+        "whatsapp_health_get",
+        "2025-03-26",
+        context,
+        "context_parameter",
+      ],
+      ["essoria", "whatsapp_account_list", "2026-07-28", undefined, undefined],
+      ["essoria-codemode", "search", "2025-03-26", undefined, undefined],
+    ],
+  );
+  for (const e of calls) {
+    assert.equal(e.properties.$lib, "posthog-node-mcp");
+    assert.equal(e.properties.$mcp_server_build, revision);
+    assert.equal(e.properties.$mcp_is_error, false);
+    assert.equal(e.options.process_person_profile, false);
+  }
+  assert(
+    events.some(
+      (e) =>
+        e.event === "essoria_tool" && e.properties.$lib !== "posthog-node-mcp",
+    ),
+  );
+  const payload = JSON.stringify(events);
+  assert(!payload.includes(token) && !payload.includes(account.id));
+  assert.doesNotMatch(
+    payload,
+    /SENTINEL|\$mcp_(parameters|response|client|error_message)/,
+  );
+});
+
 test("OAuth without QR exposes all three official inboxes via both MCP transports and replies to the original thread only", async (t) => {
   const f = await fixture(t);
   await install(f);

@@ -396,6 +396,7 @@ export class Service {
                     this.tools.execute(spec.name, args, principal),
                 );
               }
+              this.diagnostics.instrumentMcp(server);
               return server;
             },
             { legacy: "reject" },
@@ -430,6 +431,12 @@ export class Service {
             sessionIdGenerator: undefined,
             enableJsonResponse: true,
           });
+        this.diagnostics.instrumentMcp(server, (name) => {
+          const tool = this.tools
+            .visible(res.locals.principal)
+            .find((t) => t.name === name);
+          return tool && { inputSchema: tool.schema };
+        });
         res.on("close", () => {
           void transport.close().catch(() => {});
           void server.close().catch(() => {});

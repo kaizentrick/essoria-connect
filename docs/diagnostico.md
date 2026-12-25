@@ -20,6 +20,12 @@ En Analytics filtra por `environment=production` y `release`. En Logs filtra por
 | `message`, `media`, `receipt` | Operación, tipo de adjunto, tamaño, aceptación, incertidumbre y recibos |
 | `account`, `consent`, `agent`, `theme`, `billing` | Acciones y resultados de ajustes y conexiones |
 
+### Llamadas MCP
+
+En **MCP Analytics → Activity** busca `$mcp_tool_call` de `essoria` o `essoria-codemode`. El puente stdio usa el mismo servidor HTTP. El evento incluye herramienta, versión, duración, resultado y, si está disponible, la revisión del servidor. No guarda argumentos, respuestas ni texto de errores.
+
+Tras reiniciar el servicio, abre una sesión nueva y llama a `whatsapp_health_get` con `{"context":"verify integration"}` y permiso de lectura. Comprueba `$mcp_intent` y `$mcp_intent_source=context_parameter`. Solo se conservan las finalidades de la lista de `context`. Si el agente la omite o envía texto libre, la llamada se registra sin intención.
+
 ### Interrupciones de WhatsApp por QR
 
 En PostHog busca el evento `essoria_connection`. En Logs de PostHog y Sentry busca `essoria_connection.interrupted` y `essoria_connection.recovered`. El mismo cambio comparte una referencia aleatoria en los dos destinos. Una interrupción y su recuperación tienen referencias distintas. Cada recuperación incluye `duration_ms` con el tiempo del corte. Cada interrupción indica, si se conoce, el tiempo que llevaba abierta la conexión en `uptime_ms`. Filtra por `channel=qr` para separar los teléfonos de los canales oficiales.
