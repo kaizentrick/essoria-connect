@@ -33,7 +33,9 @@ class OnlineBackup(unittest.TestCase):
             self.live.append(db)
         app = self.root / 'opt/essoria-connect'
         for p in (self.data / 'master.key', self.data / 'admin.token',
-                  self.root / 'etc/essoria-connect/runtime.env', app / 'releases/a/bin/node'):
+                  self.root / 'etc/essoria-connect/runtime.env', app / 'releases/a/bin/node',
+                  self.root / 'etc/systemd/system/essoria-connect.service',
+                  app / 'releases/a/dist/cli.js'):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b'synthetic')
         (app / 'current').symlink_to('releases/a')
@@ -50,6 +52,7 @@ class OnlineBackup(unittest.TestCase):
             receipt = backup.backup(self.key, self.root, self.memory)
         self.assertEqual(list(self.memory.iterdir()), [])
         self.assertTrue(receipt['online_snapshot'])
+        self.assertEqual(receipt['foreign_keys'], 'ok')
         archive = Path(receipt['archive'])
         self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
         self.assertTrue(archive.read_bytes().startswith(b'Salted__'))
@@ -71,6 +74,27 @@ class OnlineBackup(unittest.TestCase):
         self.assertCountEqual(seen, backup.DATABASES)
         for db in self.live:
             self.assertEqual(db.execute('SELECT * FROM items').fetchall(), [(1,), (2,)])
+
+    def test_invalid_relationship_rejects_backup(self):
+        self.live[0].executescript('PRAGMA foreign_keys=OFF; CREATE TABLE parent(id INTEGER PRIMARY KEY);'
+                                   'CREATE TABLE child(id INTEGER REFERENCES parent); INSERT INTO child VALUES (1);')
+        self.assertEqual(self.live[0].execute('PRAGMA integrity_check').fetchone(), ('ok',))
+        with self.assertRaisesRegex(RuntimeError, 'foreign key'):
+            backup.backup(self.key, self.root, self.memory)
+        self.assertFalse(list(self.root.rglob('*.enc')))
+
+    def test_missing_provider_or_unwritten_receipt_fails_closed(self):
+        provider = self.data / 'providers/mail.json'
+        provider.parent.mkdir()
+        provider.touch()
+        with self.assertRaisesRegex(RuntimeError, 'recovery file'):
+            backup.backup(self.key, self.root, self.memory)
+        provider.write_bytes(b'{}')
+        with patch.object(backup.json, 'dump', side_effect=OSError('receipt')):
+            with self.assertRaisesRegex(OSError, 'receipt'):
+                backup.backup(self.key, self.root, self.memory)
+        for pattern in ('*.enc', '*.receipt.*'):
+            self.assertFalse(list(self.root.rglob(pattern)))
 
     def test_failure_preserves_live_writer(self):
         with patch.object(backup, 'verify', side_effect=RuntimeError('corruption')):

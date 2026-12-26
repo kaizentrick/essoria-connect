@@ -68,6 +68,8 @@ def snapshots(data, memory):
             with closing(sqlite3.connect(dest.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
                 if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                     raise RuntimeError('SQLite integrity check failed')
+                if db.execute('PRAGMA foreign_key_check').fetchone() is not None:
+                    raise RuntimeError('SQLite foreign key check failed')
         yield files
 
 
@@ -164,17 +166,27 @@ def backup(key, base=Path('/'), memory=Path('/dev/shm')):
     current = base / 'opt/essoria-connect/current'
     release = current.resolve(strict=True)
     paths = [data, config, current, release, current.parent / 'bin']
-    paths += [base / 'etc/systemd/system' / name for name in (
+    units = [base / 'etc/systemd/system' / name for name in (
         'essoria-connect.service', 'essoria-connect-tunnel.service',
         'essoria-connect-backup-retention.service', 'essoria-connect-backup-retention.timer')]
-    required = [data / 'master.key', data / 'admin.token', config / 'runtime.env', release / 'bin/node']
+    paths += units
+    required = [data / 'master.key', data / 'admin.token', config / 'runtime.env',
+                release / 'bin/node', release / 'dist/cli.js', units[0]]
+    # A self-hosted install can omit Stripe, providers and the tunnel. Once
+    # configured, those files must be restorable with the same release.
+    optional = [config / 'stripe.env', config / 'tunnel-token', current.parent / 'bin/cloudflared',
+                *units[1:], *(data / 'providers').glob('*.json')]
+    required.extend(p for p in optional if p.exists() or p.is_symlink())
+    if any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in required):
+        raise RuntimeError('Missing or unsafe recovery file')
     with (root / '.backup.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         archive = root / (stamp + '.tar.enc')
         partial = root / (stamp + '.partial.enc')
         receipt_file = root / (stamp + '.receipt.json')
-        if any(p.exists() for p in (archive, partial, receipt_file)):
+        pending = root / (stamp + '.receipt.tmp')
+        if any(p.exists() or p.is_symlink() for p in (archive, partial, receipt_file, pending)):
             raise FileExistsError('Existing archive preserved')
         def version(path):
             s = path.stat()
@@ -189,16 +201,20 @@ def backup(key, base=Path('/'), memory=Path('/dev/shm')):
                 raise RuntimeError('Installation changed during backup')
             with partial.open('rb') as f:
                 checksum = digest(f)
-            partial.rename(archive)
-            receipt = {'archive': str(archive), 'bytes': archive.stat().st_size, 'sha256': checksum,
+            receipt = {'archive': str(archive), 'bytes': partial.stat().st_size, 'sha256': checksum,
                        'verified_entries': count, 'encrypted': True, 'release': release.name,
-                       'online_snapshot': True, 'sqlite_integrity': 'ok'}
-            with receipt_file.open('x') as f:
+                       'online_snapshot': True, 'sqlite_integrity': 'ok', 'foreign_keys': 'ok'}
+            with pending.open('x') as f:
                 json.dump(receipt, f, indent=2)
                 f.write('\n')
+                f.flush()
+                os.fsync(f.fileno())
+            partial.rename(archive)
+            pending.rename(receipt_file)
             return receipt
         finally:
             partial.unlink(missing_ok=True)
+            pending.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
