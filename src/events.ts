@@ -123,9 +123,23 @@ export class AgentEvents {
     CREATE INDEX IF NOT EXISTS subs_owner ON agent_subscriptions(owner);
     CREATE TABLE IF NOT EXISTS agent_deliveries(id TEXT PRIMARY KEY,sub TEXT NOT NULL REFERENCES agent_subscriptions(id) ON DELETE CASCADE,chat TEXT NOT NULL,message TEXT NOT NULL,occurred INTEGER NOT NULL,due INTEGER NOT NULL,attempt INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS deliveries_due ON agent_deliveries(due);
-    CREATE INDEX IF NOT EXISTS deliveries_sub ON agent_deliveries(sub);
     CREATE TRIGGER IF NOT EXISTS event_grant_removed AFTER DELETE ON slots WHEN OLD.kind='access-key' BEGIN DELETE FROM agent_subscriptions WHERE owner=OLD.id; END;
     CREATE TRIGGER IF NOT EXISTS event_subscription_removed AFTER DELETE ON agent_subscriptions BEGIN DELETE FROM slots WHERE kind='agent-callback' AND account=OLD.account AND id=OLD.id; END;`);
+    // SQLITE_FULL may roll back the caller's transaction.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS deliveries_sub ON agent_deliveries(sub)",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for delivery index, retrying on next open",
+        );
+      }
+    }
     this.activeSubscriptions = store.db.prepare(
       "SELECT * FROM agent_subscriptions WHERE account=? AND expires>?",
     );
