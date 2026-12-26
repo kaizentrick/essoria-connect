@@ -93,7 +93,7 @@ test("PN/LID aliases merge late history without changing original message identi
   assert.equal(f.store.contacts(a.id, "%", 10, 0).length, 1);
   assert.equal(f.store.contacts(a.id, "nomatch", 10, 0).length, 0);
 });
-test("chat pages merge legacy phone and LID rows before filtering and pagination", (t) => {
+test("chat pages preserve legacy phone and LID rows across filters and offsets", (t) => {
   const f = fixture(t),
     a = f.store.createAccount("A").id,
     b = f.store.createAccount("B").id,
@@ -121,6 +121,34 @@ test("chat pages merge legacy phone and LID rows before filtering and pagination
     ["a", "old"],
   );
   assert.deepEqual(f.store.messages(b, { ...page, chat: lid, offset: 0 }), []);
+});
+test("legacy pages keep tied message identities in the original account order", (t) => {
+  const f = fixture(t),
+    account = f.store.createAccount("A").id,
+    phone = "15550000002@s.whatsapp.net",
+    lid = "1234@lid";
+  for (const [jid, outgoing] of [
+    [phone, true],
+    [lid, false],
+    [phone, false],
+    [lid, true],
+  ])
+    f.sessions.ingest(account, message("same", jid, outgoing));
+  f.store.db
+    .prepare("INSERT INTO aliases VALUES(?,?,?)")
+    .run(account, phone, lid);
+  for (const filters of [{}, { id: "same" }, { fromMe: true }]) {
+    const page = { ...filters, limit: 2, offset: 1 };
+    const expected = f.store.messages(account, page);
+    assert.deepEqual(
+      f.store.messages(account, { ...page, chat: phone }),
+      expected,
+    );
+    assert.deepEqual(
+      f.store.messages(account, { ...page, chat: lid }),
+      expected,
+    );
+  }
 });
 test("receipts are monotonic, survive arriving first, and target outgoing identity and group participant", (t) => {
   const f = fixture(t),

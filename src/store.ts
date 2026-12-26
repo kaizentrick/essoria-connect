@@ -543,19 +543,26 @@ export class Store {
       offset: number;
     },
   ): StoredMessage[] {
-    let source = "messages";
-    const args: (string | number)[] = [];
+    let sql = "SELECT * FROM messages WHERE account=?";
+    const args: (string | number)[] = [account];
     if (options.chat) {
       const c = this.canonical(account, options.chat);
-      // Keep the canonical page ordered by message_chat and probe only legacy aliases.
-      source = `(SELECT * FROM messages WHERE chat=?
-        UNION ALL
-        SELECT m.* FROM aliases a CROSS JOIN messages m
-        ON m.account=a.account AND m.chat=a.alias WHERE a.canonical=?)`;
-      args.push(c, c);
+      // Older stores may still have phone rows. Keep their original order across aliases.
+      const legacy = this.db
+        .prepare(
+          `SELECT 1 FROM aliases a WHERE a.account=? AND a.canonical=?
+           AND EXISTS (SELECT 1 FROM messages m WHERE m.account=a.account AND m.chat=a.alias)`,
+        )
+        .get(account, c);
+      if (legacy) {
+        sql +=
+          " AND (chat=? OR chat IN (SELECT alias FROM aliases WHERE account=? AND canonical=?))";
+        args.push(c, account, c);
+      } else {
+        sql += " AND chat=?";
+        args.push(c);
+      }
     }
-    let sql = `SELECT * FROM ${source} WHERE account=?`;
-    args.push(account);
     if (options.id) {
       sql += " AND id=?";
       args.push(options.id);
