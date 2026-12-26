@@ -8,11 +8,12 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <meta name="robots" content="noindex">
     <title>Dashboard · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
-    <link rel="stylesheet" href="/assets/essoria.css?v=4.3">
+    <link rel="stylesheet" href="/assets/essoria.css?v=4.4">
     <link rel="stylesheet" href="/admin.css?v=3.1">
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.3">
-    ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}
-    <script src="/admin.js?v=3.1" type="module"></script>
+    <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
+    ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
+    <script src="/admin.js?v=3.2" type="module"></script>
     ${themeHead}
   </head>
   <body>
@@ -34,6 +35,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
         <nav id="operator-nav" aria-label="Dashboard" hidden>
           <button id="show-users" aria-controls="users" aria-pressed="true">${icon("user")}Usuarios</button>
           <button id="show-instances" aria-controls="instances" aria-pressed="false">${icon("grid")}Instancias</button>
+          <button id="show-support" aria-controls="support" aria-pressed="false">${icon("chat")}Soporte<span id="support-count" hidden></span></button>
         </nav>
         <section id="users" aria-labelledby="show-users" hidden>
           <dl id="user-totals" hidden>
@@ -90,6 +92,55 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
           </section>
           <div id="accounts"></div>
         </section>
+        <section id="support" aria-labelledby="show-support" hidden>
+          <div class="support-bar">
+            <h2>Solicitudes de soporte</h2>
+            <select id="support-filter" aria-label="Filtrar solicitudes por estado">
+              <option value="all">Todas</option>
+              <option value="open">Nuevas</option>
+              <option value="in_progress">En revisión</option>
+              <option value="resolved">Resueltas</option>
+            </select>
+            <button class="secondary" id="refresh-support">Actualizar</button>
+          </div>
+          <p id="support-status" role="status"></p>
+          <div id="support-rows"></div>
+          <div id="support-pages" hidden>
+            <button class="secondary" id="previous-support">Anterior</button>
+            <span id="support-page"></span>
+            <button class="secondary" id="next-support">Siguiente</button>
+          </div>
+          <template id="support-ticket">
+            <details class="ticket">
+              <summary><span><strong></strong><small></small></span><time></time><span class="user-badge"></span></summary>
+              <div class="ticket-detail">
+                <div class="ticket-actions">
+                  <small></small>
+                  <button class="secondary" data-status="in_progress">En revisión</button>
+                  <button class="secondary" data-status="resolved">${icon("check")}Resolver</button>
+                  <button class="secondary" data-status="open">Reabrir</button>
+                </div>
+                <p class="ticket-message" dir="auto"></p>
+                <div class="ticket-replies"></div>
+                <p class="ticket-warning" hidden></p>
+                <form autocomplete="off">
+                  <label>Responder por correo<textarea rows="3" maxlength="4000" required spellcheck="false"></textarea></label>
+                  <button>Revisar respuesta</button>
+                </form>
+              </div>
+            </details>
+          </template>
+          <dialog id="support-confirm" aria-labelledby="support-confirm-title">
+            <h2 id="support-confirm-title">¿Enviar esta respuesta?</h2>
+            <p>Se enviará por correo a <strong id="support-to"></strong>.</p>
+            <p>La dirección del formulario no está verificada. No compartas datos privados.</p>
+            <p class="ticket-message" id="support-preview" dir="auto"></p>
+            <div class="dialog-actions">
+              <button id="support-edit" class="secondary" autofocus>Seguir editando</button>
+              <button id="support-send">Enviar respuesta</button>
+            </div>
+          </dialog>
+        </section>
       </section>
       <footer>Essoria en tu servidor · <a href="/estado">Estado del servicio</a></footer>
     </main>
@@ -122,6 +173,7 @@ footer{color:var(--body);font-size:.86rem;margin-top:28px}
 
 export const adminJs = `
 import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
+import { createSupportInbox } from "/assets/operator-support.js?v=1.0";
 (() => {
   let key = "",
     allowed = new Set(),
@@ -157,28 +209,32 @@ import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
     reconnecting:"Reconectando",connection_rejected:"Conexión rechazada",paused:"Pausado",logged_out:"Desvinculado",
     error:"Requiere atención",identity_mismatch:"Número diferente",replaced:"Conexión reemplazada"
   };
-  const directory = createUserDirectory(states, () => {
+  function unauthorized() {
     clearSession();
     notice("Tu acceso terminó. Vuelve a ingresar con tu clave.");
-  });
-  function showSection(users) {
+  }
+  const directory = createUserDirectory(states, unauthorized);
+  const support = createSupportInbox(() => key, unauthorized);
+  function showSection(section) {
+    if (!key || (section !== "instances" && el("operator-nav").hidden)) return;
     notice("");
-    el("users").hidden = !users;
-    el("instances").hidden = users;
-    el("show-users").setAttribute("aria-pressed", String(users));
-    el("show-instances").setAttribute("aria-pressed", String(!users));
-    if (users) {
+    for (const id of ["users", "instances", "support"]) {
+      el(id).hidden = section !== id;
+      el("show-" + id).setAttribute("aria-pressed", String(section === id));
+    }
+    if (section !== "instances") {
       stopPair();
       el("accounts").replaceChildren();
-      void directory.load(key);
-    } else {
-      directory.clear();
-      void refresh().catch(e => notice(e.message));
     }
+    if (section === "users") void directory.load(key);
+    else directory.clear();
+    if (section === "instances") void refresh().catch(e => notice(e.message));
+    if (!el("operator-nav").hidden) support.load();
   }
-  el("show-users").onclick = () => showSection(true);
-  el("show-instances").onclick = () => showSection(false);
-  el("refresh-users").onclick = () => directory.load(key);
+  el("show-users").onclick = () => showSection("users");
+  el("show-instances").onclick = () => showSection("instances");
+  el("show-support").onclick = () => showSection("support");
+  el("refresh-users").onclick = () => showSection("users");
   async function refresh() {
     const rows = data(await call("whatsapp_account_list")).accounts;
     if (!key || el("instances").hidden) return;
@@ -333,12 +389,12 @@ import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
       const access = await r.json();
       if (!key) return;
       allowed = new Set(access.tools);
-      el("operator-nav").hidden = !access.operator;
+      el("operator-nav").hidden = access.operator !== true;
       el("workspace").hidden = false;
       el("operator-exit").hidden = false;
       el("login").hidden = true;
       el("create").hidden = !allowed.has("whatsapp_account_create");
-      showSection(access.operator === true);
+      showSection(access.operator === true ? "users" : "instances");
     } catch (e) {
       key = "";
       allowed.clear();
@@ -362,6 +418,8 @@ import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
     key = "";
     allowed.clear();
     directory.clear();
+    support.clear();
+    el("support").hidden = true;
     el("operator-nav").hidden = true;
     el("users").hidden = true;
     el("instances").hidden = true;
@@ -387,6 +445,7 @@ import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
   el("close-pairing").onclick = stopPair;
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && selected) void poll();
+    if (!document.hidden && !el("operator-nav").hidden && el("support").hidden) support.load();
   });
 })();
 `;

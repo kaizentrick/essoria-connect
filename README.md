@@ -22,7 +22,9 @@ WhatsApp QR usa Baileys y un dispositivo vinculado. **No es la API oficial de Me
 
 La portada se genera en `src/home.ts` y las páginas en `src/website.ts`. El CSS y el movimiento de la web pública se cargan por separado del panel. Los archivos de marca están en `public/brand/essoria/v2`. Los originales se conservan en la carpeta superior.
 
-Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en `support_requests`. No crea cuentas ni envía correos. Con el registro abierto, la llamada dirige a la prueba de siete días. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
+En `/guias` se explican las conexiones con ChatGPT, Claude y Codex, la búsqueda de mensajes, el precio de varias líneas y los límites del QR frente a la API oficial. El índice y cada artículo se sirven en HTML y aparecen en el sitemap.
+
+Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en **Soporte** de `/dashboard`. Esta acción no crea cuentas ni envía correos automáticos. Con el registro abierto, la llamada dirige a la prueba de siete días. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
 
 El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. **Mensajes** incluye los canales empresariales, las respuestas manuales y las plantillas de servicio. En **Mi cuenta** puedes consultar el saldo y los ajustes de seguridad, elegir cuántas instancias contratar, gestionar pagos y cancelar la renovación. El **Dashboard** de administración se abre en `/dashboard` con la clave del operador.
 

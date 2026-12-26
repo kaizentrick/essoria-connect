@@ -25,6 +25,8 @@ import { createOAuth } from "./oauth.mjs";
 import type { DriverFactory } from "./driver.js";
 import { adminHtml, adminCss, adminJs } from "./admin.js";
 import { Portal, portalOptions, type PortalOptions } from "./portal.js";
+import { Support } from "./support.js";
+import { guideNavigation } from "./guides.js";
 import { siteRouter } from "./website.js";
 import { codeModeServer } from "./codemode.js";
 
@@ -51,6 +53,7 @@ export class Service {
   readonly access: Access;
   readonly tools: Tools;
   readonly portal: Portal;
+  private readonly support: Support;
   readonly app = express();
   readonly http: HttpServer;
   private oauth: any;
@@ -231,6 +234,14 @@ export class Service {
     };
     this.portal.meta.reserveMedia = reserveMedia;
     this.app.use(this.portal.router);
+    if (this.diagnostics.enabled)
+      this.app.get(
+        ["/guias", "/guias/:slug", "/registro", "/solicitar-acceso"],
+        (req, _res, next) => {
+          guideNavigation(req, config.publicUrl, this.diagnostics.track);
+          next();
+        },
+      );
     const plan = this.portal.billing.publicState();
     this.app.use(
       siteRouter(config, {
@@ -463,11 +474,26 @@ export class Service {
         ...(res.locals.operator && { operator: true }),
       }),
     );
-    this.app.get("/api/operator/users", requireAuth, (req, res) => {
-      if (!res.locals.operator)
-        return void res
-          .status(403)
-          .json({ error: "Acceso de operador requerido." });
+    const operator = [
+      requireAuth,
+      (_req: Request, res: Response, next: () => void) => {
+        if (!res.locals.operator)
+          return void res
+            .status(403)
+            .json({ error: "Acceso de operador requerido." });
+        res.set("Cache-Control", "private, no-store, no-transform");
+        next();
+      },
+    ];
+    this.support = new Support(this.store, options.mailer, this.diagnostics);
+    this.app.get("/api/operator/support", ...operator, this.support.list);
+    this.app.post(
+      "/api/operator/support/:action",
+      ...operator,
+      express.json({ limit: "32kb" }),
+      this.support.change,
+    );
+    this.app.get("/api/operator/users", ...operator, (req, res) => {
       const cursor = z
         .object({
           before: z
@@ -479,7 +505,6 @@ export class Service {
         .safeParse(req.query);
       if (!cursor.success)
         return void res.status(400).json({ error: "Página no válida." });
-      res.set("Cache-Control", "private, no-store, no-transform");
       const page = this.portal.operatorUsers(cursor.data.before);
       this.diagnostics.track({
         event: "account",
@@ -598,6 +623,7 @@ export class Service {
       this.portal.wake.stop(),
       this.portal.events.stop(),
       this.portal.accounts.outbox.stop(),
+      this.support.stop(),
     ]);
     this.oauth.store.db.close();
     this.store.close();

@@ -21,6 +21,12 @@ La empresa contrata una sola suscripción mensual. El precio final se muestra en
 - Eliminar un número libera espacio para otro y conserva el consumo acumulado. Para reducir la suscripción hay que retirar primero las instancias sobrantes y luego confirmar la cantidad en Stripe. Stripe calcula el ajuste proporcional y puede aplicar un saldo a favor a las próximas facturas. Cancelar la renovación conserva el acceso hasta el fin del período pagado. Eliminar la cuenta cancela inmediatamente la suscripción antes de borrar sus datos locales.
 - Al vencer el acceso se pausan las sesiones QR sin cerrar la sesión en el teléfono. El servicio respeta las pausas manuales. Los propietarios ya autorizados conservan su acceso permanente y el medidor histórico independiente.
 
+## Consentimiento y avisos de renovación
+
+Antes de contratar o cambiar la cantidad, la persona confirma el importe mensual. El servidor valida la versión, cantidad, moneda, importe y la próxima renovación disponible. Guarda la constancia en `billing_consents` con una huella de la sesión. Gestionar o cancelar no exige volver a aceptar.
+
+En la cuenta de producción de Stripe, en **Billing → Suscripciones y correos**, configura el aviso de próxima renovación para **7 días antes**. Comprueba el ajuste al cambiar de cuenta o proveedor. Stripe gestiona los avisos de las suscripciones elegibles. Consulta su [documentación de correos](https://docs.stripe.com/billing/revenue-recovery/customer-emails) y comprueba el historial del cliente antes de confirmar un envío.
+
 ## Reservas de números QR
 
 Cuando se configura un presupuesto QR, Essoria calcula por empresa cuántas plazas ocupan las conexiones en uso o vinculadas con acceso vigente, cuántas requiere la suscripción y cuántas se reservaron durante el pago. Toma la mayor de las tres cantidades y suma los resultados de todas las empresas. Así una prueba con un QR que pasa a un plan de cinco consume cinco plazas en total. Las instancias contratadas conservan su espacio aunque todavía no se haya escaneado el código.

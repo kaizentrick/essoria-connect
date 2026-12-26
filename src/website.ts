@@ -1,4 +1,5 @@
 import { themeButton, themeHead } from "./theme.js";
+import { guidePages } from "./guides.js";
 import { amountLabel, money, plan } from "./plan.js";
 import {
   privacy,
@@ -66,20 +67,22 @@ const guideList = `<div class="agent-guides">${[
 function publicPages(state: Availability) {
   const pages: Record<
     string,
-    { title: string; description: string; body: string }
+    { title: string; description: string; body: string; updated?: string }
   > = {
+    ...guidePages(state),
     "/": {
-      title: "Conecta tu IA con WhatsApp",
+      title: "Conecta WhatsApp con ChatGPT, Claude y Codex",
       description:
-        "Usa ChatGPT, Claude o tu agente de IA para resumir conversaciones, encontrar pendientes y responder mensajes de WhatsApp con Essoria.",
+        "Essoria conecta WhatsApp con tu agente de IA por MCP. Busca mensajes, resume chats y prepara respuestas. El acceso por QR es no oficial.",
       body: home(state),
     },
     "/producto": {
-      title: "Cómo funciona Essoria",
+      title: "Cómo funciona WhatsApp con IA por QR y MCP",
+      updated: "2026-12-25",
       description:
-        "Vincula WhatsApp por QR, conecta tu agente por MCP y decide a qué números le das acceso.",
-      body: `<div class="document-opening"><p class="eyebrow">Producto</p><h1>De WhatsApp a tu agente.</h1><p class="lead">Essoria conecta tus conversaciones con la IA que tú elijas. Puedes seguir usando WhatsApp desde tu teléfono.</p>${startLink(state)}</div>
-    <article class="reading-copy"><h2>Elige qué conexiones compartir</h2><p>Al conectar un agente con OAuth, elige los números por QR y los canales oficiales habilitados que podrá leer. Las respuestas en Meta y los envíos por QR se autorizan por separado. Revoca el acceso desde tu cuenta.</p><h2>Tu teléfono sigue contigo</h2><p>La vinculación por QR utiliza WhatsApp Web mediante Baileys. Es un método no oficial y puede requerir volver a escanear el código si WhatsApp cierra la sesión.</p><h2>Historial y archivos</h2><p>Tu agente puede buscar chats y mensajes disponibles. Abre fotos, videos, audios y documentos cuando se lo pidas. La disponibilidad depende del canal y de tus permisos.</p><h2>Avisos de conexión</h2><p>Si hay que volver a vincular una cuenta, verás un aviso en Essoria. Puedes activar el correo en Mi cuenta. Los cortes temporales quedan en el registro.</p><h2>Tu propio agente</h2><p>Elige un cliente que admita MCP remoto con OAuth. Tu proveedor de IA gestiona el modelo y su consumo.</p><a href="/agentes">Ver agentes ${icon("next")}</a></article>`,
+        "Essoria es un servicio de KaizenTrick para consultar WhatsApp con un agente de IA. Decide qué números puede leer y si podrá responder.",
+      body: `<div class="document-opening"><p class="eyebrow">Producto</p><h1>De WhatsApp a tu agente.</h1><p class="lead">Essoria es un servicio de KaizenTrick que conecta WhatsApp con tu agente de IA por MCP. Busca archivos, resume pedidos pendientes y prepara respuestas desde una o varias líneas.</p>${startLink(state)}</div>
+    <article class="reading-copy"><h2>Elige qué conexiones compartir</h2><p>Al conectar un agente con OAuth, elige los números por QR y los canales oficiales habilitados que podrá leer. Las respuestas en Meta y los envíos por QR se autorizan por separado. Revoca el acceso desde tu cuenta.</p><h2>Tu teléfono sigue contigo</h2><p>La vinculación por QR utiliza Baileys y te permite seguir usando WhatsApp desde el teléfono. Es un método no oficial que puede ocasionar restricciones o la suspensión de tu número. <a href="/guias/whatsapp-qr-o-api">Conoce los riesgos del QR y la alternativa oficial</a>.</p><h2>Historial y archivos</h2><p>Tu agente puede buscar chats y mensajes disponibles. Abre fotos, videos, audios y documentos cuando se lo pidas. La disponibilidad depende del canal y de tus permisos.</p><h2>Avisos de conexión</h2><p>Si hay que volver a vincular una cuenta, verás un aviso en Essoria. Puedes activar el correo en Mi cuenta. Los cortes temporales quedan en el registro.</p><h2>Tu propio agente</h2><p>Elige un cliente que admita MCP remoto con OAuth. Tu proveedor de IA gestiona el modelo y su consumo.</p><a href="/agentes">Ver agentes ${icon("next")}</a></article>`,
     },
     "/integraciones": {
       title: "Integraciones y conexiones",
@@ -127,20 +130,20 @@ function publicPages(state: Availability) {
             `<section data-enter><div><img width="37" height="37" alt="" src="/assets/platforms/${src}.svg"><span>${status}</span></div><h2>${name}</h2><p>${copy}</p>${href ? `<a class="text-link" href="${href}">${action} ${icon("next")}</a>` : ""}</section>`,
         )
         .join("")}</div>
-      <article class="reading-copy"><h2>¿Qué es MCP?</h2><p>Model Context Protocol es un estándar que permite a un agente consultar herramientas y datos externos. Essoria lo usa para que tu agente pueda consultar los canales que le autorices y responder desde ellos cuando lo permitas.</p><h2>Code Mode · Experimental</h2><p>Los clientes compatibles pueden buscar operaciones y combinarlas en una ejecución aislada. Se aplican los mismos permisos de tu cuenta.</p><h2>Vinculación por QR</h2><p>Puedes seguir usando WhatsApp en tu teléfono. Esta conexión no es una integración oficial de Meta ni ofrece la coexistencia oficial de WhatsApp Business Platform.</p><a href="/seguridad">Consultar permisos ${icon("next")}</a></article>`,
+      <article class="reading-copy"><h2>¿Qué es MCP?</h2><p>Model Context Protocol es un estándar que permite a un agente consultar herramientas y datos externos. Essoria lo usa para que tu agente pueda consultar los canales que le autorices y responder desde ellos cuando lo permitas.</p><h2>Code Mode · Experimental</h2><p>Los clientes compatibles pueden buscar operaciones y combinarlas en una ejecución aislada. Se aplican los mismos permisos de tu cuenta.</p><h2>Vinculación por QR</h2><p>Puedes seguir usando WhatsApp en tu teléfono. Esta conexión no es una integración oficial de Meta ni ofrece la coexistencia oficial de WhatsApp Business Platform. <a href="/guias/whatsapp-qr-o-api">Compara los requisitos y riesgos de cada opción</a>.</p><a href="/seguridad">Consultar permisos ${icon("next")}</a></article>`,
     },
     "/agentes": {
-      title: "Conecta tu agente",
+      title: "Conecta tu agente por MCP y OAuth",
       description:
-        "Guías para conectar Codex, ChatGPT, Claude, Grok y Muse con tus canales de Essoria.",
-      body: `<div class="document-opening"><p class="eyebrow">Agentes</p><h1>Elige tu agente.</h1><p class="lead">Necesitas un cliente con MCP remoto y OAuth. La disponibilidad de conectores depende de tu plan y proveedor.</p></div>${guideList}<p class="guide-note">Elige las conexiones que podrá leer el agente. Si también necesita responder, activa el permiso para los canales de Meta o el envío por QR. <a href="/docs">Abrir la guía de conexión</a></p>`,
+        "Configura el servidor MCP de Essoria con OAuth en Codex, ChatGPT, Claude, Grok o Muse. Autoriza la lectura y el envío por separado.",
+      body: `<div class="document-opening"><p class="eyebrow">Agentes</p><h1>Elige tu agente.</h1><p class="lead">Necesitas un cliente con MCP remoto y OAuth. La disponibilidad de conectores depende de tu plan y proveedor.</p></div>${guideList}<p class="guide-note">Elige las conexiones que podrá leer el agente. Si también necesita responder, activa el permiso para los canales de Meta o el envío por QR. <a href="/docs">Guía de conexión</a> · <a href="/guias">Ejemplos por agente</a></p>`,
     },
     "/precios": {
-      title: "Precios de Essoria",
-      description: `Prueba Essoria sin tarjeta. Desde ${amountLabel()} al mes para un número de WhatsApp por QR. Añade instancias cuando las necesites.`,
+      title: "Precios de WhatsApp por QR",
+      description: `${state.paidPlan ? "Essoria" : "Precio propuesto de Essoria"} para WhatsApp por QR. Un número cuesta ${amountLabel()} al mes y dos suman ${amountLabel(2)}. El servicio de IA se paga aparte.`,
       body: `<div class="document-opening"><p class="eyebrow">Precios</p><h1>Un plan para todos tus números.</h1><p class="lead">${state.signupOpen ? "Prueba siete días sin tarjeta con un número QR y 100 solicitudes de envío en total." : "Solicita acceso para conectar tu número con la IA que ya utilizas."}</p></div>
       ${pricing(state, true)}
-      <article class="reading-copy"><h2>Elige cuántos números necesitas</h2><p>Una instancia es el espacio para vincular un número de WhatsApp por QR. Tres instancias cuestan ${amountLabel(3)} al mes y cinco, ${amountLabel(5)}. Todas se gestionan desde la misma empresa. Puedes cambiar de teléfono sin pagar otra instancia. Tu cuenta te muestra cuántas instancias puedes contratar antes de pasar a Stripe.</p>
+      <article class="reading-copy"><h2>Elige cuántos números necesitas</h2><p>Una instancia es el espacio para vincular un número de WhatsApp por QR. <a href="/guias/dos-numeros-whatsapp">Dos números cuestan ${amountLabel(2)} al mes</a>. Tres instancias cuestan ${amountLabel(3)} al mes y cinco, ${amountLabel(5)}. Todas se gestionan desde la misma empresa. Puedes cambiar de teléfono sin pagar otra instancia. Tu cuenta te muestra cuántas instancias puedes contratar antes de pasar a Stripe.</p>
       <h2>Envíos y límites</h2><p>En los siete días de prueba tienes ${plan.trialSendRequests} solicitudes para todos los canales que tengas habilitados. Al terminar, los envíos se pausan sin cargos automáticos. En el plan de pago los envíos por QR no tienen tope mensual. Deja al menos ${plan.qrIntervalSeconds} segundos entre envíos, con un máximo de ${plan.qrHourlyRequests} por hora y número entre texto y archivos.</p>
       <p>Solo cuentan las solicitudes únicas admitidas, incluso si no se confirma la entrega. Las lecturas y las respuestas recibidas no consumen tu saldo. No cobramos excedentes. El QR es una conexión no oficial. WhatsApp puede limitar o suspender tu cuenta. Consulta sus <a href="https://www.whatsapp.com/legal/messaging-guidelines?lang=es_LA">normas de mensajería</a>.</p>
       <h2>Canales de Meta</h2><p>Instagram profesional, Messenger y WhatsApp Business Platform están en revisión y aún no están disponibles para el público. Cuando se habiliten, podrás conectar tus cuentas autorizadas y compartir ${plan.officialSendRequests.toLocaleString("es-MX")} respuestas por ciclo mensual entre los canales oficiales de la empresa. Las tarifas de terceros no están incluidas.</p>
@@ -149,12 +152,12 @@ function publicPages(state: Availability) {
       <a href="/contacto">Consultar al equipo ${icon("next")}</a></article>`,
     },
     "/docs": {
-      title: "Guía de conexión",
+      title: "Cómo vincular WhatsApp y autorizar un agente de IA",
       description:
         "Aprende a conectar tus canales de mensajes, autorizar un agente y hacer tu primera consulta en Essoria.",
       body: `<div class="document-opening"><p class="eyebrow">Guía de conexión</p><h1>Conecta tus mensajes.</h1><p class="lead">Elige los canales que usará tu agente y decide si podrá responder.</p></div>
     <div class="document-columns"><aside><h2>Accede a Essoria</h2><p>¿Ya tienes cuenta? <a href="/entrar">Inicia sesión</a> para abrir tu espacio.</p>${startLink(state)}</aside>
-    <article><h2>Canales oficiales en prueba privada</h2><p>Si tu cuenta tiene acceso, abre <a href="/app/mensajes">Mensajes</a> y elige Canales. Conecta tu página de Facebook, Instagram profesional o WhatsApp Business. Puedes pasar directamente al paso 3. Essoria busca el nombre, la foto y los chats disponibles. La bandeja guarda mensajes durante un máximo de 30 días. Si activas <strong>Consultar historial disponible de Meta</strong>, tu agente podrá abrir conversaciones anteriores en Instagram y Messenger. WhatsApp Business solo incluye historial previo cuando la aplicación lo comparte.</p><h2>1. Abre tu instancia para WhatsApp por QR</h2><p>En <a href="/app/conexiones">Instancias</a>, abre tu número principal y pulsa <strong>Vincular con QR</strong>. Para añadir otro número, pulsa <strong>Nueva instancia</strong>. Puedes cambiar el nombre con el lápiz junto al título.</p><h2>2. Escanea el QR</h2><p>En WhatsApp abre Dispositivos vinculados, elige Vincular un dispositivo y apunta al código. Si caduca, espera a que aparezca el siguiente. No lo compartas con nadie. La sincronización continúa en segundo plano y depende del historial que entregue tu teléfono.</p><h2>3. Autoriza a tu agente</h2><p>Abre <a href="/agentes">Agentes</a> y sigue la guía de tu cliente. Elige una o varias conexiones, o marca <strong>Todas las conexiones actuales</strong>. Elige la duración del permiso. Para enviar, activa <strong>Permitir respuestas en Meta</strong> o <strong>Permitir también el envío por QR</strong>. Si agregas otro canal, vuelve a conectar el agente y selecciona todos los que quieras conservar.</p><h2>4. Prueba una consulta</h2><p>Pídele a tu agente que liste tus canales y resuma los mensajes más recientes de cada uno, sin enviar respuestas. También puedes pedirle que busque por nombre o por palabra y abra solo los mensajes o archivos que necesites.</p><h2>Si se cierra una sesión</h2><p>Abre <a href="/app/cuenta#avisos">Avisos</a> para revisar las interrupciones y activar el correo cuando necesites volver a vincular una cuenta.</p><a href="/contacto">Necesito ayuda ${icon("next")}</a></article></div>`,
+    <article><h2>Canales oficiales en prueba privada</h2><p>Si tu cuenta tiene acceso, abre <a href="/app/mensajes">Mensajes</a> y elige Canales. Conecta tu página de Facebook, Instagram profesional o WhatsApp Business. Puedes pasar directamente al paso 3. Essoria busca el nombre, la foto y los chats disponibles. La bandeja guarda mensajes durante un máximo de 30 días. Si activas <strong>Consultar historial disponible de Meta</strong>, tu agente podrá abrir conversaciones anteriores en Instagram y Messenger. WhatsApp Business solo incluye historial previo cuando la aplicación lo comparte.</p><h2>1. Abre tu instancia para WhatsApp por QR</h2><p>En <a href="/app/conexiones">Instancias</a>, abre tu número principal y pulsa <strong>Vincular con QR</strong>. Para añadir otro número, pulsa <strong>Nueva instancia</strong>. Puedes cambiar el nombre con el lápiz junto al título.</p><h2>2. Escanea el QR</h2><p>En WhatsApp abre Dispositivos vinculados, elige Vincular un dispositivo y apunta al código. Si caduca, espera a que aparezca el siguiente. No lo compartas con nadie. La sincronización continúa en segundo plano y depende del historial que entregue tu teléfono.</p><h2>3. Autoriza a tu agente</h2><p>Abre <a href="/agentes">Agentes</a> y sigue la guía de tu cliente. Elige una o varias conexiones, o marca <strong>Todas las conexiones actuales</strong>. Elige la duración del permiso. Para enviar, activa <strong>Permitir respuestas en Meta</strong> o <strong>Permitir también el envío por QR</strong>. Si agregas otro canal, vuelve a conectar el agente y selecciona todos los que quieras conservar.</p><h2>4. Prueba una consulta</h2><p>Pídele a tu agente que liste tus canales y resuma los mensajes más recientes de cada uno, sin enviar respuestas. También puedes pedirle que busque por nombre o por palabra y abra solo los mensajes o archivos que necesites. Sigue los pasos para <a href="/guias/whatsapp-chatgpt">ChatGPT</a>, <a href="/guias/whatsapp-claude">Claude</a> o <a href="/guias/whatsapp-codex">Codex</a>.</p><h2>Si se cierra una sesión</h2><p>Abre <a href="/app/cuenta#avisos">Avisos</a> para revisar las interrupciones y activar el correo cuando necesites volver a vincular una cuenta.</p><a href="/contacto">Necesito ayuda ${icon("next")}</a></article></div>`,
     },
 
     "/seguridad": {
@@ -200,6 +203,72 @@ const esc = (s: string) =>
         c
       ]!,
   );
+function structuredData(
+  origin: string,
+  path: string,
+  title: string,
+  description: string,
+  updated?: string,
+) {
+  const organization = {
+    "@type": "Organization",
+    "@id": origin + "/#company",
+    name: "KaizenTrick",
+  };
+  const url = origin + path;
+  const graph =
+    path === "/"
+      ? [
+          organization,
+          {
+            "@type": "WebSite",
+            name: "Essoria",
+            url,
+            inLanguage: "es",
+            publisher: organization,
+          },
+          {
+            "@type": "Service",
+            name: "Essoria",
+            description,
+            url,
+            serviceType: "Conexión de WhatsApp con agentes de IA mediante MCP",
+            provider: organization,
+            image: origin + brand + "/social-card.png",
+          },
+        ]
+      : [
+          {
+            "@type": "BreadcrumbList",
+            itemListElement: [
+              {
+                "@type": "ListItem",
+                position: 1,
+                name: "Essoria",
+                item: origin + "/",
+              },
+              {
+                "@type": "ListItem",
+                position: 2,
+                name: "Guías de WhatsApp",
+                item: origin + "/guias",
+              },
+              { "@type": "ListItem", position: 3, name: title, item: url },
+            ],
+          },
+          {
+            "@type": "TechArticle",
+            headline: title,
+            description,
+            url,
+            inLanguage: "es",
+            dateModified: updated,
+            author: organization,
+            mainEntityOfPage: url,
+          },
+        ];
+  return `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replaceAll("<", "\\u003c")}</script>`;
+}
 function shell(
   title: string,
   description: string,
@@ -207,20 +276,23 @@ function shell(
   path: string,
   origin: string,
   state: Availability,
+  updated?: string,
 ) {
   const app = path.startsWith("/app");
+  const guide = path.startsWith("/guias/");
   const url = esc(origin + path);
   const card = esc(origin + brand + "/social-card.png");
   const metadata =
     app || isSignIn(path)
       ? '<meta name="robots" content="noindex">'
       : `<meta property="og:title" content="${esc(title)} · Essoria">
-    <meta property="og:type" content="website"><meta property="og:url" content="${url}"><meta property="og:site_name" content="Essoria">
+    <meta property="og:type" content="${guide ? "article" : "website"}"><meta property="og:url" content="${url}"><meta property="og:site_name" content="Essoria">
     <meta property="og:description" content="${esc(description)}"><meta property="og:image" content="${card}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Essoria · Conecta tu IA con WhatsApp"><meta name="twitter:card" content="summary_large_image">`;
   return `<!doctype html><html lang="es"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${esc(title)} · Essoria</title><meta name="description" content="${esc(description)}">
     <link rel="canonical" href="${url}">${metadata}
+    ${path === "/" || guide ? structuredData(origin, path, title, description, updated) : ""}
     <meta name="theme-color" content="#ffffff">
     <link rel="icon" href="${brand}/favicon-32.png"><link rel="icon" type="image/svg+xml" href="${brand}/mark-light.svg">
     <link rel="apple-touch-icon" href="${brand}/apple-touch-icon.png">
@@ -228,11 +300,11 @@ function shell(
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
-        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.3"><script src="/assets/workspace.js?v=4.4" type="module"></script>'
-        : '<link rel="stylesheet" href="/assets/home.css?v=4.3"><script src="/assets/home.js?v=4.0" defer></script>'
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.4"><script src="/assets/workspace.js?v=4.5" type="module"></script>'
+        : '<link rel="stylesheet" href="/assets/home.css?v=4.4"><script src="/assets/home.js?v=4.0" defer></script>'
     }
     ${path === "/app/mensajes" ? '<link rel="stylesheet" href="/assets/messages.css?v=3.3">' : ""}
-    ${isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.2" type="module"></script>' : ""}
+    ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.2" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${path === "/" || app ? "" : ' class="page wrap"'}>${body}</main>
@@ -251,6 +323,7 @@ function contactBody(access: boolean) {
       <button class="button primary" type="submit" disabled>${access ? "Solicitar acceso" : "Enviar consulta"}${icon("next")}</button>
       <p role="status" id="form-status" tabindex="-1"></p>
       <noscript>Activa JavaScript para enviar el formulario.</noscript>
+      ${access ? "" : '<p class="auth-links"><span>También puedes escribir a <a href="mailto:contacto@kaizentrick.com">contacto@kaizentrick.com</a>.</span></p>'}
       ${access ? '<div class="auth-links">¿Ya tienes cuenta? <a href="/entrar">Iniciar sesión</a></div>' : ""}
     </form></div>`;
 }
@@ -291,7 +364,15 @@ export function siteRouter(
         .set("Cache-Control", "no-store, no-transform")
         .type("html")
         .send(
-          shell(p.title, p.description, p.body, path, config.publicUrl, state),
+          shell(
+            p.title,
+            p.description,
+            p.body,
+            path,
+            config.publicUrl,
+            state,
+            p.updated,
+          ),
         ),
     );
   router.get("/app/facturacion", (_req, res) =>
@@ -363,7 +444,7 @@ export function siteRouter(
       })
       .type("html")
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=4.3"><link rel="stylesheet" href="/assets/messages.css?v=3.3">
+    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=4.4"><link rel="stylesheet" href="/assets/messages.css?v=3.3">
     ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}
     ${themeHead}<script type="module" src="/assets/whatsapp-signup.js?v=3.1"></script></head>
     <body class="mc-embedded" data-route="/app/whatsapp"><main><div class="theme-row"><a href="/app/mensajes">← Volver a Mensajes</a>${themeButton}</div>
@@ -376,6 +457,42 @@ export function siteRouter(
     <small>Consulta el <a href="/privacidad">aviso de privacidad</a>. El registro se completa en la ventana de Meta.</small></section>
     </main></body></html>`),
   );
+  for (const [from, to] of Object.entries({
+    "/essoria": "/producto",
+    "/como-funciona": "/producto",
+    "/confianza": "/seguridad",
+    "/login": "/entrar",
+    "/favicon.ico": brand + "/favicon-48.png",
+  }))
+    router.get(from, (_req, res) => res.redirect(301, to));
+  router.get("/llms.txt", (_req, res) =>
+    res.type("text").send(
+      [
+        "# Essoria",
+        "",
+        "> Servidor MCP para consultar mensajes y responder con autorización. WhatsApp por QR usa un cliente no oficial. Instagram, Messenger y WhatsApp Business Platform siguen en prueba privada.",
+        "",
+        "## Guías y producto",
+        "",
+        ...Object.entries(pages)
+          .filter(
+            ([path]) =>
+              path.startsWith("/guias/") ||
+              [
+                "/docs",
+                "/precios",
+                "/integraciones",
+                "/privacidad",
+                "/seguridad",
+              ].includes(path),
+          )
+          .map(
+            ([path, page]) => `- [${page.title}](${config.publicUrl}${path})`,
+          ),
+        "",
+      ].join("\n"),
+    ),
+  );
   router.get("/robots.txt", (_req, res) =>
     res
       .type("text")
@@ -386,8 +503,11 @@ export function siteRouter(
   router.get("/sitemap.xml", (_req, res) =>
     res.type("xml").send(
       '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
-        Object.keys(pages)
-          .map((p) => "<url><loc>" + config.publicUrl + p + "</loc></url>")
+        Object.entries(pages)
+          .map(
+            ([path, p]) =>
+              `<url><loc>${esc(config.publicUrl + path)}</loc>${p.updated ? `<lastmod>${p.updated}</lastmod>` : ""}</url>`,
+          )
           .join("") +
         "</urlset>",
     ),

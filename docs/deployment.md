@@ -112,8 +112,9 @@ attacker who obtains the complete volume and its key files can decrypt it.
 
 For the Linux installation below, run `deploy/backup.py` as root with the
 existing passphrase on standard input. The script uses SQLite online backups
-of both databases in a private directory on /dev/shm, checks their integrity
-and streams the archive to OpenSSL. It includes committed WAL data via the
+of both databases in a private directory on /dev/shm, checks integrity and foreign
+keys, and streams the archive to OpenSSL. It verifies that the active release,
+service, keys and existing provider settings are present after decryption. It includes committed WAL data via the
 snapshot, excludes the live SQLite and sidecar files, and verifies both digests
 after decryption. Leave room for both databases plus at least 32 MiB of slack.
 Keep configuration and release files unchanged until the receipt is returned.
@@ -151,7 +152,7 @@ Kaizen Core usa `ESSORIA_MAX_CUSTOMERS=0`, `ESSORIA_MAX_QR_SLOTS=40` y `ESSORIA_
 
 `ESSORIA_COMMERCIAL_READY` es falso por defecto. Los secretos y verificaciones de la marca se describen en [billing.md](billing.md). Al caducar una prueba se pausan las conexiones y los envíos. La persona puede consultar su estado, revocar agentes, contratar un plan o eliminar su cuenta. El portal de Stripe sigue disponible para gestionar suscripciones existentes aunque se cierren las ventas. Las autorizaciones de agentes respetan la duración elegida durante el consentimiento. Con Purelymail, el alta requiere confirmar el correo. También admite Google y enlaces de acceso de un solo uso. Consulta [Acceso y bandeja empresarial](identidad-y-canales.md). Las consultas de acceso se reciben en /contacto.
 
-El formulario de contacto guarda consultas reales en `support_requests`; no envía correo. El operador debe revisar esa tabla privada con su referencia, correo y mensaje. Los registros no se publican ni se ofrecen a herramientas de cliente.
+En **Soporte** de `/dashboard`, revisa las consultas de `/contacto`, filtra por estado y abre una solicitud para atenderla. El formulario conserva la referencia, el correo y el mensaje en `support_requests`. La bandeja es exclusiva del operador. Almacena el estado en `support_progress` y las respuestas cifradas por separado. Con el correo configurado, revisa el destinatario y confirma el envío manualmente. La aceptación del servidor de correo no garantiza la entrega. Si el resultado queda sin confirmar, revisa el estado en el proveedor antes de volver a contactar a la persona.
 
 ### Usuarios en el Dashboard
 
@@ -173,3 +174,5 @@ Conserva el inventario, el bundle Git del producto anterior y su recuperación c
 5. Conserva el release previo para volver a su código. Una reversión de código no restaura una base ni autoriza dos escritores. Si cambia el esquema, valida la compatibilidad antes de volver.
 
 Las nuevas copias de Essoria Connect se cifran con el secreto existente del Keychain resuelto únicamente en el proceso local de backup y enviado por SSH stdin, según AGENTS.md. No se guarda esa clave en el servidor ni en Git. El timer de retención elimina esas nuevas copias a partir de 28 días para mantener un máximo de 30 días entre ejecuciones diarias; la recuperación histórica del producto anterior queda separada. Las copias se realizan al publicar y manualmente; este procedimiento no promete un backup diario automático. Prueba descifrado y lectura íntegra antes de considerarlas válidas.
+
+Para una segunda copia en Cloudflare R2, usa un depósito privado Standard con vencimiento de objetos a los 27 días en todos los prefijos. Mantén desactivados el dominio público y las URL de desarrollo. Transfiere únicamente el archivo `.tar.enc` verificado. Conserva la clave y el comprobante de integridad por separado. Descarga la copia desde R2, compara su tamaño y SHA-256 con el comprobante y restaura ambas bases en aislamiento. Comprueba el vencimiento y el consumo total de la cuenta. La regla de caducidad no crea nuevos respaldos.

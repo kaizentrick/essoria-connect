@@ -58,6 +58,8 @@ const browser = z.strictObject({
     "theme.js",
     "operator-users.css",
     "operator-users.js",
+    "operator-support.css",
+    "operator-support.js",
   ]),
   line: z.int().min(0).max(8192),
   column: z.int().min(0).max(8192),
@@ -74,6 +76,7 @@ const serverSource = z.enum([
   "driver",
   "events",
   "home",
+  "guides",
   "identity",
   "mail",
   "mcp",
@@ -94,6 +97,7 @@ const serverSource = z.enum([
   "sessions",
   "sign-in",
   "store",
+  "support",
   "theme",
   "wake",
   "website",
@@ -214,6 +218,7 @@ export function unexpected(e: unknown): ServerKind | undefined {
   return undefined;
 }
 export function sectionFor(path: string): ServerSection {
+  if (path.startsWith("/api/operator/support")) return "portal";
   if (path === "/api/meta/webhook") return "webhook";
   if (path.startsWith("/api/app/meta") || path.startsWith("/api/meta/"))
     return "integration";

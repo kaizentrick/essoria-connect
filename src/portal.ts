@@ -84,6 +84,7 @@ export class Portal {
   CREATE TABLE IF NOT EXISTS billing_events(id TEXT PRIMARY KEY,processed INTEGER);
   CREATE TABLE IF NOT EXISTS billing_holds(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,subscription TEXT,reason TEXT,created INTEGER);
   CREATE TABLE IF NOT EXISTS billing_checkouts(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT,created INTEGER);
+  CREATE TABLE IF NOT EXISTS billing_consents(user_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,session_hash TEXT NOT NULL,accepted INTEGER NOT NULL,version TEXT NOT NULL,quantity INTEGER NOT NULL,monthly_cents INTEGER NOT NULL,currency TEXT NOT NULL,renews INTEGER,PRIMARY KEY(user_id,session_hash,version));
   CREATE TABLE IF NOT EXISTS billing_attempts(id TEXT PRIMARY KEY,user_id TEXT UNIQUE NOT NULL REFERENCES customers(id) ON DELETE CASCADE,identifier TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),price TEXT NOT NULL,session TEXT UNIQUE,created INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS qr_pacing(user_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,number_key TEXT NOT NULL,stamp INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS qr_pacing_recent ON qr_pacing(user_id,number_key,stamp);
@@ -305,8 +306,16 @@ export class Portal {
           .parse(req.body),
         id = randomUUID();
       store.db
-        .prepare("INSERT INTO support_requests VALUES(?,?,?,?)")
+        .prepare(
+          "INSERT INTO support_requests(id,email,message,created) VALUES(?,?,?,?)",
+        )
         .run(id, v.email, v.message, Date.now());
+      track?.({
+        event: "support",
+        source: "web",
+        target: "access",
+        outcome: "created",
+      });
       res.status(201).json({
         id,
         message:
@@ -540,26 +549,34 @@ export class Portal {
     route("post", "/api/app/checkout", async (req, res) => {
       const u = this.user(req);
       this.rate(req, "checkout", 10, 3600000);
-      const { quantity } = z
+      const { quantity, renewal } = z
         .object({
           quantity: z.number().int().min(1).max(maxQuantity).default(1),
+          renewal: z.unknown().optional(),
         })
         .strict()
         .parse(req.body);
-      res.json({ url: await this.billing.checkout(u, quantity) });
+      res.json({ url: await this.billing.checkout(u, quantity, renewal) });
     });
     route("post", "/api/app/billing/portal", async (req, res) => {
       const u = this.user(req);
       this.count("billing-portal:" + u.id, 15, 60000);
-      const { quantity, cancel } = z
+      const { quantity, cancel, renewal } = z
         .object({
           quantity: z.number().int().min(1).max(maxQuantity).optional(),
           cancel: z.literal(true).optional(),
+          renewal: z.unknown().optional(),
         })
         .strict()
         .refine((action) => !(action.cancel && action.quantity !== undefined))
+        .refine(
+          (action) =>
+            action.quantity !== undefined || action.renewal === undefined,
+        )
         .parse(req.body);
-      res.json({ url: await this.billing.customerPortal(u, quantity, cancel) });
+      res.json({
+        url: await this.billing.customerPortal(u, quantity, cancel, renewal),
+      });
     });
     route("post", "/api/app/billing/refresh", async (req, res) => {
       const u = this.user(req);

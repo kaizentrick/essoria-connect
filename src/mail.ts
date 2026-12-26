@@ -130,6 +130,15 @@ const htmlEsc = (s: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+export function supportReply(id: string, to: string, text: string): Message {
+  const subject = "Soporte de Essoria · Folio " + id;
+  return {
+    to,
+    subject,
+    text: text + "\n\n" + subject,
+    html: `<p>${htmlEsc(text).replaceAll("\n", "<br>")}</p><p>${htmlEsc(subject)}</p>`,
+  };
+}
 export function renderLetter(origin: string, letter: Letter): Message {
   const { template, to, token, issued } = letter;
   const [subject, heading, detail, label, path] = copy[template];
