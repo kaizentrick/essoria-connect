@@ -104,12 +104,13 @@ const stale = () =>
 function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   if (!ids.length) return [];
   const before = a.before ?? Number.MAX_SAFE_INTEGER;
+  // Keep full-text searches driven by matching rowids, even for one account.
+  const single = ids.length === 1 && !a.query;
   const args: (string | number)[] = [
-    JSON.stringify(ids),
+    single ? ids[0]! : JSON.stringify(ids),
     Math.ceil(before / 1000),
   ];
-  let sql =
-    "SELECT m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type FROM messages m WHERE m.account IN(SELECT value FROM json_each(?)) AND m.ts<? AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')";
+  let sql = `SELECT m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type FROM messages m WHERE m.account ${single ? "=?" : "IN(SELECT value FROM json_each(?))"} AND m.ts<? AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
   if (pos) {
     sql += " AND (m.ts,m.rowid)<(?,?)";
     args.push(pos.at / 1000, pos.row);
