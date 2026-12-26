@@ -48,11 +48,11 @@ const examples: {
   {
     id: "pedidos",
     label: "Pedidos de la semana",
-    question: "Revisa mi WhatsApp. ¿Quién pasa por su pedido esta semana?",
+    question: "Revisa WhatsApp. ¿Quién recoge su pedido esta semana?",
     sources: ["ana", "julia", "leo"],
     reply: `<p>Dos personas ya confirmaron la hora.</p>
-      <ul><li><strong>Ana Ruiz</strong> pasa el jueves a las 5 p. m. por 12 tazas de cerámica.</li>
-      <li><strong>Julia Vidal</strong> pasa el viernes a las 6 p. m. por 4 tazas azules.</li></ul>
+      <ul><li><strong>Ana Ruiz</strong> pasa el jueves a las 5&nbsp;p.&nbsp;m. por 12 tazas de cerámica.</li>
+      <li><strong>Julia Vidal</strong> pasa el viernes a las 6&nbsp;p.&nbsp;m. por 4 tazas azules.</li></ul>
       <p>Falta acordar la hora con <strong>Leo</strong>. Preguntó si puede pasar mañana.</p>`,
   },
   {
@@ -68,7 +68,7 @@ const examples: {
     label: "Foto de Inés",
     question: "¿Cuál de las dos tazas quiere Inés?",
     sources: ["ines"],
-    reply: `<a class="chat-photo" href="#fotos" aria-label="Ver la foto y el mensaje de Inés">${photo}</a>
+    reply: `<div class="chat-photo">${photo}</div>
     <p>La de la izquierda, <strong>azul con lunares blancos</strong>. Te preguntó si tienes cuatro disponibles.</p>`,
   },
   {
@@ -76,8 +76,8 @@ const examples: {
     label: "Audio de Julia",
     question: "¿Qué me pidió Julia en su nota de voz?",
     sources: ["julia"],
-    reply: `<p>Quiere que le apartes <strong>cuatro tazas azules</strong>. Pasa por ellas el <strong>viernes a las 6 p. m.</strong></p>
-      <a class="chat-attachment" href="#audios">${whatsapp} Escuchar el audio de Julia ${icon("down")}</a>`,
+    reply: `<p>Quiere que le apartes <strong>cuatro tazas azules</strong>. Pasa por ellas el <strong>viernes a las 6&nbsp;p.&nbsp;m.</strong></p>
+      <div class="chat-attachment">${whatsapp} Nota de voz de Julia · 0:06</div>`,
   },
   {
     id: "nube",
@@ -112,6 +112,7 @@ const examples: {
   },
   {
     id: "resumen",
+    label: "Resumen de hoy",
     question: "¿Qué hay de nuevo en mis chats?",
     sources: ["ana", "julia", "ines", "leo", "nube", "cena"],
     reply:
@@ -125,64 +126,60 @@ const examples: {
   },
 ];
 
-function composer(id: string, agent: string, placeholder: string) {
-  return `<form class="chat-composer" autocomplete="off" hidden>
-    <label for="${id}">${essoria} Essoria</label>
-    <input id="${id}" placeholder="${placeholder}" aria-label="Pregunta a ${agent} sobre los chats de ejemplo" aria-describedby="demo-info" maxlength="240" autocomplete="off" spellcheck="false" required>
-    <button type="submit" aria-label="Preguntar en la simulación de ${agent}">${icon("next")}</button>
-  </form>`;
-}
-
-function conversation(example: (typeof examples)[number]) {
-  return `<article data-example="${example.id}">
-    <p class="chat-question" dir="auto">${example.question}</p>
-    <details class="chat-sources">
-      <summary>${essoria} Consultó WhatsApp con Essoria ${icon("right")}</summary>
-      ${example.sources
-        .map((id) => {
-          const [name, time, text] = messages[id];
-          return `<blockquote><strong>${name} · <time>${time}</time></strong>${text}</blockquote>`;
-        })
-        .join("")}
-    </details>
-    <div class="chat-reply">${example.reply}</div>
-  </article>`;
-}
-
-const preview = `<figure class="product-chat" id="demo" aria-label="Simulación de ChatGPT con Essoria">
+// The walkthrough has no focus targets. Only the separate phone accepts input.
+const scenes = examples.filter((example) => example.label);
+export const chatPreview = `<figure class="product-chat" aria-label="Demostración de ChatGPT con Essoria">
   <div class="chat-window">
-    <div class="chat-rail" id="example-chats" hidden>
+    <div class="chat-rail" aria-hidden="true">
       <div class="rail-head">
         <img src="/assets/platforms/marks/openai.svg" alt="" width="27" height="27">
-        <button type="button" data-sidebar aria-label="Cerrar lista de chats"><svg class="icon" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/></svg></button>
+        <svg class="icon" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/></svg>
       </div>
-      <button class="new-chat" type="button">${icon("draft")} Nuevo chat</button>
+      <div class="new-chat">${icon("draft")} Nuevo chat</div>
       <p>Tus chats</p>
-      ${examples
-        .filter((e) => e.label)
-        .map(
-          (e) =>
-            `<button type="button" data-chat="${e.id}">${e.label}</button>`,
-        )
-        .join("")}
-      <div class="chat-owner"><span aria-hidden="true">MT</span><span>Marina Torres<small>Cuenta de ejemplo</small></span></div>
+      ${scenes.map((e) => `<div data-chat="${e.id}">${e.label}</div>`).join("")}
+      <div class="chat-owner"><span>MT</span><span>Marina Torres<small>Cuenta de ejemplo</small></span></div>
     </div>
     <div class="chat-main">
       <div class="chat-heading">
-        <button type="button" data-sidebar aria-controls="example-chats" aria-label="Ver chats de ejemplo" hidden>${icon("menu")}</button>
         <h2>ChatGPT</h2>
         <span>${whatsapp} WhatsApp</span>
       </div>
-      <div class="chat-log" role="region" aria-label="Preguntas y respuestas de ejemplo" tabindex="0">
-        ${examples.map(conversation).join("")}
+      <div class="chat-log" aria-live="off">
+        ${scenes
+          .map(
+            (e) => `<article data-example="${e.id}">
+          <p class="chat-question">${e.question}</p>
+          <div class="chat-trace">${essoria}<span aria-hidden="true">Consultando WhatsApp…</span><span>Consultó WhatsApp con Essoria</span></div>
+          <div class="chat-reply">${e.reply}</div>
+        </article>`,
+          )
+          .join("")}
       </div>
-      ${composer("chat-input", "ChatGPT", "Pregunta por un chat")}
+      <div class="chat-draft" aria-hidden="true">
+        <span>Pregunta lo que quieras</span>
+        <svg width="18" height="20" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><rect x="6.5" y="1.5" width="7" height="12" rx="3.5"/><path d="M3 10a7 7 0 0 0 14 0m-7 7v3.5"/></svg>
+        <svg width="36" height="36" viewBox="0 0 36 36" fill="none"><circle cx="18" cy="18" r="18" fill="currentColor"/><path d="M10 16v4m4-9v14m4-11v8m4-10v12m4-8v4" stroke="var(--chat-background)" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
     </div>
   </div>
-  <figcaption id="demo-info">Simulación con chats ficticios. <span hidden>Escribe una pregunta o elige un chat. Tus preguntas se quedan en este navegador.</span></figcaption>
+  <figcaption>Conversaciones de ejemplo. No se envían mensajes.</figcaption>
 </figure>`;
 
-const attachments = `<section class="product-media wrap" id="multimedia" aria-labelledby="media-title">
+// RMS envelope of the six-second sample in 42 equally spaced bins.
+const levels = [
+  2, 26, 25, 18, 18, 20, 17, 14, 15, 14, 18, 13, 11, 13, 16, 9, 2, 2, 19, 18,
+  21, 22, 19, 17, 14, 22, 18, 14, 14, 14, 17, 17, 14, 16, 10, 5, 12, 18, 10, 6,
+  2, 2,
+];
+const voiceNote = `<audio controls preload="metadata" src="/assets/art/pedido.mp3" aria-label="Nota de voz de Julia, ejemplo de seis segundos" aria-describedby="transcript"></audio>
+<button type="button" class="voice-note" aria-label="Escuchar la nota de voz de Julia" hidden>
+  <svg class="speaker" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4 5.8 9H2v6h3.8L11 20zM15 9a4 4 0 0 1 0 6m3.5-9a8 8 0 0 1 0 12"/></svg>
+  <svg class="envelope" aria-hidden="true" viewBox="0 0 168 30" width="168" height="30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="${levels.map((v, i) => `M${i * 4 + 2} ${15 - v / 2}v${v}`).join("")}"/></svg>
+  <span aria-hidden="true">0:06</span>
+</button>`;
+
+const attachments = `<section class="product-media wrap" aria-labelledby="media-title">
   <div class="mobile-copy">
     <p class="app-name"><img width="28" height="28" alt="" src="/assets/platforms/claude.svg">Claude</p>
     <h2 id="media-title">También desde tu celular.</h2>
@@ -190,34 +187,56 @@ const attachments = `<section class="product-media wrap" id="multimedia" aria-la
     <p>Para interpretar fotos necesitas un modelo con visión. Para resumir audios, uno que los entienda o pueda transcribirlos.</p>
     <a class="text-link" href="/agentes#cliente-claude">Conectar Claude ${icon("next")}</a>
   </div>
-  <figure class="phone" aria-label="Ejemplo de una conversación en la app de Claude">
-    <div class="phone-status" aria-hidden="true"><span>9:41</span><i></i>
-      <svg viewBox="0 0 62 14" width="62" height="14" fill="currentColor"><path d="M0 12V9h3v3zm5 0V7h3v5zm5 0V5h3v7zm5 0V2h3v10zM22 4q8-7 16 0l-2 2q-6-5-12 0zm3 3q5-4 10 0l-2 2q-3-2-6 0zm3 3q2-2 4 0l-2 2z"/><rect x="41" y="2" width="18" height="10" rx="3" fill="none" stroke="currentColor"/><rect x="43" y="4" width="14" height="6" rx="1.5"/><rect x="60" y="5" width="1.5" height="4" rx=".7"/></svg>
+  <figure class="phone" id="multimedia" aria-label="Ejemplo de una conversación en la app de Claude">
+    <div class="phone-screen">
+      <div class="phone-status" aria-hidden="true"><span>9:41</span><i></i>
+        <svg viewBox="0 0 78 14" width="78" height="14" fill="currentColor"><rect y="8" width="3.5" height="5" rx="1"/><rect x="5" y="6" width="3.5" height="7" rx="1"/><rect x="10" y="3" width="3.5" height="10" rx="1"/><rect x="15" y="0.5" width="3.5" height="12.5" rx="1"/><path d="M25 4Q34 -4 43 4l-2 2q-7-6-14 0zm3.25 3.25q5.75-5 11.5 0l-2 2q-3.75-3-7.5 0zm3.2 3.1q2.55-2.2 5.1 0L34 13z"/><rect x="50" y=".9" width="24" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".45"/><rect x="51.7" y="2.6" width="20.6" height="8.6" rx="2"/><path d="M75.5 4.5q3 2.5 0 5z" opacity=".55"/></svg>
+      </div>
+      <div class="phone-heading"><img width="21" height="21" alt="" src="/assets/platforms/claude.svg">Claude</div>
+      <div class="phone-log" role="region" tabindex="0" aria-label="Preguntas y respuestas en Claude" aria-live="polite">
+        <div class="phone-chat" id="fotos">
+          <p class="chat-question">¿Qué modelo eligió Inés en la foto?</p>
+          <p>Eligió la <strong>taza azul con lunares blancos</strong> de la izquierda. Pregunta si tienes cuatro.</p>
+          ${photo}
+        </div>
+        <div class="phone-chat" id="audios">
+          <p class="chat-question">¿Y qué dice el audio de Julia?</p>
+          <p>Te pide <strong>cuatro tazas azules</strong>. Pasa el viernes a las 6 de la tarde.</p>
+          ${voiceNote}
+          <details><summary>Transcripción ${icon("down")}</summary><p id="transcript">${voice}</p></details>
+        </div>
+      </div>
+      <form class="chat-composer" autocomplete="off" hidden>
+        <input id="phone-input" placeholder="Responder a Claude" aria-label="Pregunta a Claude sobre los chats de ejemplo" aria-describedby="phone-info" maxlength="240" autocomplete="off" spellcheck="false" required>
+        <button type="submit" aria-label="Preguntar en la simulación de Claude">${icon("next")}</button>
+      </form>
+      <template>${examples
+        .map(
+          (e) => `<article data-example="${e.id}">
+        <p class="chat-question" dir="auto"></p>
+        <details class="chat-sources">
+          <summary>${essoria} Consultó WhatsApp con Essoria ${icon("right")}</summary>
+          ${e.sources
+            .map((id) => {
+              const [name, time, text] = messages[id];
+              return `<blockquote><strong>${name} · <time>${time}</time></strong>${text}</blockquote>`;
+            })
+            .join("")}
+        </details>
+        <div class="chat-reply">${e.reply}</div>
+      </article>`,
+        )
+        .join("")}</template>
     </div>
-    <figcaption><img width="20" height="20" alt="" src="/assets/platforms/claude.svg">Claude</figcaption>
-    <div class="phone-log" role="region" aria-label="Preguntas y respuestas en Claude" aria-live="polite">
-    <div class="phone-chat" id="fotos">
-      <p class="chat-question">¿Qué modelo eligió Inés en la foto?</p>
-      <p>Eligió la <strong>taza azul con lunares blancos</strong> de la izquierda. Pregunta si tienes cuatro.</p>
-      ${photo}
-    </div>
-    <div class="phone-chat" id="audios">
-      <p class="chat-question">¿Y qué dice el audio de Julia?</p>
-      <p>Te pide <strong>cuatro tazas azules</strong>. Pasa el viernes a las 6 de la tarde.</p>
-      <audio controls preload="metadata" src="/assets/art/pedido.mp3" aria-label="Nota de voz de Julia, ejemplo de seis segundos" aria-describedby="transcript"></audio>
-      <details><summary>Transcripción ${icon("down")}</summary><p id="transcript">${voice}</p></details>
-    </div>
-    </div>
-    ${composer("phone-input", "Claude", "Responder a Claude")}
   </figure>
-  <small>Ejemplo ficticio con imagen y voz generadas por IA.</small>
+  <small id="phone-info">Prueba con los chats de ejemplo. La imagen y la voz son ficticias.</small>
 </section>`;
 
 export function product(state: Availability) {
   return `<section class="product-intro wrap" aria-labelledby="product-title">
     <h1 id="product-title">Tu <span>WhatsApp</span> en ChatGPT y Claude.</h1>
     <p class="lead">Conecta Essoria y pregunta por tus mensajes, fotos y audios desde la computadora o el celular.</p>
-    ${preview}
+    <div id="demo">${chatPreview}</div>
     <div class="product-actions">${startLink(state)}<a href="#como-funciona">Cómo funciona ${icon("down")}</a></div>
   </section>
   ${attachments}

@@ -621,7 +621,6 @@ button:disabled {
 .section {
   padding-block: clamp(76px, 8.4vw, 124px);
 }
-.demo,
 .setup-grid,
 .faq {
   display: grid;
@@ -629,53 +628,6 @@ button:disabled {
   align-items: center;
   gap: 8%;
 }
-.demo-intro .body-copy {
-  margin: 24px 0 32px;
-  max-width: 36ch;
-}
-.scenarios {
-  width: fit-content;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
-}
-.scenarios button {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 18px;
-  border-radius: 13px;
-  font-weight: 500;
-  color: var(--body);
-  text-align: left;
-  transition:
-    background 0.3s,
-    color 0.3s;
-}
-.scenarios button:hover {
-  background: var(--paper);
-}
-.scenarios [aria-pressed="true"] {
-  background: var(--selected, #eceff1);
-  color: var(--accent, #006f68);
-}
-.scenarios button .icon {
-  width: 21px;
-  height: 21px;
-}
-.stage {
-  padding: clamp(36px, 4.2vw, 70px) 9% 26px;
-  overflow: hidden;
-  border-radius: 34px;
-  position: relative;
-  isolation: isolate;
-  background:
-    radial-gradient(ellipse at 87% 5%, var(--glow, #e6eaed), transparent 69%),
-    radial-gradient(ellipse at 3% 87%, var(--glow, #e6eaed), transparent 60%),
-    var(--panel, #f6f7f8);
-}
-.stage:before,
 .closing:before {
   content: "";
   position: absolute;
@@ -689,17 +641,6 @@ button:disabled {
     center/20px 20px;
   mask-image: linear-gradient(transparent, #000 50%, transparent);
 }
-.conversation {
-  border-radius: 22px;
-  border: 1px solid var(--panel, #fff);
-  background: var(--glass, #ffffffef);
-  box-shadow:
-    0 15px 52px -16px #11141838,
-    0 2px 5px #1114180a;
-  overflow: hidden;
-}
-.sample-heading,
-.answer > div,
 .plan-label,
 .plan-list li,
 .steps li,
@@ -710,14 +651,6 @@ button:disabled {
   display: flex;
   align-items: center;
 }
-.sample-heading {
-  font-size: 15px;
-  font-weight: 580;
-  gap: 11px;
-  padding: 21px 24px;
-  border-bottom: 1px solid var(--rule);
-}
-.sample-heading span,
 .catalog section div span {
   margin-left: auto;
   font-size: 12px;
@@ -726,63 +659,6 @@ button:disabled {
   background: var(--paper);
   padding: 3px 10px;
   border-radius: 20px;
-}
-#sample {
-  padding: 26px;
-  display: grid;
-}
-#sample .scene {
-  grid-area: 1/1;
-  min-width: 0;
-  line-height: 1.5;
-  font-size: 15px;
-}
-#sample .scene[hidden] {
-  display: block !important;
-  visibility: hidden;
-}
-.question {
-  margin-left: auto;
-  width: fit-content;
-  max-width: 90%;
-  padding: 12px 16px;
-  background: var(--layer, #f4f5f6);
-  color: var(--strong, #0c171c);
-  border-radius: 18px 18px 4px 18px;
-}
-.answer {
-  margin-top: 26px;
-}
-.answer > div {
-  gap: 7px;
-  color: var(--subtle, #515c64);
-  font-size: 13px;
-  font-weight: 510;
-  margin-bottom: 11px;
-}
-.answer p {
-  color: var(--ink);
-  margin-bottom: 18px;
-}
-.answer dl {
-  border-left: 2px solid var(--accent, #006f68);
-  padding-left: 16px;
-}
-.answer dt {
-  font-weight: 590;
-  margin-bottom: 2px;
-}
-.answer dd {
-  color: var(--body);
-}
-.answer dd + dt {
-  margin-top: 12px;
-}
-.stage > p {
-  text-align: center;
-  margin-top: 26px;
-  font-size: 13px;
-  color: var(--subtle, #515c64);
 }
 .setup {
   background: var(--paper);
@@ -1405,7 +1281,6 @@ button:disabled {
   .nav-wrap .brand {
     width: 130px;
   }
-  .demo,
   .setup-grid {
     gap: 5%;
   }
@@ -1470,12 +1345,6 @@ button:disabled {
     padding: 44px 5%;
     gap: 5%;
   }
-  .stage {
-    padding: 32px 6% 18px;
-  }
-  #sample {
-    padding: 20px;
-  }
   .document-columns {
     gap: 5%;
   }
@@ -1539,7 +1408,6 @@ button:disabled {
   .section {
     padding-block: 66px;
   }
-  .demo,
   .setup-grid,
   .faq,
   .plan,
@@ -1551,28 +1419,6 @@ button:disabled {
   .setup-copy,
   .document-columns aside {
     position: static;
-  }
-  .demo-intro .body-copy {
-    max-width: 100%;
-    margin: 20px 0 22px;
-  }
-  .scenarios {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .scenarios button {
-    padding: 10px 12px;
-    font-size: 14px;
-    gap: 7px;
-  }
-  .scenarios button .icon {
-    width: 17px;
-  }
-  .stage {
-    padding: 38px 7% 22px;
-  }
-  #sample {
-    padding: 23px;
   }
   .steps li + li {
     margin-top: 42px;
@@ -1687,52 +1533,6 @@ button:disabled {
     font-size: 12px;
     padding: 5px 10px;
   }
-  .scenarios {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    gap: 5px;
-  }
-  .scenarios button {
-    flex-direction: column;
-    justify-content: center;
-    font-size: 13px;
-    line-height: 1.24;
-    text-align: center;
-    padding: 12px 6px;
-    text-wrap: balance;
-    min-height: 80px;
-  }
-  .scenarios button .icon {
-    width: 19px;
-  }
-  .demo {
-    gap: 20px;
-  }
-  .demo {
-    scroll-margin-top: -50px;
-  }
-  .stage {
-    padding: 22px 5% 15px;
-    border-radius: 22px;
-  }
-  .stage > p {
-    font-size: 12px;
-    margin-top: 15px;
-  }
-  .sample-heading {
-    padding: 16px 18px;
-  }
-  #sample {
-    padding: 18px;
-  }
-  #sample .scene {
-    font-size: 14px;
-  }
-  .question {
-    max-width: 98%;
-    padding: 10px 14px;
-  }
   .steps li {
     gap: 17px;
   }
@@ -1826,9 +1626,6 @@ button:disabled {
   }
   .hero-actions {
     gap: 8px;
-  }
-  .stage {
-    padding: 14px 10px;
   }
   .plan {
     padding: 28px 20px;
@@ -1956,15 +1753,6 @@ button:disabled {
     animation-delay: 0.53s;
     animation-direction: reverse;
   }
-  .visible .question {
-    animation: arrive 0.48s var(--ease) backwards;
-  }
-  .visible .answer {
-    animation: arrive 0.55s 0.27s var(--ease) backwards;
-  }
-  .visible .answer dl {
-    animation: arrive 0.5s 0.45s var(--ease) backwards;
-  }
   .nav-menu[open] > div,
   .nav-mobile[open] nav,
   .faqs [open] p,
@@ -1986,9 +1774,6 @@ button:disabled {
 @media (forced-colors: active) {
   .hero h1 span {
     -webkit-text-fill-color: currentColor;
-  }
-  .scenarios [aria-pressed="true"] {
-    outline: 2px solid Highlight;
   }
 }
 /* Authentication */

@@ -508,7 +508,7 @@ test("open registration leads to the trial and keeps commercial billing separate
     home.match(/<section class="hero".*?<\/section>/s)[0],
     /<button|aria-pressed|motion-toggle/,
   );
-  assert.doesNotMatch(home, /product\.css/);
+  assert.match(home, /href="#demo">Ver ejemplos/);
   assert.match(home, /href="\/registro">Empezar gratis/);
   assert.match(home, /Aún no se realizan cobros/);
   assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
@@ -520,7 +520,63 @@ test("open registration leads to the trial and keeps commercial billing separate
   const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
   assert.equal((await f.get(new URL(card).pathname)).status, 200);
 });
-test("Product renders both chat examples without scripts and keeps playback controls out of the hero", async (t) => {
+test("Home and Product share the same read-only ChatGPT walkthrough", async (t) => {
+  const { get } = await portalFixture(t);
+  const home = await (await get("/")).text();
+  const html = await (await get("/producto")).text();
+  const preview = (page) =>
+    page.match(/<figure class="product-chat".*?<\/figure>/s)?.[0];
+  const demo = home.match(/<section id="demo".*?<\/section>/s)[0];
+  assert.match(demo, /En acción/);
+  assert.match(demo, /href="\/producto#multimedia"/);
+  const chat = preview(demo);
+  assert.match(chat, /<h2>ChatGPT<\/h2>/);
+  assert.equal(chat, preview(html));
+  assert.doesNotMatch(
+    chat,
+    /<(?:button|form|input|textarea|details|audio|video|a)\b|tabindex|contenteditable|role="button"|motion-toggle/i,
+  );
+  const draft = chat.match(/<div class="chat-draft".*?<\/div>/s)[0];
+  assert.match(draft, /Pregunta lo que quieras/);
+  assert.doesNotMatch(draft, /<img|essoria|brand/i);
+  assert.doesNotMatch(home, /phone-input|data-scenario|class="phone"/);
+  for (const page of [home, html]) {
+    assert.match(page, /\/assets\/product\.js/);
+    assert.match(page, /\/assets\/product\.css/);
+  }
+  assert.doesNotMatch(
+    await (await get("/integraciones")).text(),
+    /\/assets\/product\./,
+  );
+  const chats = [...chat.matchAll(/data-chat="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(chats, [
+    "pedidos",
+    "ana",
+    "ines",
+    "julia",
+    "nube",
+    "cena",
+    "leo",
+    "resumen",
+  ]);
+  const cases = [
+    ...chat.matchAll(
+      /<article data-example="(\w+)">\s*<p class="chat-question">([^<]+)<\/p>(.*?)<\/article>/gs,
+    ),
+  ];
+  assert.deepEqual(
+    cases.map((m) => m[1]),
+    chats,
+  );
+  for (const [, id, question, reply] of cases) {
+    assert.equal(topic(question), id, question);
+    assert.match(
+      reply,
+      /Consultando WhatsApp.*Consultó WhatsApp con Essoria.*class="chat-reply"/s,
+    );
+  }
+});
+test("Product keeps the local form inside Claude and renders the chat without scripts", async (t) => {
   const { get } = await portalFixture(t);
   const product = await get("/producto");
   assert.equal(product.status, 200);
@@ -535,38 +591,26 @@ test("Product renders both chat examples without scripts and keeps playback cont
     html,
     /aria-label="Ejemplo de una conversación en la app de Claude"/,
   );
-  assert.match(html, /Simulación con chats ficticios/);
-  assert.equal(
-    html.match(/class="chat-composer" autocomplete="off" hidden/g)?.length,
-    2,
+  assert.match(html, /Conversaciones de ejemplo. No se envían mensajes/);
+  const forms = html.match(/<form class="chat-composer".*?<\/form>/gs);
+  assert.equal(forms.length, 1);
+  assert.match(
+    forms[0],
+    /autocomplete="off" hidden>\s*<input id="phone-input"/,
   );
-  assert.match(html, /\/assets\/product\.js/);
-  assert.doesNotMatch(await (await get("/")).text(), /\/assets\/product\./);
+  assert.doesNotMatch(forms[0], /<img|essoria|brand/i);
   assert.match(html, /href="\/acceso-meta"/);
   assert.match(html, /href="#como-funciona"/);
   assert.match(html, /id="como-funciona"/);
-  assert.match(html, /\/assets\/product\.css/);
   for (const [, asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
     assert.equal((await get(asset)).status, 200, asset);
-  const chats = [...html.matchAll(/data-chat="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(chats, [
-    "pedidos",
-    "ana",
-    "ines",
-    "julia",
-    "nube",
-    "cena",
-    "leo",
-  ]);
-  for (const id of chats) assert(html.includes(`data-example="${id}"`));
   const cases = [
     ...html.matchAll(
-      /<article data-example="(\w+)">\s*<p class="chat-question" dir="auto">([^<]+)<\/p>(.*?)<\/article>/gs,
+      /<article data-example="(\w+)">\s*<p class="chat-question" dir="auto"><\/p>(.*?)<\/article>/gs,
     ),
   ];
   assert.equal(cases.length, 10);
-  for (const [, id, question, reply] of cases) {
-    assert.equal(topic(question), id, question);
+  for (const [, , reply] of cases) {
     assert.match(
       reply,
       /<details class="chat-sources">.*<blockquote>.*<time>.*<div class="chat-reply">/s,
@@ -605,7 +649,7 @@ test("the local demo handles follow-ups, totals and missing data without sending
   assert.equal(topic("El audio de Miguel", "ines"), undefined);
   assert.equal(topic("¿Qué hora es?", "leo"), undefined);
 });
-test("product photos and audio stay public, playable on demand and scoped to Product", async (t) => {
+test("the phone frame is served and the audio is only playable on demand on Product", async (t) => {
   const { get } = await portalFixture(t);
   const page = await get("/producto");
   const html = await page.text();
@@ -614,6 +658,12 @@ test("product photos and audio stay public, playable on demand and scoped to Pro
   assert.match(player, /preload="metadata"/);
   assert.doesNotMatch(player, /autoplay|loop/);
   assert.match(html, /id="transcript".*cuatro tazas azules/);
+  assert.match(html, /class="voice-note".*hidden/);
+  const frame = "/assets/art/phone-frame.svg";
+  assert((await (await get("/assets/product.css")).text()).includes(frame));
+  const asset = await get(frame);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get("content-type"), /^image\/svg\+xml/);
   assert.match(
     html,
     /<img src="\/assets\/art\/tazas\.webp" alt="[^"]+lunares blancos/,
