@@ -53,21 +53,19 @@ const description = {
   templates: "Gestiona las plantillas de servicio de WhatsApp Business.",
 };
 
-const rendered = new WeakMap();
-
-// Each entry is one complete element. Keep the unchanged prefix, including date separators.
+// Compare the live nodes, including their text and attributes, without retaining a copy of the log.
 export function updateLog(el, next) {
-  const previous = rendered.get(el);
-  let keep = 0;
-  if (previous && previous.length === el.childElementCount)
-    while (keep < next.length && next[keep] === previous[keep]) keep++;
-  if (!keep) el.innerHTML = next.join("");
-  else {
-    for (let i = previous.length; i > keep; i--) el.lastElementChild.remove();
-    if (keep < next.length)
-      el.insertAdjacentHTML("beforeend", next.slice(keep).join(""));
+  let current = el.firstChild;
+  while (current && current.isEqualNode(next.firstChild)) {
+    current = current.nextSibling;
+    next.firstChild.remove();
   }
-  rendered.set(el, next);
+  while (current) {
+    const stale = current;
+    current = current.nextSibling;
+    stale.remove();
+  }
+  el.append(next);
 }
 
 export async function messages({
@@ -757,7 +755,9 @@ export async function messages({
         <p dir="auto">${esc(m.text)}</p>${attachments(m)}
         <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`);
     }
-    updateLog(el, elements);
+    const template = document.createElement("template");
+    template.innerHTML = elements.join("");
+    updateLog(el, template.content);
     if (older) el.scrollTop = el.scrollHeight - el.clientHeight - distance;
     else if (down || distance < 80) el.scrollTop = el.scrollHeight;
   }
