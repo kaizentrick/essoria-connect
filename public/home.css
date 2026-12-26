@@ -347,6 +347,7 @@ button:disabled {
   position: relative;
 }
 .hero-layout {
+  position: relative;
   display: grid;
   grid-template-columns: 49% 51%;
   align-items: center;
@@ -1845,7 +1846,38 @@ button:disabled {
   }
 }
 
-/* Animate the surrounding light and connectors, with a stable end state. */
+.motion-toggle {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: var(--body);
+  background: var(--glass);
+  border: 1px solid var(--rule);
+}
+.motion-toggle:hover {
+  color: var(--ink);
+  border-color: var(--border);
+}
+.motion-toggle .icon {
+  width: 16px;
+}
+.hero-layout .motion-toggle {
+  position: absolute;
+  bottom: clamp(12px, 2vw, 28px);
+  right: 0;
+}
+body:not([data-paused]) .motion-toggle svg:last-child,
+[data-paused] .motion-toggle svg:first-child {
+  display: none;
+}
+[data-paused] .art :is(.signal, .core img) {
+  animation-play-state: paused;
+}
+[data-paused] .art .satellite {
+  animation-play-state: running, paused;
+}
 @keyframes arrive {
   from {
     opacity: 0;
@@ -1872,6 +1904,16 @@ button:disabled {
   }
   to {
     stroke-dashoffset: -101;
+  }
+}
+@keyframes hover-tile {
+  50% {
+    transform: translateY(-5%);
+  }
+}
+@keyframes hover-core {
+  50% {
+    transform: translateY(-1.9%);
   }
 }
 @keyframes reveal {
@@ -1921,20 +1963,25 @@ button:disabled {
   .core {
     animation: lift 0.85s var(--ease) backwards;
   }
+  .core img {
+    animation: hover-core 5.6s ease-in-out infinite;
+  }
   .satellite {
-    animation: float-in 1.45s 0.1s var(--ease) backwards;
+    animation:
+      float-in 1.45s var(--ease) var(--intro, 0.1s) backwards,
+      hover-tile 4.8s ease-in-out calc(1.45s + var(--intro, 0.1s) * 4) infinite;
   }
   .gpt {
-    animation-delay: 0.26s;
+    --intro: 0.26s;
   }
   .gm {
-    animation-delay: 0.36s;
+    --intro: 0.36s;
   }
   .cl {
-    animation-delay: 0.46s;
+    --intro: 0.46s;
   }
   .signal {
-    animation: send 1.85s 0.36s cubic-bezier(0.4, 0, 0.58, 1) 2 backwards;
+    animation: send 2.3s 0.36s ease-in-out infinite backwards;
   }
   .s1 {
     animation-delay: 0.68s;
@@ -1967,6 +2014,9 @@ button:disabled {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .motion-toggle {
+    display: none;
+  }
   *,
   *:before,
   *:after {

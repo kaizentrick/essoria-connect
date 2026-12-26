@@ -49,6 +49,7 @@ const browser = z.strictObject({
     "admin.js",
     "consent.js",
     "home.css",
+    "product.css",
     "essoria.css",
     "messages.css",
     "consent.css",

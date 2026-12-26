@@ -273,6 +273,7 @@ test("same-origin reporting accepts only locations in our own static files, dedu
   const { send, page } = await fixture(t, d);
   for (const route of [
     "/",
+    "/producto",
     "/entrar",
     "/app",
     "/app/mensajes",
@@ -317,7 +318,14 @@ test("same-origin reporting accepts only locations in our own static files, dedu
   assert.equal(out.length, 2);
   assert.notEqual(out[0].reference, out[1].reference);
   assert.doesNotMatch(JSON.stringify(out), /private|sentinel/);
-  assert.equal((await send({ ...browser, test: true, line: 444 })).status, 204);
+  const asset = {
+    ...browser,
+    section: "website",
+    file: "product.css",
+    kind: "AssetLoad",
+  };
+  assert.equal((await send(asset)).status, 204);
+  assert.deepEqual(out.at(-1).fault, { ...asset, surface: "browser" });
   assert.equal((await send({ ...browser, test: true, line: 445 })).status, 204);
   assert.equal((await send(browser)).status, 429);
 });

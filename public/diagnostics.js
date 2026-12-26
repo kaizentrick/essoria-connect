@@ -22,7 +22,7 @@
       ? "access"
       : "website");
   const allowed =
-    /^\/(?:assets\/((?:essoria|home|messages|consent|theme|operator-users|operator-support)\.(?:css|js)|(?:workspace|whatsapp-signup|diagnostics)\.js)|(admin\.(?:css|js)))$/;
+    /^\/(?:assets\/((?:essoria|home|messages|consent|theme|operator-users|operator-support)\.(?:css|js)|product\.css|(?:workspace|whatsapp-signup|diagnostics)\.js)|(admin\.(?:css|js)))$/;
   function fileOf(source) {
     if (typeof source !== "string" || !source) return;
     try {
