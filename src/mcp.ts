@@ -84,6 +84,10 @@ export function toolMetadata(s: Spec) {
 }
 export class Tools {
   readonly specs: Spec[];
+  private readonly schemas = {
+    "draft-7": new WeakMap<z.ZodType, string>(),
+    "draft-2020-12": new WeakMap<z.ZodType, string>(),
+  };
   track?: Track;
   verifyQr?: (
     principal: Principal,
@@ -599,6 +603,19 @@ export class Tools {
       ),
     ];
   }
+  inputSchema(
+    schema: z.ZodType,
+    target: "draft-7" | "draft-2020-12",
+  ): Tool["inputSchema"] {
+    // Only the Zod definitions are static. Give each discovery its own copy.
+    const cache = this.schemas[target],
+      json = cache.get(schema);
+    if (json) return JSON.parse(json);
+    const value = z.toJSONSchema(schema, { target, unrepresentable: "any" });
+    if (target === "draft-7") delete value.$schema;
+    cache.set(schema, JSON.stringify(value));
+    return value as Tool["inputSchema"];
+  }
   visible(p: Principal): Spec[] {
     const metaOnly =
       p.customerId && !(p.accountIds?.length && p.permissions.includes("read"));
@@ -756,15 +773,10 @@ export class Tools {
     }
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: this.visible(principal).map((s) => {
-        const schema = z.toJSONSchema(s.schema, {
-          target: "draft-7",
-          unrepresentable: "any",
-        });
-        delete schema.$schema;
         return {
           name: s.name,
           description: s.description,
-          inputSchema: schema as Tool["inputSchema"],
+          inputSchema: this.inputSchema(s.schema, "draft-7"),
           ...toolMetadata(s),
           ...(s.name === "whatsapp_profile_get"
             ? {

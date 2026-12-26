@@ -1,6 +1,5 @@
 import { getQuickJS, type QuickJSDeferredPromise } from "quickjs-emscripten";
 import { openApiMcpServer } from "@cloudflare/codemode/mcp";
-import { z } from "zod";
 import type { Principal } from "./access.js";
 import type { Tools } from "./mcp.js";
 
@@ -213,7 +212,7 @@ export function codeModeServer(
           required: true,
           content: {
             "application/json": {
-              schema: z.toJSONSchema(s.schema, { unrepresentable: "any" }),
+              schema: tools.inputSchema(s.schema, "draft-2020-12"),
             },
           },
         },
