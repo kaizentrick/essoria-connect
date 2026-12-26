@@ -275,6 +275,21 @@ export class Portal {
         );
     };
     this.meta = new Meta(this, options.meta, route);
+    // SQLITE_FULL during indexing can roll back a caller's entire transaction.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS usage_month ON send_usage(account,month)",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for usage index, retrying on next open",
+        );
+      }
+    }
     tools.meta = this.meta;
     tools.specs.push(...metaTools(this.meta));
     route("get", "/api/app/config", (_req, res) =>
