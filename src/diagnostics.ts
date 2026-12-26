@@ -42,6 +42,7 @@ const browser = z.strictObject({
   ]),
   file: z.enum([
     "home.js",
+    "product.js",
     "essoria.js",
     "workspace.js",
     "messages.js",

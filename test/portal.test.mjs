@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
 import { initialize, loadConfig } from "../dist/config.js";
 import { fakeDriver } from "./helpers.mjs";
+import { topic } from "../public/product.js";
 export async function portalFixture(t, { signupOpen = true, ...limits } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
   initialize(dir);
@@ -519,22 +520,58 @@ test("open registration leads to the trial and keeps commercial billing separate
   const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
   assert.equal((await f.get(new URL(card).pathname)).status, 200);
 });
-test("product examples work as static content and keep the old diagram retired", async (t) => {
+test("Product renders both chat examples without scripts and keeps playback controls out of the hero", async (t) => {
   const { get } = await portalFixture(t);
   const product = await get("/producto");
   assert.equal(product.status, 200);
   const html = await product.text();
+  const intro = html.match(/<section class="product-intro.*?<\/section>/s)[0];
   assert.doesNotMatch(
-    html.match(/<section class="product-intro.*?<\/figure>/s)[0],
-    /<button|aria-pressed|motion-toggle/,
+    intro,
+    /<audio|<video|aria-pressed|motion-toggle|pausar|reanudar|reproducir/i,
   );
+  assert.match(intro, /<h2>ChatGPT<\/h2>/);
+  assert.match(
+    html,
+    /aria-label="Ejemplo de una conversación en la app de Claude"/,
+  );
+  assert.match(html, /Simulación con chats ficticios/);
+  assert.equal(
+    html.match(/class="chat-composer" autocomplete="off" hidden/g)?.length,
+    2,
+  );
+  assert.match(html, /\/assets\/product\.js/);
+  assert.doesNotMatch(await (await get("/")).text(), /\/assets\/product\./);
   assert.match(html, /href="\/acceso-meta"/);
   assert.match(html, /href="#como-funciona"/);
   assert.match(html, /id="como-funciona"/);
   assert.match(html, /\/assets\/product\.css/);
   for (const [, asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
     assert.equal((await get(asset)).status, 200, asset);
-  assert.equal(html.match(/class="tour-case"/g)?.length, 3);
+  const chats = [...html.matchAll(/data-chat="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(chats, [
+    "pedidos",
+    "ana",
+    "ines",
+    "julia",
+    "nube",
+    "cena",
+    "leo",
+  ]);
+  for (const id of chats) assert(html.includes(`data-example="${id}"`));
+  const cases = [
+    ...html.matchAll(
+      /<article data-example="(\w+)">\s*<p class="chat-question" dir="auto">([^<]+)<\/p>(.*?)<\/article>/gs,
+    ),
+  ];
+  assert.equal(cases.length, 10);
+  for (const [, id, question, reply] of cases) {
+    assert.equal(topic(question), id, question);
+    assert.match(
+      reply,
+      /<details class="chat-sources">.*<blockquote>.*<time>.*<div class="chat-reply">/s,
+    );
+  }
   assert.doesNotMatch(
     html,
     /connection-motion|<iframe|motion-play|recorrido de una consulta|\/motion\//i,
@@ -549,6 +586,24 @@ test("product examples work as static content and keep the old diagram retired",
     "/assets/motion/assets/composition.js",
   ])
     assert.equal((await get(file)).status, 404);
+});
+test("the local demo handles follow-ups, totals and missing data without sending", () => {
+  assert.equal(topic("¿Qué dijo INÉS?"), "ines");
+  assert.equal(topic("¿Y a qué hora pasa?", "ana"), "ana");
+  assert.equal(topic("¿Quién viene, Ana o Julia?"), "pedidos");
+  assert.equal(topic("¿Cuántas tazas en total?", "julia"), "total");
+  assert.equal(topic("¿Me resumes el audio?"), "julia");
+  assert.equal(topic("¿Qué dice la imagen?"), "ines");
+  assert.equal(topic("¿Cuántas personas confirmaron?"), "pedidos");
+  assert.equal(topic("¿Qué tengo pendiente?"), "pedidos");
+  assert.equal(topic("¿Me mandas el último PDF?"), "nube");
+  assert.equal(topic("¿Qué pasó en el grupo?"), "cena");
+  assert.equal(topic("Mándale la foto a Leo"), "send");
+  assert.equal(topic("¿Cuánto pagó Ana?"), undefined);
+  assert.equal(topic("¿Qué dijo Pablo?", "pedidos"), undefined);
+  assert.equal(topic("¿Qué me pidió Miriam?", "julia"), undefined);
+  assert.equal(topic("El audio de Miguel", "ines"), undefined);
+  assert.equal(topic("¿Qué hora es?", "leo"), undefined);
 });
 test("product photos and audio stay public, playable on demand and scoped to Product", async (t) => {
   const { get } = await portalFixture(t);
