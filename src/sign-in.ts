@@ -8,7 +8,7 @@ export const signInPages = {
   ],
   registro: [
     "Crea tu cuenta.",
-    "Prueba Essoria durante siete días sin tarjeta.",
+    "Prueba Essoria siete días sin tarjeta con un número de WhatsApp por QR. Los canales oficiales de Meta siguen en prueba privada.",
     "Crear mi cuenta",
   ],
   recuperar: [
@@ -62,6 +62,7 @@ export function signInBody(mode: LoginPage, state: Availability) {
   return `<div class="auth-layout sign-in"><div>
     <h1>${title}</h1><p class="lead">${full ? "Ahora mismo no hay plazas QR libres. Los siete días de prueba empiezan al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar." : info}</p>
     ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}
+    ${register && !full ? '<a class="text-link" href="/guias/whatsapp-qr-o-api">Riesgos de la conexión QR no oficial</a>' : ""}
     ${register ? `<p class="access-note">${icon("lock")} Tu cuenta es privada. Tú decides qué conectar.</p>` : recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} El enlace es de un solo uso y dura 15 minutos.</p>` : ""}
     </div>
     <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}">

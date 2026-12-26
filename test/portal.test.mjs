@@ -595,6 +595,117 @@ test("public pages preserve availability truth, support requests persist, and me
   assert((await f.get("/app")).headers.get("x-robots-tag").includes("noindex"));
 });
 
+test("public guides are linked, readable without scripts and scoped to public metadata", async (t) => {
+  const { get, base } = await portalFixture(t);
+  const sitemap = await (await get("/sitemap.xml")).text();
+  const links = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    ([, url]) => new URL(url),
+  );
+  const index = await (await get("/guias")).text();
+  const articles = links.filter((url) => url.pathname.startsWith("/guias/"));
+  assert.equal(articles.length, 6);
+  const list = await (await get("/llms.txt")).text();
+  const titles = new Set(),
+    descriptions = new Set();
+  for (const url of links) {
+    const response = await get(url.pathname);
+    assert.equal(response.status, 200, url.pathname);
+    assert.doesNotMatch(
+      response.headers.get("content-security-policy"),
+      /unsafe-inline/,
+    );
+    const html = await response.text();
+    assert.ok(html.includes(`rel="canonical" href="${url.href}"`));
+    assert.equal(html.match(/<h1\b/g)?.length, 1, url.pathname);
+    assert.ok(html.includes('href="/guias"'));
+    assert.doesNotMatch(html, /name="robots" content="noindex"/);
+    const title = html.match(/<title>([^<]+)<\/title>/)?.[1];
+    const description = html.match(/name="description" content="([^"]+)"/)?.[1];
+    assert.ok(
+      title &&
+        description &&
+        !titles.has(title) &&
+        !descriptions.has(description),
+      url.pathname,
+    );
+    titles.add(title);
+    descriptions.add(description);
+    if (url.pathname === "/" || articles.includes(url)) {
+      const data = JSON.parse(
+        html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1],
+      );
+      assert.equal(data["@context"], "https://schema.org");
+      const last = data["@graph"].at(-1);
+      assert.equal(last.url, url.href);
+      if (url.pathname === "/") {
+        assert.equal(last.name, "Essoria");
+        assert.equal(last["@type"], "Service");
+        assert.equal(last.provider.name, "KaizenTrick");
+        continue;
+      }
+      assert.equal(last["@type"], "TechArticle");
+      assert.equal(data["@graph"][0].itemListElement.at(-1).item, url.href);
+      assert.ok(html.includes(`datetime="${last.dateModified}"`));
+      assert.ok(
+        sitemap.includes(
+          `<loc>${url.href}</loc><lastmod>${last.dateModified}</lastmod>`,
+        ),
+      );
+      assert.ok(index.includes(`href="${url.pathname}"`));
+      assert.ok(list.includes(url.href));
+      assert.ok(html.includes("Empezar gratis"));
+      assert.doesNotMatch(html, /<iframe|\/motion\//);
+    }
+  }
+  assert.doesNotMatch(
+    sitemap + list,
+    /\/(?:app|dashboard|operator|admin|mcp|api|entrar|registro)(?:\/|[)<])/,
+  );
+  for (const path of ["/app", "/registro", "/entrar"]) {
+    const privatePage = await (await get(path)).text();
+    assert.doesNotMatch(privatePage, /application\/ld\+json/);
+    assert.match(privatePage, /noindex/);
+  }
+  assert.match(
+    await (await get("/registro")).text(),
+    /Riesgos de la conexión QR no oficial/,
+  );
+  assert.match(
+    await (await get("/contacto")).text(),
+    /mailto:contacto@kaizentrick\.com/,
+  );
+  const prices = await (await get("/guias/dos-numeros-whatsapp")).text();
+  assert.match(prices, /USD 17\.50/);
+  assert.match(prices, /cobros están desactivados/);
+  const policy = await (await get("/guias/whatsapp-qr-o-api")).text();
+  assert.match(policy, /prueba privada/);
+  assert.match(policy, /Meta-Terms-for-WhatsApp-Business-Platform/);
+  assert.match(policy, /whatsapp\/pricing\/ai-providers/);
+  for (const [from, to] of Object.entries({
+    "/essoria": "/producto",
+    "/confianza": "/seguridad",
+    "/como-funciona": "/producto",
+    "/login": "/entrar",
+    "/favicon.ico": "/assets/brand/essoria/v2/favicon-48.png",
+  })) {
+    const response = await fetch(base + from + "?old=1", {
+      redirect: "manual",
+    });
+    assert.equal(response.status, 301);
+    assert.equal(response.headers.get("location"), to);
+    assert.equal((await get(to)).status, 200);
+  }
+});
+test("guides respect installations with closed registration", async (t) => {
+  const { get } = await portalFixture(t, { signupOpen: false });
+  const html = await (await get("/guias/dos-numeros-whatsapp")).text();
+  assert.match(html, /Solicitar acceso/);
+  assert.doesNotMatch(
+    html,
+    /Empezar gratis|href="\/registro"|prueba de 7 días/,
+  );
+});
+
 test("security and privacy pages explain opt-in Meta access and separate reply permission", async (t) => {
   const f = await portalFixture(t);
   for (const path of ["/seguridad", "/privacidad"]) {

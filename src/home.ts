@@ -56,6 +56,7 @@ const links = [
   ["/estado", "Estado del servicio", "time"],
   ["/privacidad", "Privacidad", "lock"],
   ["/terminos", "Términos", "guide"],
+  ["/guias", "Guías de WhatsApp", "list"],
 ] as const;
 function link(index: number, path = "", withIcon = false) {
   const [href, label, glyph] = links[index]!;
@@ -67,14 +68,14 @@ export function header(path: string, state: Availability) {
     <a class="brand-link" href="/" aria-label="Essoria, inicio">${logo()}</a>
     <nav class="navigation" aria-label="Principal">
       ${[0, 1, 3].map((i) => link(i, path)).join("")}
-      <details class="nav-menu"><summary>Recursos ${icon("down")}</summary><div>${[2, 4, 5, 6].map((i) => link(i, path, true)).join("")}</div></details>
+      <details class="nav-menu"><summary>Recursos ${icon("down")}</summary><div>${[2, 4, 10, 5, 6].map((i) => link(i, path, true)).join("")}</div></details>
     </nav>
     <div class="nav-actions">${themeButton}
       ${path === "/entrar" ? "" : `<a class="${joining ? "button primary compact" : "login"}" href="/entrar">Iniciar sesión</a>`}
       ${joining ? "" : startLink(state, "compact")}
     </div>
     <details class="nav-mobile"><summary aria-label="Menú de navegación">${icon("menu")}${icon("close")}</summary>
-      <nav aria-label="Navegación móvil">${[0, 1, 2, 3, 4, 5, 6].map((i) => link(i, path)).join("")}<a href="/entrar">Iniciar sesión ${icon("up")}</a></nav>
+      <nav aria-label="Navegación móvil">${[0, 1, 2, 3, 4, 10, 5, 6].map((i) => link(i, path)).join("")}<a href="/entrar">Iniciar sesión ${icon("up")}</a></nav>
     </details>
   </div></header>`;
 }
@@ -83,7 +84,7 @@ export const footer = `<footer class="end"><div class="wrap">
     <div class="imprint"><a href="/" aria-label="Essoria, inicio">${logo()}</a><p>Un producto de KaizenTrick.</p></div>
     ${[
       [0, 1, 2, 3],
-      [4, 6, 7],
+      [4, 10, 6, 7],
       [5, 8, 9],
     ]
       .map(
@@ -272,7 +273,7 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
     ],
     [
       "¿Se puede consultar todo el historial?",
-      "Tu agente puede consultar los mensajes que WhatsApp sincroniza con Essoria. Es posible que falten mensajes antiguos del teléfono.",
+      'Tu agente puede consultar los mensajes que WhatsApp sincroniza con Essoria. Es posible que falten mensajes antiguos del teléfono. <a href="/guias/buscar-mensajes-whatsapp">Aprende a localizar mensajes y archivos</a>.',
     ],
     [
       "¿Y si también uso Instagram o Facebook?",
