@@ -503,6 +503,8 @@ test("closed registration offers a consent-based access request without creating
 test("open registration leads to the trial and keeps commercial billing separate", async (t) => {
   const f = await portalFixture(t);
   const home = await (await f.get("/")).text();
+  assert.match(home, /aria-label="Pausar animación"/);
+  assert.doesNotMatch(home, /product\.css/);
   assert.match(home, /href="\/registro">Empezar gratis/);
   assert.match(home, /Aún no se realizan cobros/);
   assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
@@ -514,12 +516,28 @@ test("open registration leads to the trial and keeps commercial billing separate
   const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
   assert.equal((await f.get(new URL(card).pathname)).status, 200);
 });
-test("product page stays free of the old diagram and its playback code", async (t) => {
+test("product examples work as static content and keep the old diagram retired", async (t) => {
   const { get } = await portalFixture(t);
   const product = await get("/producto");
   assert.equal(product.status, 200);
+  const html = await product.text();
+  assert.match(html, /aria-label="Pausar animación"/);
+  assert.match(html, /href="\/acceso-meta"/);
+  assert.match(html, /href="#como-funciona"/);
+  assert.match(html, /id="como-funciona"/);
+  assert.match(html, /\/assets\/product\.css/);
+  for (const [, asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
+    assert.equal((await get(asset)).status, 200, asset);
+  const examples = [...html.matchAll(/aria-controls="(example-\d+)"/g)];
+  assert.equal(examples.length, 3);
+  for (const [i, [, id]] of examples.entries())
+    assert(
+      html.includes(
+        'id="' + id + '" class="tour-case"' + (i ? " hidden>" : ">"),
+      ),
+    );
   assert.doesNotMatch(
-    await product.text(),
+    html,
     /connection-motion|<iframe|motion-play|recorrido de una consulta|\/motion\//i,
   );
   assert.doesNotMatch(

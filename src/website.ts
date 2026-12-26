@@ -1,5 +1,6 @@
 import { themeButton, themeHead } from "./theme.js";
 import { metaAccessRequest } from "./support.js";
+import { product } from "./product.js";
 import { guidePages } from "./guides.js";
 import { amountLabel, money, plan } from "./plan.js";
 import {
@@ -92,12 +93,11 @@ function publicPages(state: Availability) {
       body: home(state),
     },
     "/producto": {
-      title: "Cómo funciona WhatsApp con IA por QR y MCP",
-      updated: "2026-12-25",
+      title: "Cómo usar WhatsApp con tu agente de IA",
+      updated: "2026-12-26",
       description:
-        "Essoria es un servicio de KaizenTrick para consultar WhatsApp con un agente de IA. Decide qué números puede leer y si podrá responder.",
-      body: `<div class="document-opening"><p class="eyebrow">Producto</p><h1>De WhatsApp a tu agente.</h1><p class="lead">Essoria es un servicio de KaizenTrick que conecta WhatsApp con tu agente de IA por MCP. Busca archivos, resume pedidos pendientes y prepara respuestas desde una o varias líneas.</p>${startLink(state)}</div>
-    <article class="reading-copy"><h2>Elige qué conexiones compartir</h2><p>Al conectar un agente con OAuth, elige los números por QR y los canales oficiales habilitados que podrá leer. Las respuestas en Meta y los envíos por QR se autorizan por separado. Revoca el acceso desde tu cuenta.</p><h2>Tu teléfono sigue contigo</h2><p>La vinculación por QR utiliza Baileys y te permite seguir usando WhatsApp desde el teléfono. Es un método no oficial que puede ocasionar restricciones o la suspensión de tu número. <a href="/guias/whatsapp-qr-o-api">Conoce los riesgos del QR y la alternativa oficial</a>.</p><h2>Historial y archivos</h2><p>Tu agente puede buscar chats y mensajes disponibles. Abre fotos, videos, audios y documentos cuando se lo pidas. La disponibilidad depende del canal y de tus permisos.</p><h2>Avisos de conexión</h2><p>Si hay que volver a vincular una cuenta, verás un aviso en Essoria. Puedes activar el correo en Mi cuenta. Los cortes temporales quedan en el registro.</p><h2>Tu propio agente</h2><p>Elige un cliente que admita MCP remoto con OAuth. Tu proveedor de IA gestiona el modelo y su consumo.</p><a href="/agentes">Ver agentes ${icon("next")}</a></article>`,
+        "Prueba ejemplos de WhatsApp con ChatGPT, Claude y Codex. Descubre cómo conectar tu agente con Essoria por MCP y elegir sus permisos.",
+      body: product(state),
     },
     "/integraciones": {
       title: "Integraciones y conexiones",
@@ -323,18 +323,19 @@ function shell(
     <meta name="theme-color" content="#ffffff">
     <link rel="icon" href="${brand}/favicon-32.png"><link rel="icon" type="image/svg+xml" href="${brand}/mark-light.svg">
     <link rel="apple-touch-icon" href="${brand}/apple-touch-icon.png">
-    ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
+    ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.3" defer></script>' : ""}
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
         ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.5"><script src="/assets/workspace.js?v=4.6" type="module"></script>'
-        : '<link rel="stylesheet" href="/assets/home.css?v=4.5"><script src="/assets/home.js?v=4.0" defer></script>'
+        : '<link rel="stylesheet" href="/assets/home.css?v=4.6"><script src="/assets/home.js?v=4.1" defer></script>'
     }
+    ${path === "/producto" ? '<link rel="stylesheet" href="/assets/product.css?v=1.0">' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.0">' : ""}
     ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso", "/acceso-meta"].includes(path) ? '<script src="/assets/essoria.js?v=3.3" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${app ? workspaceHeader(path) : header(path, state)}
-  <main id="main"${path === "/" || app ? "" : ' class="page wrap"'}>${body}</main>
+  <main id="main"${path === "/" || path === "/producto" || app ? "" : ' class="page wrap"'}>${body}</main>
   ${app ? workspaceFooter : footer}
   </body></html>`;
 }

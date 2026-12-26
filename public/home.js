@@ -52,19 +52,35 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeMenus(e);
   });
-  const choices = document.querySelector(".scenarios");
+  const choices = document.querySelector(".scenarios, .tour-choices");
   if (choices) {
-    const scenes = document.querySelectorAll(".scene");
-    const buttons = choices.querySelectorAll("button");
-    choices.hidden = false;
-    for (const [i, button] of buttons.entries()) {
-      button.addEventListener("click", () => {
-        for (const [j, scene] of scenes.entries()) {
-          scene.hidden = i !== j;
-          buttons[j].setAttribute("aria-pressed", String(i === j));
-        }
+    const scenes = document.querySelectorAll(".scene, .tour-case");
+    const buttons = [...choices.querySelectorAll("button")];
+    const select = (index) => {
+      scenes.forEach((scene, i) => {
+        scene.hidden = i !== index;
+        buttons[i].setAttribute("aria-pressed", String(i === index));
       });
-    }
+    };
+    buttons.forEach((button, i) => {
+      button.onclick = () => select(i);
+      button.onanimationend = (event) => {
+        if (event.animationName === "tour-progress")
+          select((i + 1) % buttons.length);
+      };
+    });
+    (choices.closest(".tour-bar") || choices).hidden = false;
+  }
+  const toggle = document.querySelector(".motion-toggle");
+  if (toggle) {
+    toggle.hidden = false;
+    toggle.onclick = () => {
+      const paused = document.body.toggleAttribute("data-paused");
+      toggle.setAttribute(
+        "aria-label",
+        paused ? "Reanudar animación" : "Pausar animación",
+      );
+    };
   }
 
   // Content is visible by default. Only elements entering the viewport animate.
@@ -99,7 +115,7 @@
       .querySelectorAll("[data-enter]")
       .forEach((el) => reveal.observe(el));
 
-  if (!art) return;
+  if (!art && !steps.length) return;
   // Keep the drawing and its ports aligned. The lighter tiles drift further
   // than the stack as it leaves the viewport.
   const layers = [
@@ -108,18 +124,18 @@
     [".gm", 38],
     [".cl", -21],
     [".gpt", 28],
-  ].map(([key, distance]) => [art.querySelector(key), distance]);
+  ].map(([key, distance]) => [art?.querySelector(key), distance]);
   const clamp = (n) => Math.min(1, Math.max(0, n));
   let frame;
   function draw() {
     frame = 0;
-    const box = art.getBoundingClientRect();
-    const distance = clamp((90 - box.top) / box.height);
+    const box = art?.getBoundingClientRect();
     const progress = steps.map((el) => {
       const bounds = el.getBoundingClientRect();
       return clamp((innerHeight * 0.63 - bounds.top - 22) / bounds.height);
     });
-    if (box.bottom > 0) {
+    if (box?.bottom > 0) {
+      const distance = clamp((90 - box.top) / box.height);
       for (const [layer, offset] of layers)
         layer.style.setProperty("--drift", distance * offset + "px");
     }
@@ -136,7 +152,7 @@
       frame = 0;
       active.forEach((animation) => animation.cancel());
       active.clear();
-      layers.forEach(([el]) => el.style.removeProperty("--drift"));
+      layers.forEach(([el]) => el?.style.removeProperty("--drift"));
       steps.forEach((el) => el.style.removeProperty("--progress"));
     } else {
       addEventListener("scroll", queueDraw, { passive: true });
