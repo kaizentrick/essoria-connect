@@ -94,6 +94,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS chats(account TEXT,jid TEXT,name TEXT,kind TEXT,ts INTEGER DEFAULT 0,unread INTEGER DEFAULT 0,PRIMARY KEY(account,jid));
       CREATE INDEX IF NOT EXISTS chat_page ON chats(account,ts DESC,jid);
       CREATE TABLE IF NOT EXISTS contacts(account TEXT,jid TEXT,name TEXT,phone TEXT,lid TEXT,PRIMARY KEY(account,jid));
+      CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid);
       CREATE INDEX IF NOT EXISTS contacts_lid ON contacts(account,lid);
       CREATE INDEX IF NOT EXISTS contacts_phone ON contacts(account,phone);
       CREATE INDEX IF NOT EXISTS alias_by_contact ON aliases(account,canonical);
@@ -336,6 +337,7 @@ export class Store {
         .run(account, alias);
     });
   }
+  private contactWrite?: StatementSync;
   saveContact(
     account: string,
     jid: string,
@@ -343,11 +345,14 @@ export class Store {
     phone: string | null = null,
     lid: string | null = null,
   ): void {
-    this.db
-      .prepare(
-        "INSERT INTO contacts VALUES(?,?,?,?,?) ON CONFLICT(account,jid) DO UPDATE SET name=COALESCE(excluded.name,contacts.name),phone=COALESCE(excluded.phone,contacts.phone),lid=COALESCE(excluded.lid,contacts.lid)",
-      )
-      .run(account, jid, name, phone, lid);
+    this.contactWrite ??= this.db.prepare(
+      `INSERT INTO contacts VALUES(?,?,?,?,?) ON CONFLICT(account,jid) DO UPDATE SET
+        name=COALESCE(excluded.name,contacts.name),phone=COALESCE(excluded.phone,contacts.phone),lid=COALESCE(excluded.lid,contacts.lid)
+        WHERE (excluded.name IS NOT NULL AND excluded.name IS NOT contacts.name)
+           OR (excluded.phone IS NOT NULL AND excluded.phone IS NOT contacts.phone)
+           OR (excluded.lid IS NOT NULL AND excluded.lid IS NOT contacts.lid)`,
+    );
+    this.contactWrite.run(account, jid, name, phone, lid);
     if (lid && (phone || jid.endsWith("@s.whatsapp.net")))
       this.alias(account, phone ?? jid, lid);
   }
@@ -368,11 +373,19 @@ export class Store {
     offset: number,
   ) {
     const q = fold(query);
+    // Browse in index order, but keep full text scans on the existing plan.
+    const browse = accounts.length === 1 && !q;
     return this.db
       .prepare(
-        "SELECT account,jid,name,phone,lid FROM contacts WHERE account IN(SELECT value FROM json_each(?)) AND (?='' OR essoria_match(?,name,phone,jid,lid)) ORDER BY name,account,jid LIMIT ? OFFSET ?",
+        `SELECT account,jid,name,phone,lid FROM contacts WHERE account ${browse ? "=?" : "IN(SELECT value FROM json_each(?))"} AND (?='' OR essoria_match(?,name,phone,jid,lid)) ORDER BY name,account,jid LIMIT ? OFFSET ?`,
       )
-      .all(JSON.stringify(accounts), q, q, limit, offset) as {
+      .all(
+        browse ? accounts[0]! : JSON.stringify(accounts),
+        q,
+        q,
+        limit,
+        offset,
+      ) as {
       account: string;
       jid: string;
       name: string | null;

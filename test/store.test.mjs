@@ -63,6 +63,24 @@ test("writer lease fences a second daemon and a previous owner after expiry", (t
   assert.throws(() => f.store.assertLease(), /lost/);
   other.heartbeat();
 });
+test("contact pages keep unnamed entries, tied names and account boundaries through updates", (t) => {
+  const { store } = fixture(t),
+    a = store.createAccount("A").id,
+    b = store.createAccount("B").id;
+  for (const jid of ["z", "a"]) store.saveContact(a, jid, "Álvaro");
+  store.saveContact(a, "unknown", null);
+  store.saveContact(b, "private", null);
+  const page = (offset) => store.contacts(a, "", 2, offset).map((c) => c.jid);
+  assert.deepEqual(page(0), ["unknown", "a"]);
+  assert.deepEqual(page(2), ["z"]);
+  store.saveContact(a, "z", "Ana", "15550000123@s.whatsapp.net");
+  store.saveContact(a, "z", "Ana");
+  store.saveContact(a, "z", null, null, "local@lid");
+  assert.deepEqual(page(0), ["unknown", "z"]);
+  assert.equal(store.contacts(a, "local", 2, 0)[0].name, "Ana");
+  assert.equal(store.contacts(a, "alvaro", 2, 0)[0].jid, "a");
+  assert.equal(store.contacts(a, "+1 (555) 000-0123", 2, 0)[0].jid, "z");
+});
 test("PN/LID aliases merge late history without changing original message identity or crossing accounts", (t) => {
   const f = fixture(t),
     a = f.store.createAccount("A"),
