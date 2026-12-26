@@ -138,6 +138,18 @@ export class Store {
         if (fresh)
           this.db.exec("INSERT INTO qr_text(qr_text) VALUES('rebuild')");
       });
+    // Local writes invalidate within the same transaction. data_version covers other connections.
+    this.db.exec(
+      `CREATE TEMP TABLE history_counts(account TEXT PRIMARY KEY,version,chats,messages,oldest,newest) WITHOUT ROWID;`,
+    );
+    for (const table of ["chats", "messages"])
+      this.db.exec(`
+        CREATE TEMP TRIGGER history_${table}_add AFTER INSERT ON main.${table}
+          BEGIN DELETE FROM history_counts WHERE account=NEW.account; END;
+        CREATE TEMP TRIGGER history_${table}_remove AFTER DELETE ON main.${table}
+          BEGIN DELETE FROM history_counts WHERE account=OLD.account; END;
+        CREATE TEMP TRIGGER history_${table}_change AFTER UPDATE OF account${table === "messages" ? ",ts" : ""} ON main.${table}
+          BEGIN DELETE FROM history_counts WHERE account IN (OLD.account,NEW.account); END;`);
   }
   transaction<T>(fn: () => T): T {
     // A history chunk may itself contain an atomic alias migration.
@@ -472,15 +484,24 @@ export class Store {
     }[];
   }
   historyCounts(account: string) {
-    const { chats, messages, oldest, newest } = this.db
-      .prepare(
-        `
-      SELECT (SELECT count(*) FROM chats WHERE account=?) chats,
-      (SELECT count(*) FROM messages WHERE account=?) messages,
-      (SELECT min(ts) FROM messages WHERE account=? AND ts>0) oldest,
-      (SELECT max(ts) FROM messages WHERE account=?) newest`,
-      )
-      .get(account, account, account, account)!;
+    const { chats, messages, oldest, newest } =
+      this.db
+        .prepare(
+          "SELECT * FROM history_counts WHERE account=? AND version=(SELECT data_version FROM pragma_data_version)",
+        )
+        .get(account) ??
+      this.db
+        .prepare(
+          `
+        INSERT OR REPLACE INTO history_counts
+        SELECT ?,data_version,
+          (SELECT count(*) FROM chats WHERE account=?),
+          (SELECT count(*) FROM messages WHERE account=?),
+          (SELECT min(ts) FROM messages WHERE account=? AND ts>0),
+          (SELECT max(ts) FROM messages WHERE account=?)
+        FROM pragma_data_version RETURNING *`,
+        )
+        .get(account, account, account, account, account)!;
     return {
       chats: Number(chats),
       messages: Number(messages),

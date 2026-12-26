@@ -157,3 +157,46 @@ test("grant lookup follows a changed primary, rollback and revocation without cr
   f.access.revoke(g.id);
   assert.equal(f.access.tokens(b.id).length, 0);
 });
+
+test("history counts track account changes, rolled-back merges and external commits", (t) => {
+  const f = fixture(t),
+    { store } = f,
+    a = store.createAccount("A").id,
+    b = store.createAccount("B").id,
+    phone = "15550000002@s.whatsapp.net",
+    lid = "opaque@lid",
+    other = new Store(join(f.dir, "whatsapp.sqlite"), f.config.masterKey);
+  t.after(() => other.close());
+  for (const peer of [phone, lid])
+    f.sessions.ingest(a, { ...message("same", peer), messageTimestamp: 20 });
+  const original = { chats: 2, messages: 2, oldest: 20, newest: 20 };
+  assert.deepEqual(store.historyCounts(a), original);
+  assert.throws(
+    () =>
+      store.transaction(() => {
+        store.alias(a, phone, lid);
+        assert.deepEqual(store.historyCounts(a), {
+          ...original,
+          chats: 1,
+          messages: 1,
+        });
+        throw Error("rollback");
+      }),
+    /rollback/,
+  );
+  assert.deepEqual(store.historyCounts(a), original);
+  store.db.prepare("UPDATE messages SET ts=5 WHERE chat=?").run(phone);
+  assert.deepEqual(store.historyCounts(a), { ...original, oldest: 5 });
+  store.saveChat(b, phone, null);
+  assert.equal(store.historyCounts(b).chats, 1);
+  store.db.prepare("UPDATE messages SET account=? WHERE chat=?").run(b, phone);
+  assert.equal(store.historyCounts(a).oldest, 20);
+  assert.equal(store.historyCounts(b).newest, 5);
+  other.db.prepare("DELETE FROM messages WHERE account=?").run(b);
+  assert.deepEqual(store.historyCounts(b), {
+    chats: 1,
+    messages: 0,
+    oldest: null,
+    newest: null,
+  });
+});
