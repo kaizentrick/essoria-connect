@@ -444,9 +444,9 @@ export class Store {
         AND EXISTS (SELECT 1 FROM messages WHERE account=c.account AND chat=c.jid AND ${inboxContent})`
             : ""
         }
-      ) WHERE (?='' OR essoria_match(?,display,jid)
-        OR (account,jid) IN(SELECT account,canonical FROM aliases WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,alias))
-        OR (account,jid) IN(SELECT account,lid FROM contacts WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,phone,jid)))
+      ) AS d WHERE (?='' OR essoria_match(?,display,jid)
+        OR EXISTS (SELECT 1 FROM aliases WHERE account=d.account AND canonical=d.jid AND essoria_match(?,alias))
+        OR EXISTS (SELECT 1 FROM contacts WHERE account=d.account AND lid=d.jid AND essoria_match(?,phone,jid)))
       ORDER BY ts DESC,${single ? "" : "account,"}jid LIMIT ? OFFSET ?
     `,
       )
@@ -455,9 +455,7 @@ export class Store {
         Number(unreadOnly),
         q,
         q,
-        ids,
         q,
-        ids,
         q,
         limit,
         offset,
