@@ -288,47 +288,51 @@ export class Access {
       return null;
     }
   }
-  tokens(accountId: string) {
-    const account = this.store.account(accountId);
-    return this.grants(account.id, account.epoch);
-  }
   channelTokens(customer: string) {
-    return this.grants(customerAnchor(customer));
+    return this.tokens([], customer);
   }
-  private grants(
-    anchor: string,
-    epoch?: number,
-  ): {
-    id: string;
-    numberIds: string[];
-    metaIds?: string[];
-    unconfirmed: boolean;
-    connection?: string;
-    provider?: string;
-    name: string;
-    permissions: Permission[];
-    createdAt: number;
-    expiresAt: number;
-    lastUsedAt: number | null;
-  }[] {
-    const out = [];
+  tokens(accountIds: string | string[], customer?: string) {
+    type Grant = {
+      id: string;
+      numberIds: string[];
+      metaIds?: string[];
+      unconfirmed: boolean;
+      connection?: string;
+      provider?: string;
+      name: string;
+      permissions: Permission[];
+      createdAt: number;
+      expiresAt: number;
+      lastUsedAt: number | null;
+    };
+    // Preserve number order for ties, with customer channels last.
+    const anchors = new Map<string, { epoch?: number; grants: Grant[] }>();
+    for (const id of [accountIds].flat()) {
+      const account = this.store.account(id);
+      anchors.set(account.id, { epoch: account.epoch, grants: [] });
+    }
+    if (customer !== undefined)
+      anchors.set(customerAnchor(customer), { grants: [] });
+    // Check the lookup hint before reading the slot page for its expiry.
     for (const r of this.store.db
       .prepare(
         `SELECT s.id,s.expires,g.account AS anchor FROM slots s
           LEFT JOIN grant_anchor g ON g.id=s.id
-          WHERE s.kind='access-key' AND s.account='' AND (s.expires=0 OR s.expires>?)
-          AND (g.account IS NULL OR g.account=?)`,
+          WHERE s.kind='access-key' AND s.account=''
+          AND CASE WHEN g.account IS NULL OR g.account IN (SELECT value FROM json_each(?))
+                   THEN s.expires=0 OR s.expires>? END`,
       )
-      .all(Date.now(), anchor) as any[]) {
+      .all(JSON.stringify([...anchors.keys()]), Date.now()) as any[]) {
       const v = this.store.get<any>("access-key", "", r.id);
       if (v?.accountId && !r.anchor)
         this.store.db
           .prepare("INSERT OR REPLACE INTO grant_anchor VALUES(?,?)")
           .run(r.id, v.accountId);
+      const anchor = anchors.get(v?.accountId);
       if (
-        v?.accountId === anchor &&
+        anchor &&
         !v.pendingOAuth &&
-        v.epoch === epoch &&
+        v.epoch === anchor.epoch &&
         (v.customerId ||
           !v.numbers ||
           v.numbers.every((n: { id: string; epoch: number }) =>
@@ -337,11 +341,11 @@ export class Access {
               .get(n.id, n.epoch),
           ))
       )
-        out.push({
+        anchor.grants.push({
           id: r.id,
           numberIds: v.customerId
             ? this.currentNumbers(v).map((n) => n.id)
-            : (v.numbers?.map((n: NumberGrant) => n.id) ?? [anchor]),
+            : (v.numbers?.map((n: NumberGrant) => n.id) ?? [v.accountId]),
           metaIds: v.metaIds,
           unconfirmed: !!v.numbers && !v.connection && v.pendingOAuth !== false,
           connection: v.connection,
@@ -353,7 +357,7 @@ export class Access {
           lastUsedAt: v.lastUsedAt ?? null,
         });
     }
-    return out;
+    return [...anchors.values()].flatMap((a) => a.grants);
   }
   revoke(id: string): void {
     this.store.remove("wake", "", id);
