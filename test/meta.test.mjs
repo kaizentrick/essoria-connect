@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { MetaInbox } from "../dist/meta-inbox.js";
 import {
   fixture,
   email,
@@ -12,6 +13,23 @@ import {
   wa,
   signed,
 } from "./meta-fixture.mjs";
+
+test("inbox cleanup removes only expired slots under its retention policy", async (t) => {
+  const { service } = await fixture(t);
+  const { store } = service;
+  store.put("meta-body", "route", "expired", {}, Date.now() - 1);
+  store.put("meta-body", "route", "live", {}, Date.now() + 60000);
+  store.put("meta-body", "route", "permanent", {});
+  store.put("preferences", "route", "other", {}, Date.now() - 1);
+  new MetaInbox(store);
+  const rows = store.db
+    .prepare("SELECT id FROM slots WHERE account='route' ORDER BY id")
+    .all();
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ["live", "other", "permanent"],
+  );
+});
 
 test("WhatsApp registration identifies its private route and rejects expired sessions before contacting Meta", async (t) => {
   const f = await fixture(t);
