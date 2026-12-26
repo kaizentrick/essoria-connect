@@ -380,6 +380,47 @@ test("a paused import cannot write into a resumed generation", async (t) => {
     "latest_batch_received",
   );
 });
+test("discovery resolves sync status without counting history, even during a disconnect", async (t) => {
+  const f = fixture(t),
+    {
+      account: { id },
+      socket,
+    } = await connected(f),
+    other = f.store.createAccount("B");
+  f.sessions.ingest(other.id, message("other"));
+  const counts = t.mock.method(f.store, "historyCounts");
+  const principal = { ...f.access.owner(), role: "account", accountId: id };
+  const check = async (expected) => {
+    for (const tool of ["whatsapp_account_list", "whatsapp_health_get"]) {
+      const result = await f.tools.execute(tool, {}, principal);
+      const accounts = JSON.parse(result.content[0].text).accounts;
+      assert.deepEqual(
+        accounts.map((a) => [a.id, a.syncStatus]),
+        [[id, expected]],
+      );
+    }
+  };
+  await check("syncing");
+  f.store.put("history", id, "latest", { at: Date.now() - 121000 });
+  await check("partial");
+  f.store.put("history", id, "latest", { at: Date.now() });
+  await check("syncing");
+  f.sessions.ingest(id, message("one"));
+  await check("partial");
+  f.store.updateAccount(id, { syncProgress: 100 });
+  await check("latest_batch_received");
+  await socket.emit({ "connection.update": { connection: "close" } });
+  await check("latest_batch_received");
+  assert.equal(counts.mock.callCount(), 0);
+  const result = await f.tools.execute(
+    "whatsapp_account_status",
+    { account: id },
+    principal,
+  );
+  const history = JSON.parse(result.content[0].text).history;
+  assert.equal(history.status, "latest_batch_received");
+  assert.equal(history.messages, 1);
+});
 test("discovery queries only the authorized subset, including an empty or duplicate list", async (t) => {
   const f = fixture(t),
     a = f.store.createAccount("Zulu"),
