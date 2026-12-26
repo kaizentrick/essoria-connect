@@ -31,11 +31,13 @@ export function matchName(
   );
 }
 const encode = (value: unknown) =>
-  JSON.stringify(value, (_k, v) =>
-    v instanceof Uint8Array
-      ? { __bytes: Buffer.from(v).toString("base64") }
-      : v,
-  );
+  JSON.stringify(value, function (key, v) {
+    // Buffer.toJSON runs before the replacer. Older readers need the array form for empty bytes.
+    const bytes = v?.type === "Buffer" ? this[key] : v;
+    if (!(bytes instanceof Uint8Array)) return v;
+    if (!bytes.length) return { type: "Buffer", data: [] };
+    return { __bytes: Buffer.from(bytes).toString("base64") };
+  });
 const decode = (value: string) =>
   JSON.parse(value, (_k, v) =>
     v && v.__bytes

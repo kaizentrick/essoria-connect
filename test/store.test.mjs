@@ -53,6 +53,22 @@ test("encrypted auth is durable, preserves binary data and binds ciphertext to i
     .run(b.id, a.id);
   assert.throws(() => f.store.get("auth", b.id, "creds"));
 });
+test("binary slots stay compact and preserve nested, empty and legacy buffers", (t) => {
+  const { store } = fixture(t);
+  const bytes = Buffer.alloc(4096, 255);
+  store.put("meta-avatar", "a", "current", {
+    bytes,
+    nested: [Buffer.alloc(0), new Uint8Array(), Buffer.from([1, 2]).toJSON()],
+  });
+  const row = store.db
+    .prepare("SELECT length(data) AS size FROM slots WHERE kind='meta-avatar'")
+    .get();
+  assert.ok(row.size < 2 * bytes.length);
+  assert.deepEqual(store.get("meta-avatar", "a", "current"), {
+    bytes,
+    nested: [Buffer.alloc(0), Buffer.alloc(0), Buffer.from([1, 2])],
+  });
+});
 test("writer lease fences a second daemon and a previous owner after expiry", (t) => {
   const f = fixture(t),
     other = new Store(join(f.dir, "whatsapp.sqlite"), f.config.masterKey);
