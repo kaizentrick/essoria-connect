@@ -326,7 +326,12 @@ test("same-origin reporting accepts only locations in our own static files, dedu
   };
   assert.equal((await send(asset)).status, 204);
   assert.deepEqual(out.at(-1).fault, { ...asset, surface: "browser" });
-  assert.equal((await send({ ...browser, test: true, line: 445 })).status, 204);
+  assert.equal(
+    (await send({ ...asset, file: "product.js", test: true, line: 445 }))
+      .status,
+    204,
+  );
+  assert.equal(out.at(-1).fault.file, "product.js");
   assert.equal((await send(browser)).status, 429);
 });
 

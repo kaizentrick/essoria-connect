@@ -93,10 +93,10 @@ function publicPages(state: Availability) {
       body: home(state),
     },
     "/producto": {
-      title: "Cómo usar WhatsApp con tu agente de IA",
+      title: "Cómo usar WhatsApp en ChatGPT y Claude",
       updated: "2026-12-26",
       description:
-        "Descubre cómo un agente de IA puede consultar fotos de WhatsApp, resumir notas de voz y preparar respuestas. Conoce los permisos de Essoria por MCP.",
+        "Prueba una conversación con mensajes ficticios de WhatsApp. Consulta acuerdos, fotos y notas de voz en una simulación de ChatGPT y Claude con Essoria.",
       body: product(state),
     },
     "/integraciones": {
@@ -330,7 +330,7 @@ function shell(
         ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.5"><script src="/assets/workspace.js?v=4.6" type="module"></script>'
         : '<link rel="stylesheet" href="/assets/home.css?v=4.7"><script src="/assets/home.js?v=4.2" defer></script>'
     }
-    ${path === "/producto" ? '<link rel="stylesheet" href="/assets/product.css?v=1.1">' : ""}
+    ${path === "/producto" ? '<link rel="stylesheet" href="/assets/product.css?v=2.0"><script type="module" src="/assets/product.js?v=1.0"></script>' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.0">' : ""}
     ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso", "/acceso-meta"].includes(path) ? '<script src="/assets/essoria.js?v=3.3" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
