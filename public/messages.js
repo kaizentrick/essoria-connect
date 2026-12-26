@@ -24,15 +24,16 @@ const platform = (kind, size = 26) => {
 };
 const stack = (kinds) =>
   `<span class="brand-stack">${kinds.map((k) => platform(k, 30)).join("")}</span>`;
-const humanTime = (ms) =>
-  new Intl.DateTimeFormat("es-MX", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(ms);
-const when = (ms) =>
-  new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short" }).format(
-    ms,
-  );
+function dates() {
+  return {
+    humanTime: new Intl.DateTimeFormat("es-MX", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format,
+    when: new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short" })
+      .format,
+  };
+}
 const today = (ms) => new Date(ms).toDateString() === new Date().toDateString();
 const warnings = {
   "sin-activos":
@@ -51,6 +52,23 @@ const description = {
   channels: "Administra tus canales de Meta y tus números de WhatsApp por QR.",
   templates: "Gestiona las plantillas de servicio de WhatsApp Business.",
 };
+
+const rendered = new WeakMap();
+
+// Each entry is one complete element. Keep the unchanged prefix, including date separators.
+export function updateLog(el, next) {
+  const previous = rendered.get(el);
+  let keep = 0;
+  if (previous && previous.length === el.childElementCount)
+    while (keep < next.length && next[keep] === previous[keep]) keep++;
+  if (!keep) el.innerHTML = next.join("");
+  else {
+    for (let i = previous.length; i > keep; i--) el.lastElementChild.remove();
+    if (keep < next.length)
+      el.insertAdjacentHTML("beforeend", next.slice(keep).join(""));
+  }
+  rendered.set(el, next);
+}
 
 export async function messages({
   root,
@@ -454,6 +472,7 @@ export async function messages({
       .join(" · ");
   }
   function threadList(more) {
+    const { humanTime, when } = dates();
     const el = $("mc-threads"),
       before = el.scrollTop;
     const active = document.activeElement?.dataset?.thread;
@@ -647,6 +666,7 @@ export async function messages({
         : item.historyOnly
           ? "Historial de Meta. Espera un nuevo mensaje para responder."
           : "La ventana de atención terminó. Espera otro mensaje para responder.";
+    const { humanTime, when } = dates();
     $("mc-until").textContent = active
       ? "Puedes responder hasta el " +
         when(item.until) +
@@ -699,21 +719,45 @@ export async function messages({
         : nextCursor
           ? "Ver más mensajes de Meta"
           : "Ver historial de Meta";
-    el.innerHTML = `${more ? '<button class="mc-text mc-history" data-do="history">Ver mensajes anteriores</button>' : ""}
-       ${!more && available && remoteState !== "loading" && (remoteState !== "done" || nextCursor) ? `<button class="mc-text mc-history" data-do="remote">${historyText}</button>` : ""}
-       ${remoteState === "loading" ? '<p class="mc-date">Consultando el historial…</p>' : remotePartial ? '<p class="mc-date">Meta solo devolvió una parte de los mensajes.</p>' : remoteState === "done" && !combined.length ? '<p class="mc-date">Meta no devolvió mensajes disponibles.</p>' : ""}
-       ${!combined.length && !remoteState ? '<p class="mc-date">No hay mensajes disponibles en este chat.</p>' : ""}
-       ${combined
-         .map(
-           (
-             m,
-             i,
-           ) => `${!i || when(combined[i - 1].at) !== when(m.at) ? `<p class="mc-date">${today(m.at) ? "Hoy" : when(m.at)}</p>` : ""}
-        <div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
+    const elements = [];
+    if (more)
+      elements.push(
+        '<button class="mc-text mc-history" data-do="history">Ver mensajes anteriores</button>',
+      );
+    else if (
+      available &&
+      remoteState !== "loading" &&
+      (remoteState !== "done" || nextCursor)
+    )
+      elements.push(
+        `<button class="mc-text mc-history" data-do="remote">${historyText}</button>`,
+      );
+    if (remoteState === "loading")
+      elements.push('<p class="mc-date">Consultando el historial…</p>');
+    else if (remotePartial)
+      elements.push(
+        '<p class="mc-date">Meta solo devolvió una parte de los mensajes.</p>',
+      );
+    else if (remoteState === "done" && !combined.length)
+      elements.push(
+        '<p class="mc-date">Meta no devolvió mensajes disponibles.</p>',
+      );
+    if (!combined.length && !remoteState)
+      elements.push(
+        '<p class="mc-date">No hay mensajes disponibles en este chat.</p>',
+      );
+    const { when, humanTime } = dates();
+    let lastDate;
+    for (const m of combined) {
+      const date = when(m.at);
+      if (lastDate !== date)
+        elements.push(`<p class="mc-date">${today(m.at) ? "Hoy" : date}</p>`);
+      lastDate = date;
+      elements.push(`<div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
         <p dir="auto">${esc(m.text)}</p>${attachments(m)}
-        <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`,
-         )
-         .join("")}`;
+        <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`);
+    }
+    updateLog(el, elements);
     if (older) el.scrollTop = el.scrollHeight - el.clientHeight - distance;
     else if (down || distance < 80) el.scrollTop = el.scrollHeight;
   }
@@ -924,7 +968,7 @@ export async function messages({
      <div class="mc-actions"><button>Enviar a revisión</button><button type="button" class="secondary" data-do="reload">Cancelar</button></div>
      <small>Meta revisará la plantilla. Crearla no envía mensajes a tus clientes.</small>
      </form><section class="mc-preview"><div>${platform("whatsapp")}<h3>Vista previa</h3></div><small>${esc(number.name)}</small>
-     <div class="mc-bubble"><p id="mc-copy" dir="auto">Aquí aparecerá tu mensaje.</p><small>${humanTime(Date.now())}</small></div></section></div>`;
+     <div class="mc-bubble"><p id="mc-copy" dir="auto">Aquí aparecerá tu mensaje.</p><small>${dates().humanTime(Date.now())}</small></div></section></div>`;
     const form = $("mc-template-form"),
       area = form.elements.namedItem("text");
     area.oninput = () => {

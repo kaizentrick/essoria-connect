@@ -209,7 +209,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes" || route === "/app/canales") {
-    const { messages } = await import("./messages.js?v=4.0");
+    const { messages } = await import("./messages.js?v=4.1");
     await messages({
       root: content,
       escape,
