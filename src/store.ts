@@ -279,14 +279,12 @@ export class Store {
         id,
       );
   }
+  private aliasLookup?: StatementSync;
   canonical(account: string, jid: string): string {
-    return String(
-      (
-        this.db
-          .prepare("SELECT canonical FROM aliases WHERE account=? AND alias=?")
-          .get(account, jid) as Row | undefined
-      )?.canonical ?? jid,
+    this.aliasLookup ??= this.db.prepare(
+      "SELECT canonical FROM aliases WHERE account=? AND alias=?",
     );
+    return String(this.aliasLookup.get(account, jid)?.canonical ?? jid);
   }
   alias(account: string, alias: string, canonical: string): void {
     if (/^\d+$/.test(alias)) alias += "@s.whatsapp.net";
@@ -598,6 +596,8 @@ export class Store {
       status: String(r.status),
     };
   }
+  private outgoingStatus?: StatementSync;
+  private outgoingWrite?: StatementSync;
   private advanceStatus(
     account: string,
     id: string,
@@ -613,21 +613,16 @@ export class Store {
         "READ",
         "PLAYED",
       ].indexOf(s);
-    let advanced = false;
-    for (const row of this.db
-      .prepare(
-        "SELECT status FROM messages WHERE account=? AND id=? AND chat=? AND from_me=1",
-      )
-      .all(account, id, chat) as Row[])
-      if (rank(status) > rank(String(row.status))) {
-        advanced = true;
-        this.db
-          .prepare(
-            "UPDATE messages SET status=? WHERE account=? AND id=? AND chat=? AND from_me=1",
-          )
-          .run(status, account, id, chat);
-      }
-    return advanced;
+    this.outgoingStatus ??= this.db.prepare(
+      "SELECT status FROM messages WHERE account=? AND id=? AND chat=? AND from_me=1",
+    );
+    const row = this.outgoingStatus.get(account, id, chat);
+    if (!row || rank(status) <= rank(String(row.status))) return false;
+    this.outgoingWrite ??= this.db.prepare(
+      "UPDATE messages SET status=? WHERE account=? AND id=? AND chat=? AND from_me=1",
+    );
+    this.outgoingWrite.run(status, account, id, chat);
+    return true;
   }
   private receiptStatus?: StatementSync;
   private receiptWrite?: StatementSync;
