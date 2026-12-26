@@ -52,35 +52,19 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeMenus(e);
   });
-  const choices = document.querySelector(".scenarios, .tour-choices");
+  const choices = document.querySelector(".scenarios");
   if (choices) {
-    const scenes = document.querySelectorAll(".scene, .tour-case");
-    const buttons = [...choices.querySelectorAll("button")];
-    const select = (index) => {
-      scenes.forEach((scene, i) => {
-        scene.hidden = i !== index;
-        buttons[i].setAttribute("aria-pressed", String(i === index));
+    const scenes = document.querySelectorAll(".scene");
+    const buttons = choices.querySelectorAll("button");
+    choices.hidden = false;
+    for (const [i, button] of buttons.entries()) {
+      button.addEventListener("click", () => {
+        for (const [j, scene] of scenes.entries()) {
+          scene.hidden = i !== j;
+          buttons[j].setAttribute("aria-pressed", String(i === j));
+        }
       });
-    };
-    buttons.forEach((button, i) => {
-      button.onclick = () => select(i);
-      button.onanimationend = (event) => {
-        if (event.animationName === "tour-progress")
-          select((i + 1) % buttons.length);
-      };
-    });
-    (choices.closest(".tour-bar") || choices).hidden = false;
-  }
-  const toggle = document.querySelector(".motion-toggle");
-  if (toggle) {
-    toggle.hidden = false;
-    toggle.onclick = () => {
-      const paused = document.body.toggleAttribute("data-paused");
-      toggle.setAttribute(
-        "aria-label",
-        paused ? "Reanudar animación" : "Pausar animación",
-      );
-    };
+    }
   }
 
   // Content is visible by default. Only elements entering the viewport animate.

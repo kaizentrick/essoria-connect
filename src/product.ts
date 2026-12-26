@@ -1,9 +1,7 @@
-import { icon, motionToggle, startLink, type Availability } from "./home.js";
+import { icon, startLink, type Availability } from "./home.js";
 
 const samples = [
   {
-    name: "Acuerdos",
-    symbol: "tasks",
     contact: "Ana Ruiz",
     initials: "AR",
     agent: "ChatGPT",
@@ -20,8 +18,6 @@ const samples = [
     result: "Apartar las 12 tazas.",
   },
   {
-    name: "Archivos",
-    symbol: "guide",
     contact: "Estudio Nube",
     initials: "EN",
     agent: "Codex",
@@ -38,8 +34,6 @@ const samples = [
     result: "Propuesta-tienda.pdf",
   },
   {
-    name: "Respuestas",
-    symbol: "draft",
     contact: "Leo Vega",
     initials: "LV",
     agent: "Claude",
@@ -59,15 +53,9 @@ const samples = [
 ] as const;
 
 const preview = `<figure class="tour" aria-label="Ejemplos de WhatsApp con IA">
-  <div class="tour-bar" hidden>
-    <div class="tour-choices" role="group" aria-label="Elige un ejemplo">
-      ${samples.map((s, i) => `<button type="button" aria-pressed="${i === 0}" aria-controls="example-${i}">${icon(s.symbol)}${s.name}</button>`).join("")}
-    </div>
-    ${motionToggle}
-  </div>
   <div class="tour-cases">${samples
     .map(
-      (s, i) => `<div id="example-${i}" class="tour-case"${i ? " hidden" : ""}>
+      (s, i) => `<div id="example-${i}" class="tour-case">
     <section class="tour-source" aria-label="Conversación en WhatsApp">
       <div class="tour-profile"><span aria-hidden="true">${s.initials}</span>
         <div><h2>${s.contact}</h2><p><img src="/assets/platforms/whatsapp.svg" alt="" width="15" height="15">WhatsApp</p></div>
@@ -90,13 +78,42 @@ const preview = `<figure class="tour" aria-label="Ejemplos de WhatsApp con IA">
   <figcaption>Conversaciones de ejemplo. No se envían mensajes.</figcaption>
 </figure>`;
 
+const attachments = `<section class="product-media wrap" id="multimedia" aria-labelledby="media-title">
+  <h2 id="media-title">Fotos y notas de voz.</h2>
+  <p>Tu agente puede buscar un archivo sin descargar todo el chat. Para interpretar fotos necesita visión y para resumir notas de voz, audio o transcripción.</p>
+  <div class="media-examples">
+    <article id="fotos">
+      <figure>
+        <img src="/assets/art/tazas.webp" alt="Dos tazas de cerámica. A la izquierda, una azul con lunares blancos. A la derecha, una terracota lisa." width="760" height="380" loading="lazy">
+        <figcaption>¿Tienes cuatro como la de la izquierda?</figcaption>
+      </figure>
+      <div>
+        <h3>¿Qué modelo eligió Inés en la foto?</h3>
+        <p>Eligió la <strong>taza azul con lunares blancos</strong> de la izquierda. Pregunta si tienes cuatro disponibles.</p>
+      </div>
+    </article>
+    <article id="audios">
+      <figure>
+        <audio controls preload="metadata" src="/assets/art/pedido.mp3" aria-label="Nota de voz de Julia, ejemplo de seis segundos" aria-describedby="transcript"></audio>
+        <figcaption id="transcript"><span>Transcripción</span>Hola, ¿me apartas cuatro tazas azules? Paso por ellas el viernes a las seis de la tarde. ¡Gracias!</figcaption>
+      </figure>
+      <div>
+        <h3>¿Cuándo pasa Julia por su pedido?</h3>
+        <p>El <strong>viernes a las 6:00&nbsp;p.&nbsp;m.</strong> Te pidió apartar cuatro tazas azules.</p>
+      </div>
+    </article>
+  </div>
+  <small>Ejemplos ficticios con imagen y voz generadas por IA.</small>
+</section>`;
+
 export function product(state: Availability) {
   return `<section class="product-intro wrap" aria-labelledby="product-title">
     <h1 id="product-title">Pregúntale a <span>tus chats.</span></h1>
-    <p class="lead">Con Essoria, tu agente de IA puede encontrar acuerdos, buscar archivos y preparar respuestas en WhatsApp.</p>
+    <p class="lead">Conecta WhatsApp a tu agente de IA para encontrar acuerdos, consultar fotos y audios o preparar respuestas.</p>
     <div class="product-actions">${startLink(state)}<a href="#como-funciona">Cómo funciona ${icon("down")}</a></div>
     ${preview}
   </section>
+  ${attachments}
   <section id="como-funciona" class="setup" aria-labelledby="product-setup">
     <div class="wrap section setup-grid">
       <div class="setup-copy">
@@ -123,7 +140,7 @@ export function product(state: Availability) {
     <div><p class="eyebrow">Preguntas frecuentes</p><h2 id="product-questions">Antes de conectar.</h2><a class="text-link" href="/guias">Explorar las guías ${icon("next")}</a></div>
     <div class="faqs">
       <details><summary>¿Mi agente puede ver todos mis chats? ${icon("down")}</summary><p>Solo puede consultar las cuentas que autorices y los mensajes disponibles en Essoria. La sincronización depende de cada canal y puede ser parcial.</p></details>
-      <details><summary>¿Puedo trabajar con archivos y audios? ${icon("down")}</summary><p>Tu agente puede localizar fotos, audios, videos y documentos. Abrirlos o enviarlos depende del canal, los permisos y la compatibilidad del agente. <a href="/guias/buscar-mensajes-whatsapp">Ver cómo buscar en WhatsApp</a>.</p></details>
+      <details><summary>¿Mi agente puede abrir cualquier foto o audio? ${icon("down")}</summary><p>Necesita permiso de lectura, compatibilidad con el formato y que el archivo siga disponible en el canal. Las fotos y notas de voz de una sola vista quedan excluidas. También puede buscar videos y documentos. <a href="/guias/buscar-mensajes-whatsapp">Ver cómo buscar en WhatsApp</a>.</p></details>
       <details><summary>¿Qué pasa si se desconecta mi número? ${icon("down")}</summary><p>Essoria registra las interrupciones breves. Si hace falta volver a vincular el número, verás un aviso en tu cuenta. También puedes activar el correo en Mi cuenta.</p></details>
       <details><summary>¿El plan incluye el uso de mi IA? ${icon("down")}</summary><p>Tu proveedor de IA gestiona el modelo y su consumo por separado. <a href="/precios">Consulta los precios de Essoria</a> para una o varias líneas.</p></details>
     </div>

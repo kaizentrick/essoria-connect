@@ -347,7 +347,6 @@ button:disabled {
   position: relative;
 }
 .hero-layout {
-  position: relative;
   display: grid;
   grid-template-columns: 49% 51%;
   align-items: center;
@@ -409,9 +408,6 @@ button:disabled {
   align-items: center;
   gap: 14px;
   margin-top: 33px;
-}
-.hero-actions .secondary svg {
-  width: 19px;
 }
 .trial {
   display: block;
@@ -1470,9 +1466,6 @@ button:disabled {
     padding-inline: 17px;
     gap: 9px;
   }
-  .hero-actions .secondary {
-    gap: 5px;
-  }
   .plan {
     padding: 44px 5%;
     gap: 5%;
@@ -1846,38 +1839,6 @@ button:disabled {
   }
 }
 
-.motion-toggle {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  color: var(--body);
-  background: var(--glass);
-  border: 1px solid var(--rule);
-}
-.motion-toggle:hover {
-  color: var(--ink);
-  border-color: var(--border);
-}
-.motion-toggle .icon {
-  width: 16px;
-}
-.hero-layout .motion-toggle {
-  position: absolute;
-  bottom: clamp(12px, 2vw, 28px);
-  right: 0;
-}
-body:not([data-paused]) .motion-toggle svg:last-child,
-[data-paused] .motion-toggle svg:first-child {
-  display: none;
-}
-[data-paused] .art :is(.signal, .core img) {
-  animation-play-state: paused;
-}
-[data-paused] .art .satellite {
-  animation-play-state: running, paused;
-}
 @keyframes arrive {
   from {
     opacity: 0;
@@ -2014,9 +1975,6 @@ body:not([data-paused]) .motion-toggle svg:last-child,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .motion-toggle {
-    display: none;
-  }
   *,
   *:before,
   *:after {

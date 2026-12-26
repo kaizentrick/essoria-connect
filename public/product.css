@@ -19,9 +19,6 @@
 }
 .product-actions,
 .product-actions a,
-.tour-bar,
-.tour-choices,
-.tour-choices button,
 .tour-profile,
 .tour-profile p,
 .product-meta,
@@ -49,38 +46,6 @@
 .tour {
   margin-top: clamp(38px, 3.8vw, 58px);
 }
-.tour-bar {
-  position: relative;
-  justify-content: center;
-  margin-bottom: 17px;
-}
-.tour-choices {
-  gap: clamp(20px, 3vw, 46px);
-}
-.tour-choices button {
-  min-height: 44px;
-  position: relative;
-  color: var(--body);
-  font-size: 15px;
-  font-weight: 515;
-  gap: 8px;
-}
-.tour-choices button[aria-pressed="true"],
-.tour-choices button:hover {
-  color: var(--brand-ink);
-}
-.tour-choices button[aria-pressed="true"]::after {
-  content: "";
-  height: 2px;
-  background: currentColor;
-  position: absolute;
-  inset: auto 0 0;
-  transform-origin: left;
-}
-.tour-bar .motion-toggle {
-  position: absolute;
-  right: 0;
-}
 .tour-cases {
   text-align: left;
   display: grid;
@@ -96,11 +61,6 @@
   display: grid;
   grid-area: 1 / 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-/* Let the longest example reserve its space, even when another one is visible. */
-.tour-case[hidden] {
-  display: grid !important;
-  visibility: hidden;
 }
 .tour-source,
 .tour-result {
@@ -226,10 +186,85 @@
   font-size: 14px;
   margin-bottom: 3px;
 }
-.tour figcaption {
+.tour figcaption,
+.product-media small {
+  display: block;
   margin-top: 20px;
   color: var(--body);
   font-size: 13px;
+}
+.product-media {
+  max-width: 1090px;
+  border-top: 1px solid var(--rule);
+  padding-block: clamp(44px, 5.5vw, 84px);
+}
+.product-media > p {
+  margin-top: 16px;
+  max-width: 68ch;
+  font-size: 17px;
+}
+.media-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 34px;
+}
+.media-examples article {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  gap: 0;
+  border-radius: 22px;
+  overflow: clip;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+}
+.media-examples figure {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  background: var(--paper);
+  padding: clamp(18px, 3vw, 32px);
+  border-bottom: 1px solid var(--rule);
+}
+.media-examples img,
+.media-examples audio,
+.media-examples figcaption {
+  width: min(100%, 344px);
+  min-width: 0;
+}
+.media-examples img {
+  height: auto;
+  border-radius: 14px;
+}
+.media-examples audio {
+  border-radius: 32px;
+  border: 1px solid var(--border);
+}
+.media-examples figcaption {
+  color: var(--ink);
+  margin-top: 14px;
+  font-size: 15px;
+}
+.media-examples figcaption span {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--body);
+  font-size: 13px;
+}
+.media-examples article > div {
+  padding: clamp(21px, 2.7vw, 36px);
+}
+.media-examples h3 {
+  font-size: clamp(20px, 1.7vw, 25px);
+  letter-spacing: -0.04em;
+}
+.media-examples p {
+  margin-top: 10px;
+}
+.media-examples strong {
+  font-weight: 600;
+  color: var(--brand-ink);
 }
 .product-meta {
   justify-content: space-between;
@@ -257,26 +292,29 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-@keyframes tour-progress {
-  from {
-    transform: scaleX(0);
+/* Three examples share one panel. Each stays in view for 12 seconds. */
+@keyframes show-example {
+  0%,
+  32%,
+  100% {
+    visibility: visible;
+    opacity: 1;
   }
-  to {
-    transform: scaleX(1);
+  33.333%,
+  98.667% {
+    visibility: hidden;
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .tour-choices button[aria-pressed="true"]::after {
-    animation: tour-progress 12s linear forwards;
+  .tour-case {
+    animation: show-example 36s linear infinite;
   }
-  [data-paused] .tour-choices button[aria-pressed="true"]::after {
-    animation-play-state: paused;
+  .tour-case:nth-child(2) {
+    animation-delay: -24s;
   }
-  .tour-case:not([hidden]) .tour-prompt {
-    animation: arrive 0.4s var(--ease) backwards;
-  }
-  .tour-case:not([hidden]) .tour-reply {
-    animation: arrive 0.48s 0.35s var(--ease) backwards;
+  .tour-case:nth-child(3) {
+    animation-delay: -12s;
   }
 }
 @media (min-width: 951px) and (max-height: 840px) {
@@ -297,9 +335,6 @@
   }
   .tour {
     margin-top: 24px;
-  }
-  .tour-bar {
-    margin-bottom: 11px;
   }
   .tour-source,
   .tour-result {
@@ -325,8 +360,12 @@
   }
 }
 @media (max-width: 780px) {
-  .product-intro {
+  .product-intro,
+  .product-media {
     max-width: 560px;
+  }
+  .media-examples {
+    grid-template-columns: minmax(0, 1fr);
   }
   .product-intro h1 {
     font-size: clamp(41px, 9.9vw, 60px);
@@ -350,21 +389,6 @@
   .tour-profile {
     margin-bottom: 16px;
   }
-  .tour-bar {
-    justify-content: left;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .tour-choices {
-    gap: 19px;
-  }
-  .tour-choices button {
-    font-size: 14px;
-  }
-  .tour-bar .motion-toggle {
-    width: 34px;
-    height: 34px;
-  }
   .product-meta {
     align-items: flex-start;
     flex-direction: column;
@@ -381,9 +405,6 @@
   }
 }
 @media (max-width: 530px) {
-  .tour-choices .icon {
-    display: none;
-  }
   .tour-source,
   .tour-result {
     padding: 20px;
@@ -398,12 +419,6 @@
   }
 }
 @media (max-width: 385px) {
-  .tour-choices {
-    gap: 12px;
-  }
-  .tour-choices button {
-    font-size: 13px;
-  }
   .product-actions a {
     font-size: 14px;
   }
@@ -418,5 +433,17 @@
     white-space: normal;
     font-size: 15px;
     padding-inline: 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-cases {
+    grid-template-rows: none;
+  }
+  .tour-case {
+    grid-area: auto;
+    grid-template-rows: auto;
+  }
+  .tour-case + .tour-case {
+    border-top: 1px solid var(--rule);
   }
 }

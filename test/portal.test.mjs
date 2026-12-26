@@ -503,7 +503,10 @@ test("closed registration offers a consent-based access request without creating
 test("open registration leads to the trial and keeps commercial billing separate", async (t) => {
   const f = await portalFixture(t);
   const home = await (await f.get("/")).text();
-  assert.match(home, /aria-label="Pausar animación"/);
+  assert.doesNotMatch(
+    home.match(/<section class="hero".*?<\/section>/s)[0],
+    /<button|aria-pressed|motion-toggle/,
+  );
   assert.doesNotMatch(home, /product\.css/);
   assert.match(home, /href="\/registro">Empezar gratis/);
   assert.match(home, /Aún no se realizan cobros/);
@@ -521,21 +524,17 @@ test("product examples work as static content and keep the old diagram retired",
   const product = await get("/producto");
   assert.equal(product.status, 200);
   const html = await product.text();
-  assert.match(html, /aria-label="Pausar animación"/);
+  assert.doesNotMatch(
+    html.match(/<section class="product-intro.*?<\/figure>/s)[0],
+    /<button|aria-pressed|motion-toggle/,
+  );
   assert.match(html, /href="\/acceso-meta"/);
   assert.match(html, /href="#como-funciona"/);
   assert.match(html, /id="como-funciona"/);
   assert.match(html, /\/assets\/product\.css/);
   for (const [, asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
     assert.equal((await get(asset)).status, 200, asset);
-  const examples = [...html.matchAll(/aria-controls="(example-\d+)"/g)];
-  assert.equal(examples.length, 3);
-  for (const [i, [, id]] of examples.entries())
-    assert(
-      html.includes(
-        'id="' + id + '" class="tour-case"' + (i ? " hidden>" : ">"),
-      ),
-    );
+  assert.equal(html.match(/class="tour-case"/g)?.length, 3);
   assert.doesNotMatch(
     html,
     /connection-motion|<iframe|motion-play|recorrido de una consulta|\/motion\//i,
@@ -550,6 +549,35 @@ test("product examples work as static content and keep the old diagram retired",
     "/assets/motion/assets/composition.js",
   ])
     assert.equal((await get(file)).status, 404);
+});
+test("product photos and audio stay public, playable on demand and scoped to Product", async (t) => {
+  const { get } = await portalFixture(t);
+  const page = await get("/producto");
+  const html = await page.text();
+  const player = html.match(/<audio[^>]+>/)?.[0];
+  assert.match(player, /controls/);
+  assert.match(player, /preload="metadata"/);
+  assert.doesNotMatch(player, /autoplay|loop/);
+  assert.match(html, /id="transcript".*cuatro tazas azules/);
+  assert.match(
+    html,
+    /<img src="\/assets\/art\/tazas\.webp" alt="[^"]+lunares blancos/,
+  );
+  const policy = "content-security-policy";
+  for (const r of [page, await get("/producto/")])
+    assert.match(r.headers.get(policy), /media-src 'self'(?:;|$)/);
+  assert.doesNotMatch((await get("/")).headers.get(policy), /media-src/);
+  for (const [file, mime] of [
+    ["tazas.webp", "image/webp"],
+    ["pedido.mp3", "audio/mpeg"],
+  ]) {
+    const path = "/assets/art/" + file;
+    assert(html.includes('src="' + path + '"'));
+    const asset = await get(path);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get("content-type"), mime);
+    assert((await asset.arrayBuffer()).byteLength > 0);
+  }
 });
 test("the site serves both original brand variants and marks", async (t) => {
   const { get } = await portalFixture(t);
