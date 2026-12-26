@@ -151,65 +151,6 @@ const clients = `<section class="clients wrap" aria-labelledby="clients-title">
   <div class="agent-logos">${agents.map(([id, src, label]) => `<a href="/agentes#cliente-${id}" class="agent-${id}" aria-label="Conectar ${label}"><img width="36" height="36" alt="" src="${platforms}/${src}.svg">${id === "grok" || id === "claude" ? `<img class="word" alt="${label}" src="${platforms}/marks/${id}-text.svg">` : label}</a>`).join("")}</div>
 </section>`;
 
-const examples = [
-  [
-    "list",
-    "Resumir chats",
-    "¿Qué acordamos con Estudio Nube?",
-    "El equipo aprobó el diseño de la tienda. Quedan dos fechas importantes.",
-    "Jueves, 10:00",
-    "Revisar el catálogo con Paula.",
-    "Viernes, 16:00",
-    "Publicar la nueva colección.",
-  ],
-  [
-    "tasks",
-    "Ver pendientes",
-    "¿A quién tengo que responder hoy?",
-    "Encontré dos conversaciones pendientes sobre pedidos.",
-    "Mariana · Pedido 184",
-    "Confirmar si puede recogerlo mañana.",
-    "Leo · Pedido 203",
-    "Compartir la guía de envío.",
-  ],
-  [
-    "draft",
-    "Redactar respuestas",
-    "Prepara una respuesta para Mariana. Puede pasar mañana de 10 a 6.",
-    "Te propongo este mensaje para Mariana.",
-    "Borrador",
-    "¡Hola, Mariana! Tu pedido está listo. Mañana puedes pasar por él de 10 a 6. ¿A qué hora te viene bien?",
-    "",
-    "",
-  ],
-] as const;
-const demo = `<section id="demo" class="section demo wrap" aria-labelledby="demo-heading">
-  <div class="demo-intro" data-enter>
-    <p class="eyebrow">En acción</p>
-    <h2 id="demo-heading">Pregúntale a tu IA.<br>Vuelve a lo tuyo.</h2>
-    <p class="body-copy">Deja que tu agente encuentre los acuerdos, los pendientes y las respuestas entre tus mensajes de WhatsApp.</p>
-    <div class="scenarios" aria-label="Ejemplos de uso" role="group" hidden>${examples.map(([key, name], i) => `<button type="button" aria-pressed="${!i}" data-scenario="${i}" aria-controls="sample">${icon(key)}${name}</button>`).join("")}</div>
-  </div>
-  <div class="stage" data-enter>
-    <div class="conversation">
-      <div class="sample-heading"><img src="${brand}/mark-light.svg" width="24" height="24" alt="">Tu agente de IA <span>Demo</span></div>
-      <div id="sample" aria-live="polite" aria-atomic="true">
-        ${examples
-          .map(
-            (
-              [, , question, answer, a, b, c, d],
-              i,
-            ) => `<div class="scene"${i ? " hidden" : ""}>
-          <p class="question">${question}</p>
-          <div class="answer"><div><img src="/assets/platforms/whatsapp.svg" width="17" height="17" alt=""> WhatsApp</div><p>${answer}</p>
-          <dl><dt>${a}</dt><dd>${b}</dd>${c ? `<dt>${c}</dt><dd>${d}</dd>` : ""}</dl></div></div>`,
-          )
-          .join("")}
-      </div>
-    </div><p>Ejemplo ficticio. No se envían mensajes.</p>
-  </div>
-</section>`;
-
 const steps = [
   [
     "Vincula WhatsApp",
@@ -286,7 +227,7 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
     )
     .join("")}</div></section>`;
 
-export function home(state: Availability) {
+export function home(state: Availability, chatPreview: string) {
   return `<section class="hero" aria-labelledby="headline">
     <div class="wrap hero-layout">
       <div class="hero-copy">
@@ -299,7 +240,15 @@ export function home(state: Availability) {
       ${art}
     </div>
   </section>
-  ${clients}${demo}${guide}
+  ${clients}
+  <section id="demo" class="section demo wrap" aria-labelledby="demo-heading">
+    <p class="eyebrow">En acción</p>
+    <h2 id="demo-heading">Pregúntale a tu IA. Vuelve a lo tuyo.</h2>
+    <p class="body-copy">Busca en WhatsApp y prepara respuestas sin salir de ChatGPT.</p>
+    ${chatPreview}
+    <a class="text-link" href="/producto#multimedia">Ver cómo funciona en el celular ${icon("next")}</a>
+  </section>
+  ${guide}
   <div class="wrap home-plan" data-enter>${pricing(state)}<a class="text-link" href="/precios">Ver detalles del plan ${icon("next")}</a></div>
   ${faq}
   <section class="closing"><div class="wrap" data-enter><h2>Lleva WhatsApp a tu IA.</h2>${startLink(state)}</div></section>`;

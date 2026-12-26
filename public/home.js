@@ -52,21 +52,6 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeMenus(e);
   });
-  const choices = document.querySelector(".scenarios");
-  if (choices) {
-    const scenes = document.querySelectorAll(".scene");
-    const buttons = choices.querySelectorAll("button");
-    choices.hidden = false;
-    for (const [i, button] of buttons.entries()) {
-      button.addEventListener("click", () => {
-        for (const [j, scene] of scenes.entries()) {
-          scene.hidden = i !== j;
-          buttons[j].setAttribute("aria-pressed", String(i === j));
-        }
-      });
-    }
-  }
-
   // Content is visible by default. Only elements entering the viewport animate.
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   const art = document.querySelector(".art");

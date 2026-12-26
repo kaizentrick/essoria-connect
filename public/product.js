@@ -81,164 +81,156 @@ export function topic(question, previous) {
   if (/\b(tazas|recoger|pedido)\b/.test(q)) return "pedidos";
 }
 
-function demo(root) {
-  const rail = root.querySelector(".chat-rail");
-  const main = root.querySelector(".chat-main");
-  const log = root.querySelector(".chat-log");
-  const form = root.querySelector("form");
-  const input = form.querySelector("input");
-  const open = main.querySelector("[data-sidebar]");
-  const links = [...rail.querySelectorAll("[data-chat]")];
-  const examples = new Map(
-    [...log.children].map((node) => [node.dataset.example, node]),
-  );
-  const mobile = matchMedia("(max-width: 760px)");
+function walkthrough(root) {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const placeholder = input.placeholder;
-  let active,
-    timer,
-    exploring = false;
+  const turns = [...root.querySelectorAll("[data-example]")];
+  const chats = root.querySelectorAll("[data-chat]");
+  const draft = root.querySelector(".chat-draft span");
+  const placeholder = draft.textContent;
+  let timer,
+    index = 0;
 
-  function sidebar(show) {
-    rail.hidden = !show;
-    main.hidden = show && mobile.matches;
-    open.hidden = show;
+  // Keep line breaks stable while words arrive, including inside emphasis and lists.
+  for (const turn of turns) {
+    const reply = turn.querySelector(".chat-reply");
+    const walker = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    let ms = 950;
+    for (const node of nodes) {
+      const words = node.textContent.match(/\s*\S+\s*/g);
+      if (!words) continue;
+      // Reveal list markers, quotes and whole file chips with their first word.
+      const group = node.parentElement.closest(
+        "li, blockquote, .chat-attachment",
+      );
+      if (group && !group.style.getPropertyValue("--arrival"))
+        group.style.setProperty("--arrival", ms + "ms");
+      if (group?.classList.contains("chat-attachment")) continue;
+      node.replaceWith(
+        ...words.map((word) => {
+          const part = document.createElement("span");
+          part.textContent = word;
+          part.style.setProperty("--arrival", ms + "ms");
+          ms += /[.?!]\s*$/.test(word) ? 105 : 39;
+          return part;
+        }),
+      );
+    }
   }
 
-  function show(id, prompt, target = log) {
-    const example = examples.get(id);
-    const turn = example
-      ? example.cloneNode(true)
-      : document.createElement("article");
-    if (!example) {
+  function next() {
+    const old = turns[index];
+    old.classList.remove("current", "leaving");
+    chats[index].classList.remove("current");
+    index = (index + 1) % turns.length;
+    start();
+  }
+  function start() {
+    clearTimeout(timer);
+    draft.textContent = placeholder;
+    draft.classList.remove("typing");
+    turns[index].classList.remove("leaving");
+    root.classList.toggle("playing", !motion.matches);
+    if (motion.matches) return;
+    turns[index].classList.add("current");
+    chats[index].classList.add("current");
+    const upcoming =
+      turns[(index + 1) % turns.length].querySelector(
+        ".chat-question",
+      ).textContent;
+    let i = 0;
+    function type() {
+      draft.classList.add("typing");
+      draft.textContent = upcoming.slice(0, ++i);
+      if (i < upcoming.length) timer = setTimeout(type, 39);
+      else
+        timer = setTimeout(() => {
+          turns[index].classList.add("leaving");
+          timer = setTimeout(next, 280);
+        }, 440);
+    }
+    timer = setTimeout(type, 7600);
+  }
+  motion.addEventListener("change", start);
+  start();
+}
+
+function phoneDemo(phone) {
+  const log = phone.querySelector(".phone-log");
+  const form = phone.querySelector("form");
+  const field = form.querySelector("input");
+  const examples = phone.querySelector("template").content;
+  let previous = "julia";
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const prompt = field.value.trim();
+    if (!prompt) return;
+    const id = topic(prompt, previous);
+    const example = examples.querySelector('[data-example="' + id + '"]');
+    const turn = example?.cloneNode(true) ?? document.createElement("article");
+    if (example) previous = id;
+    else {
+      const question = document.createElement("p");
+      question.className = "chat-question";
+      question.dir = "auto";
       const answer = document.createElement("p");
       answer.textContent =
         id === "send"
           ? "Esta demo no envía mensajes. Puedes pedirme un borrador para Leo."
           : "No encontré ese dato en los chats de ejemplo. Prueba con el pedido de Ana, la foto de Inés o el audio de Julia.";
-      turn.append(document.createElement("p"), answer);
-      turn.firstChild.className = "chat-question";
-      turn.firstChild.dir = "auto";
+      turn.append(question, answer);
     }
-    if (prompt) {
-      turn.querySelector(".chat-question").textContent = prompt;
-      if (target.querySelectorAll("article").length >= 6)
-        target.querySelector("article").remove();
-      target.append(turn);
-    } else {
-      log.replaceChildren(turn);
-    }
-    target.scrollTop = turn.offsetTop - 12;
-    if (target !== log) return;
-    if (example) active = id;
-    for (const link of links) {
-      if (link.dataset.chat === active)
-        link.setAttribute("aria-current", "true");
-      else link.removeAttribute("aria-current");
-    }
-  }
-
-  // Show complete conversations until the visitor starts exploring the demo.
-  function suggest(index) {
-    if (motion.matches || exploring) return;
-    const id = links[index].dataset.chat;
-    const text = examples.get(id).querySelector(".chat-question").textContent;
-    let i = 0;
-    function type() {
-      if (i < text.length) {
-        i++;
-        const room = Math.floor(input.clientWidth / 8);
-        input.placeholder =
-          (i > room ? "…" : "") + text.slice(Math.max(0, i - room), i) + "│";
-        timer = setTimeout(type, 44);
-      } else {
-        input.placeholder = placeholder;
-        show(id);
-        suggest((index + 1) % links.length);
-      }
-    }
-    timer = setTimeout(type, 9300);
-  }
-  function reset() {
-    clearTimeout(timer);
-    input.placeholder = placeholder;
-  }
-  function explore() {
-    if (exploring) return;
-    exploring = true;
-    reset();
-    log.setAttribute("aria-live", "polite");
-  }
-  for (const event of ["click", "focusin", "keydown", "input"])
-    root.addEventListener(event, explore);
-  for (const button of root.querySelectorAll("[data-sidebar]")) {
-    button.onclick = () => {
-      sidebar(rail.hidden);
-      (rail.hidden ? open : rail.querySelector("[data-sidebar]")).focus({
-        preventScroll: true,
-      });
-    };
-  }
-  root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && mobile.matches && !rail.hidden) {
-      sidebar(false);
-      open.focus({ preventScroll: true });
-    }
-  });
-  for (const link of links) {
-    link.onclick = () => {
-      if (mobile.matches) sidebar(false);
-      show(link.dataset.chat);
-      if (mobile.matches) log.focus({ preventScroll: true });
-    };
-  }
-  rail.querySelector(".new-chat").onclick = () => {
-    if (mobile.matches) sidebar(false);
-    active = undefined;
-    for (const link of links) link.removeAttribute("aria-current");
-    const welcome = document.createElement("p");
-    welcome.className = "chat-welcome";
-    welcome.textContent = "¿Qué quieres saber de tus chats?";
-    const hint = document.createElement("p");
-    hint.textContent =
-      "Pregunta por los pedidos de la semana, el PDF de Nube o la cena del sábado.";
-    log.replaceChildren(welcome, hint);
-    input.value = "";
-    input.focus();
+    turn.querySelector(".chat-question").textContent = prompt;
+    if (log.querySelectorAll("article").length >= 6)
+      log.querySelector("article").remove();
+    log.append(turn);
+    log.scrollTop = turn.offsetTop - 12;
+    field.value = "";
+    field.focus({ preventScroll: true });
   };
-  const phone = document.querySelector(".phone-log");
-  let phoneTopic = "julia";
-  for (const composer of document.querySelectorAll(".chat-composer")) {
-    const field = composer.querySelector("input");
-    composer.onsubmit = (e) => {
-      e.preventDefault();
-      const prompt = field.value.trim();
-      if (!prompt) return;
-      if (composer === form) {
-        explore();
-        if (log.querySelector(".chat-welcome")) log.replaceChildren();
-        show(topic(prompt, active), prompt);
-      } else {
-        const id = topic(prompt, phoneTopic);
-        if (examples.has(id)) phoneTopic = id;
-        phone.tabIndex = 0;
-        show(id, prompt, phone);
-      }
-      field.value = "";
-      field.focus({ preventScroll: true });
-    };
-    composer.hidden = false;
+  form.hidden = false;
+  const audio = phone.querySelector("audio");
+  const note = phone.querySelector(".voice-note");
+  const clock = note.querySelector("span");
+  function update() {
+    const duration = audio.duration || 6;
+    const current = audio.ended ? 0 : audio.currentTime;
+    note.style.setProperty("--heard", (100 * current) / duration + "%");
+    clock.textContent = "0:0" + Math.ceil(duration - current);
+    note.setAttribute(
+      "aria-label",
+      (audio.paused ? "Escuchar" : "Pausar") + " la nota de voz de Julia",
+    );
   }
-  mobile.onchange = () => sidebar(!mobile.matches);
-  motion.onchange = () => {
-    reset();
-    suggest(1);
+  const native = () => {
+    audio.hidden = false;
+    note.hidden = true;
   };
-  root.querySelector("#demo-info span").hidden = false;
-  sidebar(!mobile.matches);
-  root.classList.add("interactive");
-  show(links[0].dataset.chat);
-  suggest(1);
+  for (const event of ["play", "pause", "ended", "timeupdate"])
+    audio.addEventListener(event, update);
+  note.onclick = () => {
+    if (audio.paused) audio.play().catch(native);
+    else audio.pause();
+  };
+  if (audio.canPlayType("audio/mpeg") && !audio.error) {
+    audio.addEventListener("error", native);
+    audio.hidden = true;
+    note.hidden = false;
+  }
 }
-if (typeof document !== "undefined")
-  demo(document.querySelector(".product-chat"));
+
+if (typeof document !== "undefined") {
+  const preview = document.querySelector(".product-chat");
+  const phone = document.querySelector(".phone");
+  // Start with the first question when the visitor reaches En acción.
+  if (preview && "IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      walkthrough(preview);
+    });
+    observer.observe(preview);
+  } else if (preview) walkthrough(preview);
+  if (phone) phoneDemo(phone);
+}

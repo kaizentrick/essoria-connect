@@ -1,6 +1,6 @@
 import { themeButton, themeHead } from "./theme.js";
 import { metaAccessRequest } from "./support.js";
-import { product } from "./product.js";
+import { chatPreview, product } from "./product.js";
 import { guidePages } from "./guides.js";
 import { amountLabel, money, plan } from "./plan.js";
 import {
@@ -90,13 +90,13 @@ function publicPages(state: Availability) {
       title: "Conecta WhatsApp con ChatGPT, Claude y Codex",
       description:
         "Essoria conecta WhatsApp con tu agente de IA por MCP. Busca mensajes, resume chats y prepara respuestas. El acceso por QR es no oficial.",
-      body: home(state),
+      body: home(state, chatPreview),
     },
     "/producto": {
       title: "Cómo usar WhatsApp en ChatGPT y Claude",
       updated: "2026-12-26",
       description:
-        "Prueba una conversación con mensajes ficticios de WhatsApp. Consulta acuerdos, fotos y notas de voz en una simulación de ChatGPT y Claude con Essoria.",
+        "Mira cómo ChatGPT consulta tus mensajes de WhatsApp y prueba una conversación de ejemplo en Claude con fotos y notas de voz.",
       body: product(state),
     },
     "/integraciones": {
@@ -315,6 +315,7 @@ function shell(
       : `<meta property="og:title" content="${esc(title)} · Essoria">
     <meta property="og:type" content="${guide ? "article" : "website"}"><meta property="og:url" content="${url}"><meta property="og:site_name" content="Essoria">
     <meta property="og:description" content="${esc(description)}"><meta property="og:image" content="${card}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Essoria · Conecta tu IA con WhatsApp"><meta name="twitter:card" content="summary_large_image">`;
+  const showChats = path === "/" || path === "/producto";
   return `<!doctype html><html lang="es"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${esc(title)} · Essoria</title><meta name="description" content="${esc(description)}">
@@ -328,14 +329,14 @@ function shell(
     ${
       app
         ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.5"><script src="/assets/workspace.js?v=4.6" type="module"></script>'
-        : '<link rel="stylesheet" href="/assets/home.css?v=4.7"><script src="/assets/home.js?v=4.2" defer></script>'
+        : `<link rel="stylesheet" href="/assets/home.css?v=${showChats ? "4.8" : "4.7"}"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
     }
-    ${path === "/producto" ? '<link rel="stylesheet" href="/assets/product.css?v=2.0"><script type="module" src="/assets/product.js?v=1.0"></script>' : ""}
+    ${showChats ? '<link rel="stylesheet" href="/assets/product.css?v=3.0"><script type="module" src="/assets/product.js?v=2.0"></script>' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.0">' : ""}
     ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso", "/acceso-meta"].includes(path) ? '<script src="/assets/essoria.js?v=3.3" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${app ? workspaceHeader(path) : header(path, state)}
-  <main id="main"${path === "/" || path === "/producto" || app ? "" : ' class="page wrap"'}>${body}</main>
+  <main id="main"${showChats || app ? "" : ' class="page wrap"'}>${body}</main>
   ${app ? workspaceFooter : footer}
   </body></html>`;
 }
