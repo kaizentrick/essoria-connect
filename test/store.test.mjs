@@ -93,6 +93,35 @@ test("PN/LID aliases merge late history without changing original message identi
   assert.equal(f.store.contacts(a.id, "%", 10, 0).length, 1);
   assert.equal(f.store.contacts(a.id, "nomatch", 10, 0).length, 0);
 });
+test("chat pages merge legacy phone and LID rows before filtering and pagination", (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("A").id,
+    b = f.store.createAccount("B").id,
+    phone = "15550000002@s.whatsapp.net",
+    lid = "1234@lid";
+  for (const [id, jid, at] of [
+    ["old", phone, 1],
+    ["a", phone, 2],
+    ["b", lid, 2],
+    ["new", lid, 3],
+  ])
+    f.sessions.ingest(a, { ...message(id, jid, true), messageTimestamp: at });
+  f.sessions.ingest(b, message("other", phone));
+  // Simulate a mapping written before alias migrations moved existing messages.
+  f.store.db.prepare("INSERT INTO aliases VALUES(?,?,?)").run(a, phone, lid);
+  const page = { limit: 2, offset: 1 };
+  assert.deepEqual(
+    f.store.messages(a, { ...page, chat: phone }).map((m) => m.id),
+    ["b", "a"],
+  );
+  assert.deepEqual(
+    f.store
+      .messages(a, { ...page, chat: lid, before: 3, fromMe: true })
+      .map((m) => m.id),
+    ["a", "old"],
+  );
+  assert.deepEqual(f.store.messages(b, { ...page, chat: lid, offset: 0 }), []);
+});
 test("receipts are monotonic, survive arriving first, and target outgoing identity and group participant", (t) => {
   const f = fixture(t),
     a = f.store.createAccount("A"),
