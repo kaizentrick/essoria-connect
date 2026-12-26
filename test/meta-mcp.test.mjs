@@ -1777,6 +1777,29 @@ test("one compact authorized search spans QR and official inboxes without read r
   );
 });
 
+test("single-channel message search pages tied timestamps within the selected thread", async (t) => {
+  const f = await fixture(t);
+  await f.connect();
+  const at = Date.now();
+  for (const text of ["first", "unrelated", "last"]) {
+    const event = fb("page", "12345", text, text, at);
+    if (text === "unrelated") event.entry[0].messaging[0].sender.id = "66002";
+    await f.hook(event);
+  }
+  const client = agent(f, (await (await authorize(f)).token({})).access_token);
+  const search = (args) =>
+    client.read("essoria_search", { target: "messages", limit: 1, ...args });
+  const { sources } = await search({ kind: "messenger" });
+  const scope = { source: sources[0].channel, chat: sources[0].thread };
+  const first = await search(scope);
+  const next = await search({ ...scope, cursor: first.nextCursor });
+  assert.equal(first.items[0].text, "last");
+  assert.equal(next.items[0].text, "first");
+  assert.equal(next.nextCursor, undefined);
+  assert.deepEqual((await search({ ...scope, before: at })).items, []);
+  assert.deepEqual((await search({ ...scope, chat: "' OR 1=1 --" })).items, []);
+});
+
 test("signed WhatsApp Business history is isolated from ordinary reads, duplicates, mismatched senders and other businesses", async (t) => {
   const f = await fixture(t);
   const { channels } = await f.connect("existing"),

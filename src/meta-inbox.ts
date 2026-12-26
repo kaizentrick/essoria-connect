@@ -805,24 +805,26 @@ export class MetaInbox {
   ) {
     for (const route of routes) this.requireRoute(customer, route);
     if (!routes.length) return [];
+    // Give SQLite exact index prefixes and the tighter cursor bound before the original cutoff.
+    const single = routes.length === 1;
     const rows = this.store.db
       .prepare(
-        `SELECT rowid AS rid,* FROM meta_messages WHERE customer=? AND route IN (SELECT value FROM json_each(?))
-      AND stamp>? AND stamp<? AND (?='' OR thread=?) AND (?=-1 OR outgoing=?) AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
-      AND (stamp,rowid)<(?,?) ORDER BY stamp DESC,rowid DESC LIMIT ?`,
+        `SELECT rowid AS rid,* FROM meta_messages WHERE customer=? AND route ${single ? "=?" : "IN (SELECT value FROM json_each(?))"}
+      AND stamp>? AND (stamp,rowid)<(?,?) AND stamp<? ${thread ? "AND thread=?" : ""}
+      AND (?=-1 OR outgoing=?) AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
+      ORDER BY stamp DESC,rowid DESC LIMIT ?`,
       )
       .all(
         customer,
-        JSON.stringify(routes),
+        single ? routes[0]! : JSON.stringify(routes),
         Date.now() - expiry,
+        position?.at ?? before,
+        position?.row ?? 0,
         before,
-        thread ?? "",
-        thread ?? "",
+        ...(thread ? [thread] : []),
         fromMe === undefined ? -1 : +fromMe,
         +(fromMe ?? false),
         +history,
-        position?.at ?? before,
-        position?.row ?? 0,
         limit,
       );
     return rows.map((row) => ({
