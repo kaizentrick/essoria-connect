@@ -191,7 +191,11 @@ export function createSupportInbox(getKey, unauthorized) {
         }
       }
       const query = new URLSearchParams(
-        summary ? { summary: 1 } : { status: filter.value },
+        summary
+          ? { summary: 1 }
+          : filter.value === "meta"
+            ? { topic: "meta" }
+            : { status: filter.value },
       );
       if (!summary && pages.at(-1)) query.set("before", pages.at(-1));
       const response = await fetch(base + "?" + query, options);
@@ -223,7 +227,9 @@ export function createSupportInbox(getKey, unauthorized) {
           ? "Más recientes primero"
           : filter.value === "all"
             ? "Las solicitudes del formulario de contacto aparecerán aquí."
-            : "No hay solicitudes con este estado.");
+            : filter.value === "meta"
+              ? "Todavía no hay solicitudes de acceso temprano a Meta."
+              : "No hay solicitudes con este estado.");
     } catch {
       if (signal.aborted) return;
       reset();

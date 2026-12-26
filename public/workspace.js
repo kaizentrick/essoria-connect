@@ -1,4 +1,4 @@
-import { byId, route, request, notice } from "./essoria.js?v=3.1";
+import { byId, route, request, notice } from "./essoria.js?v=3.3";
 let me = null,
   currentQR = null,
   qrTimer = null,
@@ -78,6 +78,7 @@ const glyphs = {
   next: "M4 12h16m-7-7 7 7-7 7",
   back: "M20 12H4m7-7-7 7 7 7",
   plus: "M5 12h14M12 5v14",
+  chat: "M21 11a9 9 0 0 1-13 8l-5 2 1.5-5A9 9 0 1 1 21 11ZM8 9h8m-8 4h5",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5",
   chevron: "m9 5 7 7-7 7",
   more: "m6 9 6 6 6-6",
@@ -125,15 +126,16 @@ const inactive = () =>
     ? ""
     : `<div class="access-info">${me.billing.state === "beta" ? "Tu prueba terminó." : "El acceso está pausado."} Puedes consultar el estado y revocar permisos. ${me.billing.enabled ? '<a href="/app/cuenta#facturacion">Revisar mi plan</a>' : '<a href="/contacto">Contactar al equipo</a>'}</div>`;
 const agentLogo = (agent) => {
-  const image = {
-    openai: "openai.svg",
-    claude: "claude.svg",
-    grok: "grok.png",
-    muse: "muse.svg",
-  }[agent.provider];
-  return image
-    ? `<img class="agent-logo" width="30" height="30" src="/assets/platforms/${image}" alt="">`
-    : `<span class="agent-initial" aria-hidden="true">${escape(agent.name.slice(0, 1).toUpperCase())}</span>`;
+  // Local Codex connections have a loopback callback, without a provider host.
+  const name = agent.name.trim();
+  const key = agent.provider || (/^codex(?: cli)?$/i.test(name) ? "codex" : "");
+  const logo = byId("agent-guide")
+    .content.getElementById("cliente-" + key)
+    ?.querySelector(".agent-logo");
+  return (
+    logo?.outerHTML ??
+    `<span class="agent-initial" aria-hidden="true">${escape(Array.from(name)[0]?.toUpperCase() || "?")}</span>`
+  );
 };
 const credentials = byId("profile");
 const content = byId("workspace-content");
@@ -206,9 +208,18 @@ async function load() {
       renderDirectory();
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
-  } else if (route === "/app/mensajes") {
-    const { messages } = await import("./messages.js?v=3.3");
-    await messages({ root: content, escape, icon, confirmAction, me });
+  } else if (route === "/app/mensajes" || route === "/app/canales") {
+    const { messages } = await import("./messages.js?v=4.0");
+    await messages({
+      root: content,
+      escape,
+      icon,
+      confirmAction,
+      me,
+      numberName,
+      instanceUrl,
+      stateText,
+    });
   } else if (route === "/app/agentes") renderAgentPage();
   else renderAccount();
 }
@@ -443,6 +454,7 @@ function renderDetail(selected) {
         </dl>
       </div>
       <div class="pair-actions">
+        <a id="open-inbox" class="button secondary" href="/app/mensajes?qr=${encodeURIComponent(selected.id)}"${me.billing.accessActive && selected.linked ? "" : " hidden"}>${icon("chat")} Abrir bandeja</a>
         <button id="pair-phone" type="button" aria-controls="pairing-output">${icon(selected.linked ? "refresh" : "qr")}<span>${pairButtonText(selected)}</span></button>
         <button id="copy-continuation" class="secondary" type="button">${icon("copy")} Copiar enlace para otra pantalla</button>
       </div>
@@ -887,7 +899,7 @@ function renderAlerts() {
       const url =
         item.channel === "qr"
           ? instanceUrl({ id: item.key })
-          : "/app/mensajes?canal=" + encodeURIComponent(item.key);
+          : "/app/canales?canal=" + encodeURIComponent(item.key);
       return `<div class="relink-warning"><span><strong>${escape(incidentTitle(item))}</strong> Se cerró la sesión. Vuelve a vincular para recibir y enviar mensajes.</span><a href="${escape(url)}">Volver a vincular ${icon("next")}</a></div>`;
     })
     .join("");
@@ -1116,14 +1128,19 @@ function renderAgentPage() {
   if (!me.numbers.length && !me.agentChannelCount) {
     byId("conectar").insertAdjacentHTML(
       "afterbegin",
-      `<div class="access-info">Primero <a href="/app/conexiones">crea una instancia por QR</a>${me.billing.metaAvailable ? ' o <a href="/app/mensajes">conecta un canal de Meta</a>' : ""}.</div>`,
+      `<div class="access-info">Primero <a href="/app/conexiones">crea una instancia por QR</a>${me.billing.metaAvailable ? ' o <a href="/app/canales">conecta un canal de Meta</a>' : ""}.</div>`,
     );
   }
-  const linkedGuide = document.getElementById(location.hash.slice(1));
+  openLinkedAgentGuide();
+}
+if (route === "/app/agentes")
+  window.addEventListener("hashchange", openLinkedAgentGuide);
+function openLinkedAgentGuide() {
+  const linkedGuide = byId(location.hash.slice(1));
   if (linkedGuide?.matches(".agent-guides details")) {
     linkedGuide.open = true;
     linkedGuide.scrollIntoView({ block: "nearest" });
-  } else if (location.hash === "#conectar") byId("conectar").scrollIntoView();
+  } else if (location.hash === "#conectar") byId("conectar")?.scrollIntoView();
 }
 function renderAgents() {
   const list = byId("agent-list");
@@ -1139,7 +1156,7 @@ function renderAgents() {
       const grants = [
         ...channels.map(
           (c) =>
-            `<li><a href="/app/mensajes">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}${c.kind !== "whatsapp" && a.permissions.includes("meta:history") ? " · Con historial" : ""}</span></li>`,
+            `<li><a href="/app/mensajes${c.route ? "?canal=" + encodeURIComponent(c.route) : ""}">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}${c.kind !== "whatsapp" && a.permissions.includes("meta:history") ? " · Con historial" : ""}</span></li>`,
         ),
         ...numbers.map(
           (n) =>
@@ -1415,6 +1432,7 @@ async function refreshState() {
       pairButtonText(selected) +
       "</span>";
     byId("pair-phone").disabled = !me.billing.accessActive;
+    byId("open-inbox").hidden = !me.billing.accessActive || !selected.linked;
     byId("history-state").textContent = historyLabel(me.account);
     renderAlerts();
   }

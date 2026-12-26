@@ -1,6 +1,6 @@
 # Essoria en español
 
-Consulta el [README](../README.md) para compilar y ejecutar la aplicación. La web está en `/`, las conexiones de cliente en `/app/conexiones`, las instrucciones OAuth por agente en `/app/agentes` y el panel de administración en `/dashboard`.
+Consulta el [README](../README.md) para compilar y ejecutar la aplicación. La web está en `/`, las instancias QR en `/app/conexiones`, los canales en `/app/canales`, la bandeja en `/app/mensajes`, las instrucciones OAuth por agente en `/app/agentes` y el panel de administración en `/dashboard`.
 
 [MCP y herramientas](mcp.md) · [Clientes](clients.md) · [Despliegue](deployment.md) · [Facturación](billing.md) · [Code Mode](codemode.md).
 

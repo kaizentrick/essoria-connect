@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { chmodSync } from "node:fs";
 import {
   randomBytes,
@@ -71,6 +71,8 @@ export type StoredMessage = {
   raw: unknown;
 };
 type Row = Record<string, unknown>;
+const inboxContent =
+  "type NOT IN ('unknown','protocolMessage','senderKeyDistributionMessage','messageContextInfo')";
 
 export class Store {
   readonly db: DatabaseSync;
@@ -90,6 +92,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS slots(kind TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,data BLOB NOT NULL,expires INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL,PRIMARY KEY(kind,account,id));
       CREATE TABLE IF NOT EXISTS aliases(account TEXT,alias TEXT,canonical TEXT,PRIMARY KEY(account,alias));
       CREATE TABLE IF NOT EXISTS chats(account TEXT,jid TEXT,name TEXT,kind TEXT,ts INTEGER DEFAULT 0,unread INTEGER DEFAULT 0,PRIMARY KEY(account,jid));
+      CREATE INDEX IF NOT EXISTS chat_page ON chats(account,ts DESC,jid);
       CREATE TABLE IF NOT EXISTS contacts(account TEXT,jid TEXT,name TEXT,phone TEXT,lid TEXT,PRIMARY KEY(account,jid));
       CREATE INDEX IF NOT EXISTS contacts_lid ON contacts(account,lid);
       CREATE INDEX IF NOT EXISTS contacts_phone ON contacts(account,phone);
@@ -418,34 +421,54 @@ export class Store {
     offset: number,
     query = "",
     unreadOnly = false,
+    inbox = false,
   ) {
     const q = fold(query),
-      ids = JSON.stringify(accounts);
+      ids = JSON.stringify(accounts),
+      single = inbox && accounts.length === 1;
     return this.db
       .prepare(
         `
-      SELECT account,jid,display AS name,kind,ts,unread FROM (
-        SELECT c.account,c.jid,c.kind,c.ts,c.unread,
+      SELECT account,jid,display AS name,kind,ts,unread${inbox ? ",rid" : ""} FROM (
+        SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox ? "c.rowid AS rid," : ""}
           COALESCE(NULLIF(c.name,''),
            (SELECT name FROM contacts WHERE account=c.account AND jid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND lid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND phone=c.jid AND name<>'' LIMIT 1),
            (SELECT x.name FROM aliases a JOIN contacts x ON x.account=a.account AND x.jid=a.alias
            WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' LIMIT 1)) display
-        FROM chats c WHERE c.account IN (SELECT value FROM json_each(?)) AND (?=0 OR c.unread>0)
+        FROM chats c WHERE c.account ${single ? "=?" : "IN (SELECT value FROM json_each(?))"} AND (?=0 OR c.unread>0)
+        ${
+          inbox
+            ? `AND (c.jid GLOB '*@s.whatsapp.net' OR c.jid GLOB '*@lid' OR c.jid GLOB '*@g.us')
+        AND EXISTS (SELECT 1 FROM messages WHERE account=c.account AND chat=c.jid AND ${inboxContent})`
+            : ""
+        }
       ) WHERE (?='' OR essoria_match(?,display,jid)
         OR (account,jid) IN(SELECT account,canonical FROM aliases WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,alias))
         OR (account,jid) IN(SELECT account,lid FROM contacts WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,phone,jid)))
-      ORDER BY ts DESC,account,jid LIMIT ? OFFSET ?
+      ORDER BY ts DESC,${single ? "" : "account,"}jid LIMIT ? OFFSET ?
     `,
       )
-      .all(ids, Number(unreadOnly), q, q, ids, q, ids, q, limit, offset) as {
+      .all(
+        single ? accounts[0]! : ids,
+        Number(unreadOnly),
+        q,
+        q,
+        ids,
+        q,
+        ids,
+        q,
+        limit,
+        offset,
+      ) as {
       account: string;
       jid: string;
       name: string | null;
       kind: string;
       ts: number;
       unread: number;
+      rid?: number;
     }[];
   }
   historyCounts(account: string) {
@@ -542,13 +565,31 @@ export class Store {
     }
     sql += " ORDER BY ts DESC,id DESC LIMIT ? OFFSET ?";
     args.push(options.limit, options.offset);
-    return (this.db.prepare(sql).all(...args) as Row[]).map((r) => ({
+    return this.db
+      .prepare(sql)
+      .all(...args)
+      .map((r) => this.messageRow(account, r));
+  }
+  private inboxPage?: StatementSync;
+  inboxMessages(account: string, chat: string, limit: number, offset = 0) {
+    // Only canonical chats from the web directory reach this path. Reuse the
+    // same indexed statement for each preview and the conversation itself.
+    this.inboxPage ??= this.db.prepare(`SELECT rowid AS rid,* FROM messages
+      WHERE account=? AND chat=? AND ${inboxContent}
+      ORDER BY ts DESC,rowid DESC LIMIT ? OFFSET ?`);
+    return this.inboxPage.all(account, chat, limit, offset).map((r) => ({
+      ...this.messageRow(account, r),
+      rid: Number(r.rid),
+    }));
+  }
+  private messageRow(account: string, r: Row): StoredMessage {
+    return {
       ...this.open(
         r.raw as Uint8Array,
         `message:${account}:${r.id}:${r.chat}:${r.from_me}`,
       ),
       status: String(r.status),
-    }));
+    };
   }
   private advanceStatus(
     account: string,

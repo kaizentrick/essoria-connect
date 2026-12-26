@@ -1,20 +1,25 @@
 export { byId, route, request, notice };
 const byId = (id) => document.getElementById(id),
   route = document.body.dataset.route;
-async function request(path, body) {
+async function request(path, body, signal) {
   const res = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
-  }).catch(() => {
+    signal,
+  }).catch((error) => {
+    if (error.name === "AbortError") throw error;
     if (!document.hidden && navigator.onLine)
       document.dispatchEvent(new Event("essoria:network"));
     throw new Error(
       "No se pudo conectar con Essoria. Comprueba tu conexión y vuelve a intentarlo.",
     );
   });
-  const value = await res.json().catch(() => ({}));
+  const value = await res.json().catch((error) => {
+    if (error.name === "AbortError") throw error;
+    return {};
+  });
   if (res.ok && (!value || Object.keys(value).length === 0))
     document.dispatchEvent(new Event("essoria:invalid-response"));
   if (!res.ok || !value || Object.keys(value).length === 0) {
@@ -54,6 +59,7 @@ export function returnPath(query) {
   const section = query.get("volver");
   if (section === "agentes") return "/app/agentes";
   if (section === "mensajes") return "/app/mensajes";
+  if (section === "canales") return "/app/canales";
   if (section === "cuenta") return "/app/cuenta";
   const id = query.get("instancia");
   if (section === "conexiones" && /^[a-f0-9-]{36}$/i.test(id))
@@ -210,9 +216,11 @@ if (contact) {
       const r = await request("/api/app/contact", v);
       const title = document.createElement("strong");
       title.textContent =
-        contact.dataset.purpose === "access"
-          ? "Recibimos tu solicitud de acceso."
-          : "Recibimos tu consulta.";
+        contact.dataset.purpose === "meta"
+          ? "Recibimos tu solicitud para probar los canales de Meta."
+          : contact.dataset.purpose === "access"
+            ? "Recibimos tu solicitud de acceso."
+            : "Recibimos tu consulta.";
       status.replaceChildren(
         title,
         document.createElement("br"),

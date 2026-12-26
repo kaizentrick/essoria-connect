@@ -252,7 +252,7 @@ async function fixture(t, more = {}, historyRead, diagnostics) {
     const done = await f.finish();
     assert.equal(
       done.headers.get("location"),
-      "/app/mensajes?meta=seleccionar",
+      "/app/canales?meta=seleccionar",
     );
     const { pending } = await view(s);
     assert.equal(pending.length, 1);

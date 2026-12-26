@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Online Linux recovery archive. Pass the existing encryption key on stdin."""
+"""Online recovery archive. Manual copies use stdin, daily copies use age."""
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
@@ -73,18 +74,34 @@ def snapshots(data, memory):
         yield files
 
 
+class AgeRecipient:
+    """Keep the recovery identity off the server. A one-use recipient enables local verification."""
+    def __init__(self, public):
+        if not re.fullmatch(r'age1[a-z0-9]{58}', public):
+            raise ValueError('Invalid backup recipient')
+        self.public = public
+        self.identity = subprocess.check_output(['age-keygen'], stderr=subprocess.DEVNULL)
+        self.verifier = subprocess.check_output(
+            ['age-keygen', '-y'], input=self.identity, stderr=subprocess.DEVNULL
+        ).decode().strip()
+
+
 @contextmanager
 def cipher(key, decrypt=None, output=None):
     r, w = os.pipe()
     try:
         with os.fdopen(w, 'wb') as fd:
-            fd.write(key + b'\n')
-        args = ['openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000',
-                '-pass', 'fd:' + str(r)]
-        if decrypt:
-            args += ['-d', '-in', str(decrypt)]
-        else:
-            args += ['-salt']
+            if isinstance(key, AgeRecipient):
+                if decrypt:
+                    fd.write(key.identity)
+                    args = ['age', '-d', '-i', '/dev/fd/' + str(r), str(decrypt)]
+                else:
+                    args = ['age', '-r', key.public, '-r', key.verifier]
+            else:
+                fd.write(key + b'\n')
+                args = ['openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000',
+                        '-pass', 'fd:' + str(r)]
+                args += ['-d', '-in', str(decrypt)] if decrypt else ['-salt']
         with subprocess.Popen(args, pass_fds=(r,), stderr=subprocess.DEVNULL,
                               stdin=subprocess.DEVNULL if decrypt else subprocess.PIPE,
                               stdout=subprocess.PIPE if decrypt else output) as child:
@@ -157,7 +174,8 @@ def verify(key, partial, expected, excluded, required):
 
 
 def backup(key, base=Path('/'), memory=Path('/dev/shm')):
-    if not 24 <= len(key) <= 1023 or b'\n' in key or b'\x00' in key:
+    daily = isinstance(key, AgeRecipient)
+    if not daily and (not 24 <= len(key) <= 1023 or b'\n' in key or b'\x00' in key):
         raise ValueError('Backup key unavailable')
     root = base / 'var/backups/essoria-connect'
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -170,19 +188,25 @@ def backup(key, base=Path('/'), memory=Path('/dev/shm')):
         'essoria-connect.service', 'essoria-connect-tunnel.service',
         'essoria-connect-backup-retention.service', 'essoria-connect-backup-retention.timer')]
     paths += units
+    recovery = [units[2].parent / (units[2].name + '.d/r2.conf'),
+                base / 'etc/essoria-recovery/settings.json',
+                base / 'usr/local/lib/essoria-recovery/backup.py',
+                base / 'usr/local/lib/essoria-recovery/daily_backup.py']
+    # Recreate the host-bound R2 credential on restore, never archive its wrapping key.
+    paths += recovery
     required = [data / 'master.key', data / 'admin.token', config / 'runtime.env',
                 release / 'bin/node', release / 'dist/cli.js', units[0]]
     # A self-hosted install can omit Stripe, providers and the tunnel. Once
     # configured, those files must be restorable with the same release.
     optional = [config / 'stripe.env', config / 'tunnel-token', current.parent / 'bin/cloudflared',
-                *units[1:], *(data / 'providers').glob('*.json')]
+                *units[1:], *recovery, *(data / 'providers').glob('*.json')]
     required.extend(p for p in optional if p.exists() or p.is_symlink())
     if any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in required):
         raise RuntimeError('Missing or unsafe recovery file')
     with (root / '.backup.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        archive = root / (stamp + '.tar.enc')
+        archive = root / (stamp + ('.tar.gz.age' if daily else '.tar.enc'))
         partial = root / (stamp + '.partial.enc')
         receipt_file = root / (stamp + '.receipt.json')
         pending = root / (stamp + '.receipt.tmp')
@@ -204,6 +228,8 @@ def backup(key, base=Path('/'), memory=Path('/dev/shm')):
             receipt = {'archive': str(archive), 'bytes': partial.stat().st_size, 'sha256': checksum,
                        'verified_entries': count, 'encrypted': True, 'release': release.name,
                        'online_snapshot': True, 'sqlite_integrity': 'ok', 'foreign_keys': 'ok'}
+            if daily:
+                receipt['recipient'] = key.public
             with pending.open('x') as f:
                 json.dump(receipt, f, indent=2)
                 f.write('\n')

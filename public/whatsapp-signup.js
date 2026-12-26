@@ -1,6 +1,6 @@
-import { byId, request, notice } from "./essoria.js?v=3.1";
+import { byId, request, notice } from "./essoria.js?v=3.3";
 const button = byId("start-wa");
-const home = "/app/mensajes";
+const home = "/app/canales";
 const allowed = new Set([
   "https://www.facebook.com",
   "https://web.facebook.com",
@@ -48,7 +48,7 @@ window.addEventListener("message", (event) => {
   }
   if (message?.type !== "WA_EMBEDDED_SIGNUP") return;
   if (message.event === "CANCEL")
-    return end("Cancelaste el registro. Puedes regresar a Mensajes.");
+    return end("Cancelaste el registro. Puedes regresar a Conexiones.");
   if (message.event === "ERROR")
     return end(
       "Meta no completó el registro. Revisa los requisitos de tu negocio.",
@@ -146,6 +146,6 @@ async function prepare() {
   }
 }
 document.addEventListener("sessionexpired", () =>
-  location.replace("/entrar?volver=mensajes"),
+  location.replace("/entrar?volver=canales"),
 );
 prepare();

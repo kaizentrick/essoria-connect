@@ -1,7 +1,7 @@
 import test from "node:test";
 import { plan } from "../dist/plan.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
@@ -1527,6 +1527,8 @@ test("each workspace opens the correct section without embedding private account
   for (const [url, section] of [
     ["/app", "conexiones"],
     ["/app/conexiones", "conexiones"],
+    ["/app/canales", "canales"],
+    ["/app/mensajes", "mensajes"],
     ["/app/agentes", "agentes"],
     ["/app/cuenta", "cuenta"],
   ]) {
@@ -1762,6 +1764,36 @@ const operatorGet = (
   fetch(f.base + path, {
     headers: { Authorization: "Bearer " + token, ...headers },
   });
+
+test("the private dashboard detects late and failed backups without returning operational secrets", async (t) => {
+  const f = await portalFixture(t);
+  const dir = join(f.service.config.dataDir, "maintenance");
+  const get = async () => (await (await operatorGet(f)).json()).backup;
+  assert.equal(await get(), undefined);
+  mkdirSync(dir);
+  assert.deepEqual(await get(), { state: "service" });
+  const save = (receipt) =>
+    writeFileSync(
+      join(dir, "backup.json"),
+      JSON.stringify({ ...receipt, secret: "MUST-NOT-LEAVE" }),
+    );
+  const at = Date.now();
+  const success = { state: "ok", at, size: 123, used: 300 };
+  save(success);
+  assert.deepEqual(await get(), success);
+  const old = at - 27 * 3600_000;
+  save({ ...success, at: old });
+  assert.deepEqual(await get(), { state: "late", at: old });
+  save({ state: "budget", at });
+  assert.deepEqual(await get(), { state: "budget", at });
+  save({ state: "unexpected private content", at });
+  assert.deepEqual(await get(), { state: "service" });
+  assert.equal((await f.get("/api/operator/users")).status, 401);
+  assert.equal(
+    (await (await f.get("/api/app/config")).json()).backup,
+    undefined,
+  );
+});
 
 test("only the direct operator credential can read the directory, never delegated grants or a customer session", async (t) => {
   const f = await portalFixture(t);

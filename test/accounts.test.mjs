@@ -482,7 +482,7 @@ test("only confirmed relinking requires an opt-in alert, never brief cuts, pause
   connections.record(id, "channel", "meta", "relink", "access_expired");
   await new Promise((r) => setImmediate(r));
   assert.equal(f.mail.length, count + 2);
-  assert.match(f.mail.at(-1).text, /app\/mensajes/);
+  assert.match(f.mail.at(-1).text, /app\/canales/);
   connections.remove(id, "channel");
   assert.equal(connections.list(id).active.length, 0);
   assert.equal((await f.post("alerts", { email: false }, cookie)).status, 200);
