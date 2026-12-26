@@ -73,6 +73,8 @@ export type StoredMessage = {
 type Row = Record<string, unknown>;
 const inboxContent =
   "type NOT IN ('unknown','protocolMessage','senderKeyDistributionMessage','messageContextInfo')";
+// Only phone JIDs can become aliases. SQLite needs the same predicate on both lookups.
+const phoneReceipt = "chat GLOB '*@s.whatsapp.net'";
 
 export class Store {
   readonly db: DatabaseSync;
@@ -101,7 +103,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_page ON messages(account,ts DESC,id DESC);
       CREATE INDEX IF NOT EXISTS message_chat ON messages(account,chat,ts DESC,id DESC);
       CREATE TABLE IF NOT EXISTS receipts(account TEXT,id TEXT,chat TEXT,participant TEXT NOT NULL DEFAULT '',status TEXT,updated INTEGER,PRIMARY KEY(account,id,chat,participant));
-      CREATE INDEX IF NOT EXISTS receipt_chat ON receipts(account,chat);
+      CREATE INDEX IF NOT EXISTS receipt_chat ON receipts(account,chat) WHERE ${phoneReceipt};
       CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY CHECK(id=1),owner TEXT,expires INTEGER,fence INTEGER);`);
     this.db.function(
       "essoria_match",
@@ -324,7 +326,9 @@ export class Store {
           .run(account, alias);
       }
       for (const r of this.db
-        .prepare("SELECT * FROM receipts WHERE account=? AND chat=?")
+        .prepare(
+          `SELECT * FROM receipts WHERE account=? AND chat=? AND ${phoneReceipt}`,
+        )
         .all(account, alias) as Row[])
         this.receipt(
           account,
@@ -333,7 +337,9 @@ export class Store {
           String(r.participant),
         );
       this.db
-        .prepare("DELETE FROM receipts WHERE account=? AND chat=?")
+        .prepare(
+          `DELETE FROM receipts WHERE account=? AND chat=? AND ${phoneReceipt}`,
+        )
         .run(account, alias);
     });
   }
@@ -623,6 +629,8 @@ export class Store {
       }
     return advanced;
   }
+  private receiptStatus?: StatementSync;
+  private receiptWrite?: StatementSync;
   receipt(
     account: string,
     key: { id: string; remoteJid?: string; fromMe?: boolean },
@@ -640,15 +648,23 @@ export class Store {
           "READ",
           "PLAYED",
         ].indexOf(s);
-    const previous = this.db
-      .prepare(
-        "SELECT status FROM receipts WHERE account=? AND id=? AND chat=? AND participant=?",
-      )
-      .get(account, key.id, chat, participant) as Row | undefined;
-    if (!previous || rank(status) > rank(String(previous.status)))
-      this.db
-        .prepare("INSERT OR REPLACE INTO receipts VALUES(?,?,?,?,?,?)")
-        .run(account, key.id, chat, participant, status, Date.now());
+    this.receiptStatus ??= this.db.prepare(
+      "SELECT status FROM receipts WHERE account=? AND id=? AND chat=? AND participant=?",
+    );
+    const previous = this.receiptStatus.get(account, key.id, chat, participant);
+    if (!previous || rank(status) > rank(String(previous.status))) {
+      this.receiptWrite ??= this.db.prepare(
+        "INSERT OR REPLACE INTO receipts VALUES(?,?,?,?,?,?)",
+      );
+      this.receiptWrite.run(
+        account,
+        key.id,
+        chat,
+        participant,
+        status,
+        Date.now(),
+      );
+    }
     if (!participant || !chat.endsWith("@g.us"))
       return this.advanceStatus(account, key.id, chat, status);
     return false;

@@ -73,11 +73,16 @@ test("PN/LID aliases merge late history without changing original message identi
   f.sessions.ingest(b.id, message("same-id", pn, false, "Other account"));
   const key = { id: "same-id", remoteJid: pn, fromMe: true };
   f.store.receipt(a.id, key, "READ");
+  f.store.receipt(a.id, { ...key, remoteJid: lid }, "DELIVERY_ACK");
+  f.store.receipt(a.id, { ...key, remoteJid: "101@g.us" }, "SERVER_ACK");
   f.store.receipt(b.id, key, "DELIVERY_ACK");
   f.store.alias(a.id, pn, lid);
   const receipts = (id) =>
     f.store.receipts(id, key.id).map((r) => [r.chat, r.status]);
-  assert.deepEqual(receipts(a.id), [[lid, "READ"]]);
+  assert.deepEqual(receipts(a.id), [
+    ["101@g.us", "SERVER_ACK"],
+    [lid, "READ"],
+  ]);
   assert.deepEqual(receipts(b.id), [[pn, "DELIVERY_ACK"]]);
   f.sessions.ingest(a.id, {
     ...message("same-id", pn),
@@ -105,6 +110,14 @@ test("receipts are monotonic, survive arriving first, and target outgoing identi
     a = f.store.createAccount("A"),
     chat = "15550000002@s.whatsapp.net",
     key = { id: "id", remoteJid: chat, fromMe: true };
+  assert.throws(
+    () =>
+      f.store.transaction(() => {
+        f.store.receipt(a.id, key, "PLAYED");
+        throw new Error("Rollback");
+      }),
+    /Rollback/,
+  );
   f.store.receipt(a.id, key, "READ");
   f.sessions.ingest(a.id, message("id", chat, true));
   f.sessions.ingest(a.id, message("id", chat, false));
