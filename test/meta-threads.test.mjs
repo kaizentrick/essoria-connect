@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { MetaInbox } from "../dist/meta-inbox.js";
+import { fixture } from "./helpers.mjs";
+
+test("Meta thread pages rank visible messages and directory entries but count the whole thread", (t) => {
+  const { store } = fixture(t),
+    { db } = store;
+  db.exec(
+    "CREATE TABLE customers(id TEXT PRIMARY KEY); INSERT INTO customers VALUES('c')",
+  );
+  const inbox = new MetaInbox(store);
+  store.put("meta-route", "", "r", { customer: "c" });
+  const now = Date.now();
+  db.exec(`
+    INSERT INTO meta_messages VALUES
+      ('import','c','r','imported',${now},0,NULL,'received',1),
+      ('first','c','r','a',${now - 1},0,NULL,'received',0),
+      ('last','c','r','a',${now - 1},1,NULL,'accepted',1),
+      ('other','c','r','b',${now - 1},0,NULL,'received',0),
+      ('old','c','r','a',${now - 5000},0,NULL,'received',0),
+      ('expired','c','r','a',0,0,NULL,'received',0);
+    INSERT INTO meta_imports VALUES('import');
+    INSERT INTO meta_catalog VALUES('r','directory','c',${now + 1},0,${now + 60000});
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<600)
+    INSERT INTO meta_messages SELECT 'm'||i,'c','r','busy',${now}-100-i,0,NULL,'received',1 FROM seq;
+  `);
+  const page = inbox.threads("c", ["r"], 0, 2);
+  assert.equal(page.more, true);
+  assert.deepEqual(
+    page.items.map((m) => [m.id, m.unread]),
+    [
+      ["last", 2],
+      ["other", 1],
+    ],
+  );
+  assert.equal(page.items[0].until, now - 1 + 86400000 - 60000);
+  assert.deepEqual(
+    inbox.threads("c", "r", 1, 2, false, true).items.map((m) => m.thread),
+    ["imported", "a"],
+  );
+  assert.equal(
+    inbox.threads("c", "r", 0, 1, false, true).items[0].historyOnly,
+    true,
+  );
+  assert.equal(inbox.threads("c", "r", 0, 2, true).more, false);
+  db.prepare("UPDATE meta_messages SET stamp=? WHERE thread='busy'").run(now);
+  assert.equal(inbox.threads("c", "r", 1, 1).items[0].id, "last");
+});

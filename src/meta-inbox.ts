@@ -687,20 +687,51 @@ export class MetaInbox {
   ) {
     const routes = Array.isArray(route) ? route : [route];
     for (const key of routes) this.requireRoute(customer, key);
-    const scope = JSON.stringify(routes);
     const now = Date.now();
+    const single = routes.length === 1 && !unreadOnly;
+    const channel = single
+      ? "route=?"
+      : "route IN (SELECT value FROM json_each(?))";
+    const scope = single ? routes[0]! : JSON.stringify(routes);
+    const messages = `FROM meta_messages WHERE customer=? AND ${channel} AND stamp>?`;
+    const visible = "(?=1 OR id NOT IN (SELECT id FROM meta_imports))";
+    const directory = `FROM meta_catalog WHERE ?=1 AND customer=? AND ${channel} AND expires>?`;
+    const messageArgs = [customer, scope, now - expiry];
+    const directoryArgs = [+history, customer, scope, now];
+    const page: string[] = [];
+    const needed = offset + limit + 1;
+    const prefixLimit = 512;
+    if (single && needed < prefixLimit) {
+      // Rank only complete timestamp groups. Fall back if the prefix cannot fill the page.
+      const keys = this.store.db
+        .prepare(
+          `
+        WITH prefix AS (
+          SELECT thread,stamp,id ${messages}
+          UNION ALL SELECT thread,stamp,NULL ${directory}
+          ORDER BY stamp DESC LIMIT ?
+        )
+        SELECT thread FROM prefix WHERE ${visible}
+        GROUP BY thread HAVING MAX(stamp)>(SELECT MIN(stamp) FROM prefix)
+        ORDER BY MAX(stamp) DESC,thread LIMIT ?`,
+        )
+        .all(...messageArgs, ...directoryArgs, prefixLimit, +history, needed);
+      if (keys.length === needed)
+        page.push(JSON.stringify(keys.slice(offset).map((row) => row.thread)));
+    }
+    const filter = page.length
+      ? "AND thread IN (SELECT value FROM json_each(?))"
+      : "";
     const rows = this.store.db
       .prepare(
         `
     WITH recent AS (
-      SELECT *,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
+      SELECT id,route,thread,stamp,outgoing,status,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
         MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
         ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,rowid DESC) AS rank
-        FROM meta_messages
-        WHERE customer=? AND route IN (SELECT value FROM json_each(?)) AND stamp>?
-          AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
+        ${messages} AND ${visible} ${filter}
     ), directory AS (
-      SELECT * FROM meta_catalog WHERE ?=1 AND customer=? AND route IN (SELECT value FROM json_each(?)) AND expires>?
+      SELECT * ${directory} ${filter}
     ), summary AS (
       SELECT m.id, m.route, m.thread, MAX(m.stamp,COALESCE(d.stamp,0)) stamp,m.outgoing,m.status,m.unread,
       MAX(COALESCE(m.last_in,0),COALESCE(d.last_in,0)) last_in,d.thread AS history
@@ -712,17 +743,14 @@ export class MetaInbox {
     SELECT * FROM summary WHERE (?=0 OR unread>0) ORDER BY stamp DESC,route,thread LIMIT ? OFFSET ?`,
       )
       .all(
-        customer,
-        scope,
-        now - expiry,
+        ...messageArgs,
         +history,
-        +history,
-        customer,
-        scope,
-        now,
+        ...page,
+        ...directoryArgs,
+        ...page,
         +unreadOnly,
         limit + 1,
-        offset,
+        page.length ? 0 : offset,
       );
     return {
       more: rows.length > limit,
