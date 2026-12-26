@@ -1,18 +1,9 @@
 #!/usr/bin/env node
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
 import { dataDirectory, initialize, loadConfig } from "./config.js";
 import { Store } from "./store.js";
 import { Access, type Permission } from "./access.js";
-import { Service } from "./service.js";
 
 process.umask(0o077);
 function flag(name: string): string | undefined {
@@ -67,6 +58,16 @@ async function main() {
       throw new Error(
         "WA_SERVER_URL must use HTTPS, or HTTP on loopback, without credentials or query parameters",
       );
+    const { Client } =
+      await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } =
+      await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+    const { Server } =
+      await import("@modelcontextprotocol/sdk/server/index.js");
+    const { StdioServerTransport } =
+      await import("@modelcontextprotocol/sdk/server/stdio.js");
+    const { CallToolRequestSchema, ListToolsRequestSchema } =
+      await import("@modelcontextprotocol/sdk/types.js");
     const client = new Client(
       { name: "essoria-stdio", version: "0.3.0" },
       { capabilities: {} },
@@ -96,6 +97,7 @@ async function main() {
   }
   const config = loadConfig();
   if (command === "serve") {
+    const { Service } = await import("./service.js");
     const service = new Service(config);
     await service.start();
     console.error(
