@@ -126,6 +126,9 @@ export function qrAttachment(m: StoredMessage) {
 }
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Provider operation failed";
+export class SendConflict extends Error {}
+export class SendUncertain extends Error {}
+export class ChatUnavailable extends Error {}
 export class Sessions {
   private active = new Map<string, Runtime>();
   private starting = new Map<string, Promise<Account>>();
@@ -964,6 +967,7 @@ export class Sessions {
       source?: { messageId: string; chat?: string };
     },
     verify?: () => void,
+    source: "agent" | "web" = "agent",
   ): Promise<any> {
     const a = this.store.account(id);
     this.checkRemoval(a.id);
@@ -987,14 +991,16 @@ export class Sessions {
         : hash(JSON.stringify({ target, content }));
     if (previous) {
       if (previous.fingerprint !== fingerprint)
-        throw new Error("requestId was already used for a different message");
+        throw new SendConflict(
+          "requestId was already used for a different message",
+        );
       if (previous.state === "sent") return previous.result;
       if (previous.state === "rejected")
         throw new Error(
           "Previous request was rejected before sending. Correct the input and use a new requestId.",
         );
       if (this.sending.has(opKey)) return this.sending.get(opKey);
-      throw new Error(
+      throw new SendUncertain(
         "Previous send outcome is unknown. Check message_status before retrying; use no new requestId automatically.",
       );
     }
@@ -1018,6 +1024,30 @@ export class Sessions {
         let jid: string;
         try {
           jid = await this.destination(a.id, target);
+          if (source === "web") {
+            // A reply is bound to the displayed chat, even if a phone lookup
+            // returns a different number. Group permissions can change live.
+            if (
+              this.store.canonical(a.id, jid) !==
+              this.store.canonical(a.id, target)
+            )
+              throw new ChatUnavailable(
+                "El destinatario cambió. Actualiza la conversación.",
+              );
+            if (jid.endsWith("@g.us")) {
+              const group = await socket.group(jid);
+              if (
+                group?.id !== jid ||
+                group.announce ||
+                group.isCommunity ||
+                group.isCommunityAnnounce ||
+                group.suspended
+              )
+                throw new ChatUnavailable(
+                  "No se puede responder en este grupo de WhatsApp.",
+                );
+            }
+          }
         } catch (error) {
           this.socket(a.id);
           throw error;
@@ -1079,7 +1109,7 @@ export class Sessions {
             this.track?.({
               event: file ? "media" : "message",
               channel: "qr",
-              source: "agent",
+              source,
               outcome: "accepted",
               ...(file && { media: file.kind, bytes: file.bytes.length }),
             });
@@ -1109,12 +1139,12 @@ export class Sessions {
             this.track?.({
               event: file ? "media" : "message",
               channel: "qr",
-              source: "agent",
+              source,
               outcome: "uncertain",
               reason: "unknown_delivery",
             });
             this.failure?.("send", "DeliveryUnknown", error);
-            throw new Error(
+            throw new SendUncertain(
               "Send outcome is unknown. Query message_status; do not blindly retry.",
             );
           }
@@ -1128,7 +1158,13 @@ export class Sessions {
       return await run;
     } catch (error) {
       const op = this.store.get<any>("outbox", a.id, requestId);
-      if (op?.state === "queued" && error instanceof ConnectionError)
+      if (
+        op?.state === "queued" &&
+        (error instanceof ConnectionError ||
+          (source === "web" &&
+            (error instanceof ChatUnavailable ||
+              (error as { status?: number })?.status === 429)))
+      )
         this.store.remove("outbox", a.id, requestId);
       else if (op?.state === "queued")
         this.store.put("outbox", a.id, requestId, {
@@ -1185,17 +1221,24 @@ export class Sessions {
     chatId?: string,
     mark = true,
     verify?: () => void,
+    web?: { fromMe: boolean },
   ) {
+    const source = web ? "web" : "agent";
     const a = this.store.account(id),
       m = this.store.messages(a.id, {
         id: messageId,
         chat: chatId,
+        fromMe: web?.fromMe,
         limit: 2,
         offset: 0,
       });
     if (m.length !== 1) throw new Error("Provide a unique message ID and chat");
     const stored = m[0]!,
       details = qrMediaDetails(stored);
+    if (web && (details.once || !details.mediaType))
+      throw new ChatUnavailable(
+        "Este mensaje no tiene un adjunto descargable.",
+      );
     if (details.once)
       throw new Error(
         "Este adjunto es de una sola vista y no está disponible para agentes.",
@@ -1204,7 +1247,7 @@ export class Sessions {
       this.track?.({
         event: "media",
         channel: "qr",
-        source: "agent",
+        source,
         media: details.mediaType,
         outcome: "rejected",
         reason: "size",
@@ -1233,7 +1276,7 @@ export class Sessions {
       this.track?.({
         event: "media",
         channel: "qr",
-        source: "agent",
+        source,
         media: details.mediaType,
         outcome: "error",
         reason: "provider",
@@ -1253,7 +1296,7 @@ export class Sessions {
       event: "media",
       outcome: "received",
       channel: "qr",
-      source: "agent",
+      source,
       bytes: size,
       media: mediaType,
     });

@@ -20,6 +20,7 @@ import type { Config } from "./config.js";
 import Stripe from "stripe";
 import { Billing, InvalidWebhook } from "./billing.js";
 import { QrCapacity } from "./capacity.js";
+import { qrInbox } from "./qr-inbox.js";
 import {
   amountLabel,
   plan,
@@ -453,7 +454,7 @@ export class Portal {
           channels: agent.permissions.includes("meta:read")
             ? agentChannels
                 .filter((c) => metaIds?.includes(c.id))
-                .map(({ name, kind }) => ({ name, kind }))
+                .map(({ name, kind, route }) => ({ name, kind, route }))
             : [],
           events: this.events.status(members),
         })),
@@ -473,6 +474,7 @@ export class Portal {
         usage: this.usageStatus(u),
       });
     });
+    qrInbox(this, route);
     route("post", "/api/app/tools", async (req, res) => {
       const u = this.user(req),
         v = z

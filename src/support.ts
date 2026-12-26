@@ -4,11 +4,15 @@ import type { Diagnostics } from "./diagnostics.js";
 import { supportReply, type Mailer } from "./mail.js";
 import type { Store } from "./store.js";
 
+export const metaAccessRequest =
+  "Acceso temprano a Meta. Quiero probar Instagram, Messenger o WhatsApp Business en Essoria.";
+
 const status = z.enum(["open", "in_progress", "resolved"]);
 const query = z.union([
   z.strictObject({ summary: z.literal("1") }),
   z.strictObject({
     status: z.enum([...status.options, "all"]).default("all"),
+    topic: z.literal("meta").optional(),
     before: z
       .string()
       .regex(/^\d{1,15}\.\d{1,15}$/)
@@ -67,7 +71,7 @@ export class Support {
       )
       .get();
     if ("summary" in parsed.data) return void res.json({ counts });
-    const { status, before } = parsed.data;
+    const { status, before, topic } = parsed.data;
     const [created, row] = before?.split(".").map(Number) ?? [];
     const size = 25;
     const rows = db
@@ -75,6 +79,7 @@ export class Support {
         `SELECT r.rowid, r.id, r.email, r.message, r.created,
         COALESCE(p.status,'open') AS status, COALESCE(p.updated,r.created) AS updated
         ${tickets} WHERE (r.created,r.rowid)<(?,?) AND (?='all' OR COALESCE(p.status,'open')=?)
+        AND (? IS NULL OR r.message=?)
         ORDER BY r.created DESC,r.rowid DESC LIMIT ?`,
       )
       .all(
@@ -82,6 +87,8 @@ export class Support {
         row ?? Number.MAX_SAFE_INTEGER,
         status,
         status,
+        topic ?? null,
+        metaAccessRequest,
         size + 1,
       );
     const last = rows[size - 1];

@@ -7,6 +7,7 @@
       "/app": "workspace",
       "/app/agentes": "agents",
       "/app/mensajes": "inbox",
+      "/app/canales": "connections",
       "/app/whatsapp": "inbox",
       "/app/conexiones": "connections",
       "/app/cuenta": "settings",

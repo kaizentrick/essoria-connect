@@ -70,7 +70,7 @@ export function cookie(req: Request, name: string) {
 export function safeDestination(path?: string) {
   if (
     path &&
-    /^(?:\/app(?:\/(?:agentes|cuenta|mensajes|conexiones(?:\?instancia=[a-fA-F0-9-]{36})?))?|\/oauth\/choose\?request=[a-zA-Z0-9_-]{8,180})$/.test(
+    /^(?:\/app(?:\/(?:agentes|cuenta|mensajes|canales|conexiones(?:\?instancia=[a-fA-F0-9-]{36})?))?|\/oauth\/choose\?request=[a-zA-Z0-9_-]{8,180})$/.test(
       path,
     )
   )

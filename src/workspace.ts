@@ -3,6 +3,7 @@ import { icon, logo } from "./home.js";
 
 export const sections = [
   ["/app/conexiones", "Instancias", "grid"],
+  ["/app/canales", "Conexiones", "link"],
   ["/app/mensajes", "Mensajes", "chat"],
   ["/app/agentes", "Agentes", "agent"],
   ["/app/cuenta", "Mi cuenta", "user"],
@@ -13,7 +14,7 @@ export function sectionName(path: string) {
 }
 
 export function workspaceHeader(path: string) {
-  const active = sectionName(path === "/app/whatsapp" ? "/app/mensajes" : path);
+  const active = sectionName(path === "/app/whatsapp" ? "/app/canales" : path);
   return `<header class="rail">
     <div class="rail-top"><a class="home-link" href="/" aria-label="Essoria, inicio">${logo()}</a>${themeButton}</div>
     <nav class="workspace-nav" aria-label="Mi espacio">

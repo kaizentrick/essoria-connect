@@ -56,7 +56,7 @@ const noAccess = () =>
   );
 const keyForSession = (req: Request) =>
   hash(cookie(req, "essoria_session") ?? "");
-const accountPath = "/app/mensajes";
+const accountPath = "/app/canales";
 const summary = (e: unknown) => {
   if (e instanceof GraphError) {
     console.warn("Essoria Meta Graph", e.code, e.subcode ?? 0);

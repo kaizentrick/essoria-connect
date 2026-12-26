@@ -14,6 +14,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import express, { type Request, type Response } from "express";
 import { createServer, type Server as HttpServer } from "node:http";
 import { join } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Config } from "./config.js";
@@ -29,6 +30,46 @@ import { Support } from "./support.js";
 import { guideNavigation } from "./guides.js";
 import { siteRouter } from "./website.js";
 import { codeModeServer } from "./codemode.js";
+
+const backupReceipt = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("ok"),
+    at: z.int().positive(),
+    size: z.int().positive(),
+    used: z.int().positive(),
+  }),
+  z.object({
+    state: z.enum([
+      "local",
+      "storage",
+      "access",
+      "budget",
+      "upload",
+      "verify",
+      "service",
+    ]),
+    at: z.int().positive(),
+  }),
+]);
+
+function backupStatus(dir: string) {
+  const folder = join(dir, "maintenance");
+  try {
+    const parent = lstatSync(folder, { throwIfNoEntry: false });
+    if (!parent) return;
+    const path = join(folder, "backup.json");
+    if (!parent.isDirectory()) return { state: "service" };
+    const file = lstatSync(path);
+    if (!file.isFile() || file.size > 512) return { state: "service" };
+    const receipt = backupReceipt.parse(JSON.parse(readFileSync(path, "utf8")));
+    if (receipt.at > Date.now() + 60_000) return { state: "service" };
+    if (receipt.state === "ok" && Date.now() - receipt.at > 26 * 3600_000)
+      return { state: "late", at: receipt.at };
+    return receipt;
+  } catch {
+    return { state: "service" };
+  }
+}
 
 // The SDK routes by method, headers and the parsed body. Building an entire
 // second Request body here would duplicate uploads before either handler runs.
@@ -512,7 +553,12 @@ export class Service {
         outcome: "ok",
         source: "web",
       });
-      res.json(page);
+      res.json({
+        ...page,
+        backup: cursor.data.before
+          ? undefined
+          : backupStatus(this.config.dataDir),
+      });
     });
     this.app.post("/api/tools/call", requireAuth, ...body, async (req, res) => {
       if (typeof req.body?.name !== "string")

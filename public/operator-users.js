@@ -9,6 +9,34 @@ const date = (value, time = false) =>
         ...(time && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
       })
     : "Sin fecha";
+function renderBackup(receipt) {
+  const node = byId("backup-status");
+  node.hidden = !receipt;
+  node.textContent = "";
+  if (!receipt) return;
+  const reasons = {
+    budget: "Se detuvo la carga para proteger el margen gratuito de R2.",
+    storage: "Falta espacio en el servidor.",
+    local: "No se pudo verificar la copia del servidor.",
+    access: "No se pudo consultar el depósito de R2.",
+    upload: "No se confirmó la carga a R2.",
+    verify: "No se pudo verificar la copia de R2.",
+    late: "Han pasado más de 26 horas sin una copia verificada.",
+  };
+  node.dataset.warning = String(receipt.state !== "ok");
+  node.textContent =
+    receipt.state === "ok"
+      ? "Respaldo en R2 verificado el " +
+        date(receipt.at, true) +
+        " · " +
+        format(Math.round(receipt.size / 1e6)) +
+        " MB · " +
+        format(Math.ceil(receipt.used / 1e7) / 100) +
+        " de 8 GB en uso"
+      : "Revisa el respaldo diario. " +
+        (reasons[receipt.state] ||
+          "No se pudo confirmar el estado del servicio.");
+}
 const subscriptionStates = {
   active: "Activa",
   trialing: "En prueba",
@@ -269,6 +297,7 @@ export function createUserDirectory(states, unauthorized) {
     status.textContent = result + " · Actualizado a las " + updated;
   }
   function reset() {
+    renderBackup();
     request?.abort();
     request = null;
     users = [];
@@ -328,7 +357,10 @@ export function createUserDirectory(states, unauthorized) {
         if (!response.ok) throw new Error();
         const batch = await response.json();
         if (signal.aborted) return;
-        if (!next) capacity = batch.capacity;
+        if (!next) {
+          capacity = batch.capacity;
+          renderBackup(batch.backup);
+        }
         data.push(...batch.users);
         next = batch.next;
       } while (next);

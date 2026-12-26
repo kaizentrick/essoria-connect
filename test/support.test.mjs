@@ -82,6 +82,43 @@ async function inbox(t, mailer, seed) {
   };
 }
 
+test("Meta requests need consent and are filterable by operators without granting access", async (t) => {
+  const f = await inbox(t);
+  const html = await (await f.request("/acceso-meta")).text();
+  assert.match(html, /Solicitar acceso temprano/);
+  assert.match(html, /name="consent" type="checkbox" required/);
+  const body = {
+    email,
+    consent: false,
+    message: html.match(/name="message" value="([^"]+)"/)[1],
+  };
+  assert.match(body.message, /Acceso temprano a Meta/);
+  assert.equal((await f.request("/api/app/contact", body)).status, 400);
+  const saved = await f.request("/api/app/contact", { ...body, consent: true });
+  assert.equal(saved.status, 201);
+  const { id } = await saved.json();
+  assert.equal((await f.contact("other@example.test")).status, 201);
+  const list = await (await f.operator("?topic=meta")).json();
+  assert.equal(list.counts.open, 2);
+  assert.deepEqual(
+    list.requests.map((r) => [r.id, r.email]),
+    [[id, email]],
+  );
+  assert.equal(
+    (await f.request("/api/operator/support?topic=meta")).status,
+    401,
+  );
+  assert.equal((await f.operator("?topic=unknown")).status, 400);
+  assert.equal(
+    f.service.store.db.prepare("SELECT COUNT(*) AS n FROM customers").get().n,
+    0,
+  );
+  assert.equal(
+    f.service.store.db.prepare("SELECT COUNT(*) AS n FROM mail_outbox").get().n,
+    0,
+  );
+});
+
 test("support keeps existing folios and old inserts, and paginates tied timestamps under concurrent arrivals", async (t) => {
   const ids = Array.from({ length: 27 }, () => randomUUID());
   const legacy = "INSERT INTO support_requests VALUES(?,?,?,?)";

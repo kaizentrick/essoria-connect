@@ -628,7 +628,7 @@ summary:hover {
 }
 .instance-card,
 .block,
-.agent-guides details {
+.agent-guides {
   border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--panel, white);
@@ -783,6 +783,10 @@ summary:hover {
   color: var(--ink);
   font-weight: 620;
   line-height: 1;
+}
+.agent-tile .agent-initial {
+  color: #17191c;
+  font-size: 1.25rem;
 }
 .agent-stack > :not(:first-child) {
   margin-left: -6px;
@@ -1028,6 +1032,7 @@ dd {
   margin-top: 4px;
 }
 .agent-logo {
+  flex: none;
   object-fit: contain;
 }
 .agent-logo[src$="/openai.svg"],
@@ -1039,6 +1044,9 @@ dd {
 .agent-stack > .agent-logo[src$="/openai.svg"] {
   border-radius: 50%;
   border-color: var(--panel, white);
+}
+.agent-stack > .agent-logo[src$="/codex-color.svg"] {
+  padding: 1px;
 }
 .grants {
   grid-template-columns: minmax(0, 2fr) minmax(146px, 1fr);
@@ -1106,37 +1114,39 @@ dd {
   max-width: 65ch;
 }
 .agent-guides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: start;
-  gap: 16px;
+  padding-inline: 22px;
 }
-.agent-guides details {
-  padding: 0 22px;
-  transition:
-    box-shadow 0.2s,
-    border-color 0.2s;
-}
-.agent-guides details:hover,
-.agent-guides details[open] {
-  border-color: var(--glow, #e6eaed);
+.agent-guides details + details {
+  border-top: 1px solid var(--line);
 }
 .agent-guides summary {
-  padding: 22px 0;
+  padding: 17px 0;
   font-size: 1.08rem;
   letter-spacing: -0.025em;
   gap: 16px;
 }
-.agent-guides details[open] {
-  grid-column: span 2;
+.agent-guides details > :not(summary) {
+  margin-left: 48px;
+}
+.agent-guides .guide-copy {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 16px;
   padding-bottom: 22px;
 }
 .agent-guides .guide-value {
-  margin-top: 16px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font:
+    0.9rem/1.55 ui-monospace,
+    monospace;
+  text-wrap: balance;
   color: var(--ink);
   user-select: all;
 }
-.agent-guides p {
+.agent-guides details > p {
   max-width: 70ch;
 }
 .wake-config,
@@ -1413,13 +1423,16 @@ dialog .app-form {
     --pad: 21px;
     --radius: 17px;
   }
-  .instance-grid,
-  .agent-guides {
+  .instance-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
-  .agent-guides details[open] {
-    grid-column: auto;
+  .agent-guides details > :not(summary) {
+    margin-left: 0;
+  }
+  .agent-guides .guide-copy {
+    flex-direction: column;
+    align-items: stretch;
   }
   .section-bar {
     align-items: flex-start;
@@ -1571,16 +1584,6 @@ dialog .app-form {
   }
 }
 @media (max-width: 515px) {
-  .rail .workspace-nav a {
-    font-size: 0.855rem;
-    letter-spacing: -0.02em;
-    gap: 5px;
-    padding: 10px 5px;
-  }
-  .rail .workspace-nav a .icon {
-    width: 16px;
-    height: 16px;
-  }
   .section-bar {
     gap: 16px;
   }
@@ -1611,12 +1614,12 @@ dialog .app-form {
   .grants {
     grid-template-columns: 1fr;
   }
-  .agent-guides details {
+  .agent-guides {
     padding-inline: 18px;
   }
   .agent-guides summary {
     font-size: 1rem;
-    padding-block: 19px;
+    padding-block: 15px;
   }
   .agent-heading {
     align-items: flex-start;
@@ -1637,12 +1640,6 @@ dialog .app-form {
   }
 }
 @media (max-width: 375px) {
-  .rail .workspace-nav a .icon {
-    display: none;
-  }
-  .rail .workspace-nav a {
-    padding-inline: 3px;
-  }
   .stack-art {
     width: 100px;
   }
@@ -1717,25 +1714,19 @@ dialog .app-form {
   padding-top: 20px;
   margin-top: 20px;
 }
-@media (max-width: 590px) {
-  .rail .workspace-nav a .icon {
-    display: none;
-  }
-  .rail .workspace-nav a {
-    font-size: clamp(0.755rem, 3.36vw, 0.91rem);
-    padding-inline: 2px;
-    min-height: 43px;
-    white-space: nowrap;
-  }
-}
-@media (max-width: 359px) {
+@media (max-width: 680px) {
   .rail .workspace-nav {
-    gap: 1px;
+    gap: 2px;
     padding: 3px;
+    margin-inline: min(0px, 9px - var(--gap));
   }
   .rail .workspace-nav a {
-    font-size: 0.724rem;
-    letter-spacing: -0.035em;
+    flex-direction: column;
+    font-size: clamp(0.69rem, 3.25vw, 0.835rem);
+    letter-spacing: -0.018em;
+    white-space: nowrap;
+    gap: 5px;
+    padding: 9px 2px;
   }
 }
 

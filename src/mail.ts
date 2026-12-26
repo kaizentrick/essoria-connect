@@ -112,9 +112,9 @@ const copy: Record<Template, [string, string, string, string, string]> = {
   relinkMeta: [
     "Renueva el acceso de Meta en Essoria",
     "Un canal de Meta requiere tu atención",
-    "Meta dejó de autorizar una de tus conexiones. Abre Mensajes, vuelve a conectar la cuenta indicada y revisa los permisos de tus agentes.",
-    "Abrir mensajes",
-    "/app/mensajes",
+    "Meta dejó de autorizar una de tus conexiones. Abre Conexiones, vuelve a conectar la cuenta indicada y revisa los permisos de tus agentes.",
+    "Abrir conexiones",
+    "/app/canales",
   ],
   unlinked: [
     "Desvinculaste Google de Essoria",

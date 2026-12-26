@@ -839,7 +839,7 @@ function consentPage(
           ${error ? `<p role="alert">${escape(error)}</p>` : ""}
           <footer><div class="actions">
             <button class="cancel" type="submit" name="decision" value="cancel" formnovalidate>Cancelar</button>
-            ${count ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : numbers ? `<a class="primary" href="${includeQR ? "/app/conexiones" : "/app/mensajes"}" target="_blank" rel="noopener">Ver conexiones</a>` : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
+            ${count ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : numbers ? `<a class="primary" href="${includeQR ? "/app/conexiones" : "/app/canales"}" target="_blank" rel="noopener">Ver conexiones</a>` : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
           </div><p class="destination">Volverás a <bdi>${escape(callback.host)}</bdi></p></footer>
         </form>
       </section></main></body></html>`);

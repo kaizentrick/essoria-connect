@@ -262,7 +262,7 @@ export const metaOffline = (relink: boolean) =>
     relink ? "RELINK_REQUIRED" : "META_UNAVAILABLE",
     relink
       ? "Renueva el acceso del canal en Meta y revisa el permiso del agente."
-      : "Revisa el estado del canal en Mensajes antes de reintentar.",
-    "/app/mensajes",
+      : "Revisa el estado del canal en Conexiones antes de reintentar.",
+    "/app/canales",
     relink ? undefined : 30,
   );

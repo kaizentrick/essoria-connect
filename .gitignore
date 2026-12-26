@@ -15,6 +15,10 @@ coverage/
 !.env.example
 *.tar
 *.tar.gz
+*.tar.gz.age
+*.tar.enc
+*.receipt.json
+*.cred
 .playwright-cli/
 output/
 public/motion/**/.hyperframes/

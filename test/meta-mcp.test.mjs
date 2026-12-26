@@ -810,7 +810,7 @@ test("unlinked QR epochs and revoked Meta routes cannot expand mixed grants, inc
   const recovery = JSON.parse(error.content[0].text);
   assert.equal(recovery.code, "RELINK_REQUIRED");
   assert.equal(recovery.sent, false);
-  assert.ok(recovery.url.endsWith("/app/mensajes"));
+  assert.ok(recovery.url.endsWith("/app/canales"));
   const unknown = await attempt("0".repeat(64));
   denied(unknown);
   assert.doesNotMatch(JSON.stringify(unknown), /RELINK_REQUIRED/);

@@ -48,7 +48,7 @@ test("Meta exchange requires reviewer access, one browser state and a still acti
   );
   assert.equal(
     (await finish("essoria_meta=wrong")).headers.get("location"),
-    "/app/mensajes?meta=sesion",
+    "/app/canales?meta=sesion",
   );
   assert.equal(f.calls.length, 0);
   assert.match((await finish()).headers.get("location"), /seleccionar/);

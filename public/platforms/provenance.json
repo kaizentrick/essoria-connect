@@ -159,6 +159,13 @@
     "source": "https://grok.com/images/apple-touch-icon.png"
   },
   {
+    "entity": "codex",
+    "source": "https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0",
+    "license": "MIT",
+    "path": "codex-color.svg",
+    "original": "icons/codex-color.svg"
+  },
+  {
     "source": "https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.107.0",
     "license": "MIT",
     "path": "marks/",

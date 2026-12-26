@@ -8,12 +8,12 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <meta name="robots" content="noindex">
     <title>Dashboard · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
-    <link rel="stylesheet" href="/assets/essoria.css?v=4.4">
+    <link rel="stylesheet" href="/assets/essoria.css?v=4.5">
     <link rel="stylesheet" href="/admin.css?v=3.1">
-    <link rel="stylesheet" href="/assets/operator-users.css?v=1.3">
+    <link rel="stylesheet" href="/assets/operator-users.css?v=1.4">
     <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
-    <script src="/admin.js?v=3.2" type="module"></script>
+    <script src="/admin.js?v=3.3" type="module"></script>
     ${themeHead}
   </head>
   <body>
@@ -48,6 +48,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
             <div><strong id="qr-free"></strong><p id="qr-detail"></p></div>
             <progress id="qr-load" aria-label="Plazas QR ocupadas"></progress>
           </div>
+          <p id="backup-status" role="status" hidden></p>
           <div class="user-actions">
             <label class="user-search">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -95,8 +96,9 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
         <section id="support" aria-labelledby="show-support" hidden>
           <div class="support-bar">
             <h2>Solicitudes de soporte</h2>
-            <select id="support-filter" aria-label="Filtrar solicitudes por estado">
+            <select id="support-filter" aria-label="Filtrar solicitudes">
               <option value="all">Todas</option>
+              <option value="meta">Acceso temprano a Meta</option>
               <option value="open">Nuevas</option>
               <option value="in_progress">En revisión</option>
               <option value="resolved">Resueltas</option>
@@ -172,8 +174,8 @@ footer{color:var(--body);font-size:.86rem;margin-top:28px}
 `;
 
 export const adminJs = `
-import { createUserDirectory } from "/assets/operator-users.js?v=1.1";
-import { createSupportInbox } from "/assets/operator-support.js?v=1.0";
+import { createUserDirectory } from "/assets/operator-users.js?v=1.2";
+import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
 (() => {
   let key = "",
     allowed = new Set(),
