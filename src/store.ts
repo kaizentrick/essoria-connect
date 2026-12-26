@@ -30,13 +30,22 @@ export function matchName(
       ))
   );
 }
-const encode = (value: unknown) =>
+const encode = (value: unknown, compactBuffers: boolean) =>
   JSON.stringify(value, function (key, v) {
-    // Buffer.toJSON runs before the replacer. Older readers need the array form for empty bytes.
-    const bytes = v?.type === "Buffer" ? this[key] : v;
-    if (!(bytes instanceof Uint8Array)) return v;
-    if (!bytes.length) return { type: "Buffer", data: [] };
-    return { __bytes: Buffer.from(bytes).toString("base64") };
+    // Buffer.toJSON runs first. Only compact real Buffers without invoking getters again.
+    if (compactBuffers && v?.type === "Buffer") {
+      const b = Object.getOwnPropertyDescriptor(this, key)?.value;
+      if (
+        Buffer.isBuffer(b) &&
+        b.length &&
+        b.toJSON === Buffer.prototype.toJSON
+      )
+        return { __bytes: b.toString("base64") };
+    }
+    if (!(v instanceof Uint8Array)) return v;
+    // Older readers treat an empty base64 string as a missing marker.
+    if (compactBuffers && !v.length) return { type: "Buffer", data: [] };
+    return { __bytes: Buffer.from(v).toString("base64") };
   });
 const decode = (value: string) =>
   JSON.parse(value, (_k, v) =>
@@ -156,11 +165,14 @@ export class Store {
       throw e;
     }
   }
-  private seal(value: unknown, aad: string): Buffer {
+  private seal(value: unknown, aad: string, compactBuffers: boolean): Buffer {
     const iv = randomBytes(12),
       cipher = createCipheriv("aes-256-gcm", this.key, iv);
     cipher.setAAD(Buffer.from(aad));
-    const data = Buffer.concat([cipher.update(encode(value)), cipher.final()]);
+    const data = Buffer.concat([
+      cipher.update(encode(value, compactBuffers)),
+      cipher.final(),
+    ]);
     return Buffer.concat([iv, cipher.getAuthTag(), data]);
   }
   private open(value: Uint8Array, aad: string): any {
@@ -185,7 +197,7 @@ export class Store {
         kind,
         account,
         id,
-        this.seal(value, `${kind}:${account}:${id}`),
+        this.seal(value, `${kind}:${account}:${id}`, kind === "meta-avatar"),
         expires,
         Date.now(),
       );
@@ -522,7 +534,11 @@ export class Store {
         m.type,
         m.text,
         m.status,
-        this.seal(m, `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`),
+        this.seal(
+          m,
+          `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`,
+          true,
+        ),
       );
     this.saveChat(account, chat, null, m.timestamp);
     if (m.fromMe) this.advanceStatus(account, m.id, chat, m.status);

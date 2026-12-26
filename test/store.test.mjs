@@ -1,10 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createDecipheriv } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Store } from "../dist/store.js";
 import { loadConfig, initialize } from "../dist/config.js";
 import { fixture, message } from "./helpers.mjs";
+function storedJson(key, data, aad) {
+  const reader = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+  reader.setAAD(Buffer.from(aad));
+  reader.setAuthTag(data.subarray(12, 28));
+  return Buffer.concat([
+    reader.update(data.subarray(28)),
+    reader.final(),
+  ]).toString();
+}
 test("private initialization is repeatable and validates deployment configuration", (t) => {
   const f = fixture(t);
   const before = readFileSync(join(f.dir, "master.key"));
@@ -46,6 +56,10 @@ test("encrypted auth is durable, preserves binary data and binds ciphertext to i
     .prepare("SELECT data FROM slots WHERE account=? AND id='creds'")
     .get(a.id);
   assert(!Buffer.from(row.data).includes(Buffer.from(value.secret)));
+  assert.deepEqual(
+    JSON.parse(storedJson(f.config.masterKey, row.data, `auth:${a.id}:creds`)),
+    { ...value, buffer: value.buffer.toJSON(), array: { __bytes: "BAU=" } },
+  );
   f.store.db
     .prepare(
       "INSERT INTO slots SELECT kind,?,id,data,expires,updated FROM slots WHERE account=? AND id='creds'",
@@ -53,21 +67,53 @@ test("encrypted auth is durable, preserves binary data and binds ciphertext to i
     .run(b.id, a.id);
   assert.throws(() => f.store.get("auth", b.id, "creds"));
 });
-test("binary slots stay compact and preserve nested, empty and legacy buffers", (t) => {
-  const { store } = fixture(t);
-  const bytes = Buffer.alloc(4096, 255);
-  store.put("meta-avatar", "a", "current", {
+test("avatars and QR media round trip through both current and legacy byte readers", (t) => {
+  const { store, config, sessions } = fixture(t);
+  const bytes = Buffer.alloc(4098).fill(255, 1, 4097).subarray(1, 4097);
+  const custom = Buffer.from([9]);
+  custom.toJSON = () => ({ type: "Buffer", data: [7] });
+  const media = {
     bytes,
+    custom,
     nested: [Buffer.alloc(0), new Uint8Array(), Buffer.from([1, 2]).toJSON()],
-  });
-  const row = store.db
-    .prepare("SELECT length(data) AS size FROM slots WHERE kind='meta-avatar'")
-    .get();
-  assert.ok(row.size < 2 * bytes.length);
-  assert.deepEqual(store.get("meta-avatar", "a", "current"), {
+    typed: Uint8Array.from([3, 4, 5]).subarray(1),
+  };
+  const expected = {
     bytes,
+    custom: Buffer.from([7]),
     nested: [Buffer.alloc(0), Buffer.alloc(0), Buffer.from([1, 2])],
+    typed: Buffer.from([4, 5]),
+  };
+  const legacyRead = (data, aad) => {
+    assert.ok(data.length < 2 * bytes.length);
+    return JSON.parse(storedJson(config.masterKey, data, aad), (_, v) =>
+      v?.__bytes
+        ? Buffer.from(v.__bytes, "base64")
+        : v?.type === "Buffer" && Array.isArray(v.data)
+          ? Buffer.from(v.data)
+          : v,
+    );
+  };
+  store.put("meta-avatar", "a", "current", media);
+  const row = store.db
+    .prepare("SELECT data FROM slots WHERE kind='meta-avatar'")
+    .get();
+  assert.deepEqual(legacyRead(row.data, "meta-avatar:a:current"), expected);
+  assert.deepEqual(store.get("meta-avatar", "a", "current"), expected);
+  const chat = "15550000002@s.whatsapp.net";
+  sessions.ingest("a", {
+    ...message("img", chat),
+    message: { imageMessage: media },
   });
+  const { raw } = store.db.prepare("SELECT raw FROM messages").get();
+  assert.deepEqual(
+    legacyRead(raw, `message:a:img:${chat}:0`).raw.message.imageMessage,
+    expected,
+  );
+  assert.deepEqual(
+    store.inboxMessages("a", chat, 1)[0].raw.message.imageMessage,
+    expected,
+  );
 });
 test("writer lease fences a second daemon and a previous owner after expiry", (t) => {
   const f = fixture(t),
