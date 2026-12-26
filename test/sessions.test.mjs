@@ -743,16 +743,19 @@ test("compact search scopes, pages equal timestamps, normalizes accents and numb
       "INSERT INTO qr_text(qr_text,rank) VALUES('integrity-check',1)",
     );
 });
-test("single-source search pages tied chats and media without mixing accounts", async (t) => {
+test("QR search pages tied chats and media without mixing accounts", async (t) => {
   const f = fixture(t),
     a = f.store.createAccount("A").id,
     b = f.store.createAccount("B").id,
+    other = f.store.createAccount("private").id,
+    p = f.access.identify(f.access.issue(a, ["read"], 1, "Test", [a, b]).token),
     first = "15550000002@s.whatsapp.net",
     last = "15550000003@s.whatsapp.net";
   for (const [source, id, chat] of [
     [a, "z", last],
     [b, "other", last],
     [a, "a", first],
+    [other, "private", first],
   ])
     f.sessions.ingest(source, {
       ...message(id, chat),
@@ -760,15 +763,23 @@ test("single-source search pages tied chats and media without mixing accounts", 
     });
   f.sessions.ingest(a, message("skip", first));
   const read = async (args) => {
-    const r = await f.tools.execute("essoria_search", args, f.access.owner());
+    const r = await f.tools.execute("essoria_search", args, p);
     assert.ok(!r.isError, r.content[0].text);
     return JSON.parse(r.content[0].text);
   };
   const images = { target: "messages", media: "image" };
+  const both = { ...images, limit: 2, fromMe: false };
+  const start = await read(both);
   assert.deepEqual(
-    (await read(images)).items.map((m) => m.id),
-    ["a", "other", "z"],
+    start.items.map((m) => m.id),
+    ["a", "other"],
   );
+  const tail = await read({ ...both, cursor: start.nextCursor });
+  assert.deepEqual(
+    tail.items.map((m) => m.id),
+    ["z"],
+  );
+  assert.equal(tail.nextCursor, undefined);
   for (const [filter, key, expected] of [
     [images, "id", ["a", "z"]],
     [{ target: "chats" }, "chat", [first, last]],
