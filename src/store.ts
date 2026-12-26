@@ -94,7 +94,6 @@ export class Store {
       CREATE TABLE IF NOT EXISTS chats(account TEXT,jid TEXT,name TEXT,kind TEXT,ts INTEGER DEFAULT 0,unread INTEGER DEFAULT 0,PRIMARY KEY(account,jid));
       CREATE INDEX IF NOT EXISTS chat_page ON chats(account,ts DESC,jid);
       CREATE TABLE IF NOT EXISTS contacts(account TEXT,jid TEXT,name TEXT,phone TEXT,lid TEXT,PRIMARY KEY(account,jid));
-      CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid);
       CREATE INDEX IF NOT EXISTS contacts_lid ON contacts(account,lid);
       CREATE INDEX IF NOT EXISTS contacts_phone ON contacts(account,phone);
       CREATE INDEX IF NOT EXISTS alias_by_contact ON aliases(account,canonical);
@@ -114,6 +113,18 @@ export class Store {
           ),
         ),
     );
+    try {
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid)",
+      );
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error; // SQLITE_FULL
+      console.warn(
+        "Essoria: insufficient space for contact index, retrying on next open",
+      );
+    }
     this.fullText = !!this.db
       .prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') enabled")
       .get()?.enabled;
