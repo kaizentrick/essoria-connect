@@ -96,7 +96,7 @@ function publicPages(state: Availability) {
       title: "Cómo usar WhatsApp con tu agente de IA",
       updated: "2026-12-26",
       description:
-        "Prueba ejemplos de WhatsApp con ChatGPT, Claude y Codex. Descubre cómo conectar tu agente con Essoria por MCP y elegir sus permisos.",
+        "Descubre cómo un agente de IA puede consultar fotos de WhatsApp, resumir notas de voz y preparar respuestas. Conoce los permisos de Essoria por MCP.",
       body: product(state),
     },
     "/integraciones": {
@@ -328,9 +328,9 @@ function shell(
     ${
       app
         ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.5"><script src="/assets/workspace.js?v=4.6" type="module"></script>'
-        : '<link rel="stylesheet" href="/assets/home.css?v=4.6"><script src="/assets/home.js?v=4.1" defer></script>'
+        : '<link rel="stylesheet" href="/assets/home.css?v=4.7"><script src="/assets/home.js?v=4.2" defer></script>'
     }
-    ${path === "/producto" ? '<link rel="stylesheet" href="/assets/product.css?v=1.0">' : ""}
+    ${path === "/producto" ? '<link rel="stylesheet" href="/assets/product.css?v=1.1">' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.0">' : ""}
     ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso", "/acceso-meta"].includes(path) ? '<script src="/assets/essoria.js?v=3.3" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
@@ -399,10 +399,11 @@ export function siteRouter(
 ) {
   const pages = publicPages(state);
   const router = express.Router();
-  router.use((_req, res, next) => {
+  router.use((req, res, next) => {
     res.set(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; frame-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" +
+        (/^\/producto\/?$/i.test(req.path) ? "; media-src 'self'" : ""),
     );
     next();
   });

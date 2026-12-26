@@ -23,8 +23,6 @@ const symbols = {
   up: '<path d="M5 19 19 5M6 5h13v13"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
-  play: '<path d="M6.5 4.8a1 1 0 0 1 1.5-.9l12 7.2a1 1 0 0 1 0 1.8L8 20.1a1 1 0 0 1-1.5-.9Z" fill="currentColor" stroke="none"/>',
-  pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
   lock: '<rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2"/>',
   menu: '<path d="M3 8h18M3 16h18"/>',
@@ -46,8 +44,6 @@ export const logo = (theme = "light") =>
   `<img class="brand" alt="Essoria" width="473" height="100" src="${brand}/essoria-${theme}.svg">`;
 export const startLink = (state: Availability, extra = "") =>
   `<a class="button primary ${extra}" href="${state.signupOpen ? "/registro" : "/solicitar-acceso"}">${state.signupOpen ? "Empezar gratis" : "Solicitar acceso"}${icon("next")}</a>`;
-
-export const motionToggle = `<button type="button" class="motion-toggle" aria-label="Pausar animación" hidden>${icon("pause")}${icon("play")}</button>`;
 
 const links = [
   ["/producto", "Producto", "stack"],
@@ -297,11 +293,10 @@ export function home(state: Availability) {
         <a class="pill" href="/integraciones"><img width="17" height="17" src="/assets/platforms/marks/mcp.svg" alt="">Compatible con MCP ${icon("right")}</a>
         <h1 id="headline">Conecta tu IA<br>con <span>WhatsApp.</span></h1>
         <p>Resume conversaciones, encuentra pendientes y responde mensajes desde el agente de IA que ya usas.</p>
-        <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">${icon("play")} Ver demo</a></div>
+        <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
         ${state.signupOpen ? '<small class="trial">7 días de prueba · Sin tarjeta de crédito</small>' : ""}
       </div>
       ${art}
-      ${motionToggle}
     </div>
   </section>
   ${clients}${demo}${guide}
