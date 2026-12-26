@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
 import { initialize, loadConfig } from "../dist/config.js";
-import { fakeDriver } from "./helpers.mjs";
+import { fakeDriver, fixture } from "./helpers.mjs";
+import { AgentEvents } from "../dist/events.js";
 import { topic } from "../public/product.js";
 export async function portalFixture(t, { signupOpen = true, ...limits } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
@@ -1166,6 +1167,35 @@ test("completed reconnection replaces earlier grants within the company, includi
   );
   assert.equal(f.service.access.resolve(narrow), null);
   assert(f.service.access.resolve(y));
+});
+
+test("event expiry and revocation discard only the affected queued deliveries", async (t) => {
+  const { store, access } = fixture(t);
+  const events = new AgentEvents(store);
+  const queue = (name, expires) => {
+    const account = store.createAccount(name).id;
+    const owner = access.issue(account, ["read"]).id;
+    store.db
+      .prepare(
+        "INSERT INTO agent_subscriptions(id,owner,account,expires) VALUES(?,?,?,?)",
+      )
+      .run(name, owner, account, expires);
+    store.db
+      .prepare("INSERT INTO agent_deliveries VALUES(?,?,?,?,?,?,1)")
+      .run(name, name, "chat", "message", 1, Date.now() + 60000);
+    return owner;
+  };
+  queue("expired", 1);
+  const live = queue("active", Date.now() + 60000);
+  const pending = () =>
+    store.db
+      .prepare("SELECT sub FROM agent_deliveries")
+      .all()
+      .map((r) => r.sub);
+  await events.drain();
+  assert.deepEqual(pending(), ["active"]);
+  access.revoke(live);
+  assert.deepEqual(pending(), []);
 });
 
 test("MCP events verify callbacks, preserve filters and ownership, sign delivery and stop on revoke", async (t) => {

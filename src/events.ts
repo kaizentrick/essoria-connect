@@ -108,6 +108,11 @@ export class AgentEvents {
   private timer?: NodeJS.Timeout;
   private verifying = new Set<string>();
   private nextSweep = 0;
+  private readonly activeSubscriptions;
+  private readonly currentAccount;
+  private readonly queueDelivery;
+  private readonly markAccepted;
+  private readonly removeDelivery;
   constructor(
     private store: Store,
     private post = postWebhook,
@@ -118,8 +123,24 @@ export class AgentEvents {
     CREATE INDEX IF NOT EXISTS subs_owner ON agent_subscriptions(owner);
     CREATE TABLE IF NOT EXISTS agent_deliveries(id TEXT PRIMARY KEY,sub TEXT NOT NULL REFERENCES agent_subscriptions(id) ON DELETE CASCADE,chat TEXT NOT NULL,message TEXT NOT NULL,occurred INTEGER NOT NULL,due INTEGER NOT NULL,attempt INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS deliveries_due ON agent_deliveries(due);
+    CREATE INDEX IF NOT EXISTS deliveries_sub ON agent_deliveries(sub);
     CREATE TRIGGER IF NOT EXISTS event_grant_removed AFTER DELETE ON slots WHEN OLD.kind='access-key' BEGIN DELETE FROM agent_subscriptions WHERE owner=OLD.id; END;
     CREATE TRIGGER IF NOT EXISTS event_subscription_removed AFTER DELETE ON agent_subscriptions BEGIN DELETE FROM slots WHERE kind='agent-callback' AND account=OLD.account AND id=OLD.id; END;`);
+    this.activeSubscriptions = store.db.prepare(
+      "SELECT * FROM agent_subscriptions WHERE account=? AND expires>?",
+    );
+    this.currentAccount = store.db.prepare(
+      "SELECT 1 FROM accounts WHERE id=? AND epoch=?",
+    );
+    this.queueDelivery = store.db.prepare(
+      "INSERT INTO agent_deliveries(id,sub,chat,message,occurred,due) VALUES(?,?,?,?,?,?)",
+    );
+    this.markAccepted = store.db.prepare(
+      "UPDATE agent_subscriptions SET accepted=? WHERE id=?",
+    );
+    this.removeDelivery = store.db.prepare(
+      "DELETE FROM agent_deliveries WHERE id=?",
+    );
   }
   supports(p: Principal) {
     return (
@@ -136,9 +157,7 @@ export class AgentEvents {
     return (
       numbers.some((a: { id: string }) => a.id === account) &&
       numbers.every((a: { id: string; epoch: number }) =>
-        this.store.db
-          .prepare("SELECT 1 FROM accounts WHERE id=? AND epoch=?")
-          .get(a.id, a.epoch),
+        this.currentAccount.get(a.id, a.epoch),
       )
     );
   }
@@ -290,11 +309,10 @@ export class AgentEvents {
     return { count, lastAccepted };
   }
   enqueue(account: string, m: StoredMessage, newChat: boolean) {
-    for (const row of this.store.db
-      .prepare(
-        "SELECT * FROM agent_subscriptions WHERE account=? AND expires>?",
-      )
-      .all(account, Date.now()) as Sub[]) {
+    for (const row of this.activeSubscriptions.all(
+      account,
+      Date.now(),
+    ) as Sub[]) {
       const c = this.store.get<Config>("agent-callback", account, row.id);
       if (!c || !this.allowed(row.owner, account) || (c.newChat && !newChat))
         continue;
@@ -310,18 +328,14 @@ export class AgentEvents {
         )
           continue;
       }
-      this.store.db
-        .prepare(
-          "INSERT INTO agent_deliveries(id,sub,chat,message,occurred,due) VALUES(?,?,?,?,?,?)",
-        )
-        .run(
-          randomUUID(),
-          row.id,
-          m.chatId,
-          m.id,
-          m.timestamp ? m.timestamp * 1000 : Date.now(),
-          Date.now(),
-        );
+      this.queueDelivery.run(
+        randomUUID(),
+        row.id,
+        m.chatId,
+        m.id,
+        m.timestamp ? m.timestamp * 1000 : Date.now(),
+        Date.now(),
+      );
     }
   }
   async drain() {
@@ -356,10 +370,7 @@ export class AgentEvents {
         status = (await this.post(c.url, body, signed(body, id, sub, c)))
           .status;
       } catch {}
-      if (status >= 200 && status < 300)
-        this.store.db
-          .prepare("UPDATE agent_subscriptions SET accepted=? WHERE id=?")
-          .run(Date.now(), sub);
+      if (status >= 200 && status < 300) this.markAccepted.run(Date.now(), sub);
       else if (status !== 410 && status !== 413 && Number(d.attempt) < 5) {
         this.store.db
           .prepare(
@@ -368,7 +379,7 @@ export class AgentEvents {
           .run(Date.now() + 2000 * 2 ** Number(d.attempt), id);
         continue;
       }
-      this.store.db.prepare("DELETE FROM agent_deliveries WHERE id=?").run(id);
+      this.removeDelivery.run(id);
     }
   }
   start() {
