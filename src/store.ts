@@ -101,6 +101,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_page ON messages(account,ts DESC,id DESC);
       CREATE INDEX IF NOT EXISTS message_chat ON messages(account,chat,ts DESC,id DESC);
       CREATE TABLE IF NOT EXISTS receipts(account TEXT,id TEXT,chat TEXT,participant TEXT NOT NULL DEFAULT '',status TEXT,updated INTEGER,PRIMARY KEY(account,id,chat,participant));
+      CREATE INDEX IF NOT EXISTS receipt_chat ON receipts(account,chat);
       CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY CHECK(id=1),owner TEXT,expires INTEGER,fence INTEGER);`);
     this.db.function(
       "essoria_match",

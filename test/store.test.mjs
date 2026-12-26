@@ -71,7 +71,14 @@ test("PN/LID aliases merge late history without changing original message identi
     lid = "opaque@lid";
   f.sessions.ingest(a.id, message("same-id", pn));
   f.sessions.ingest(b.id, message("same-id", pn, false, "Other account"));
+  const key = { id: "same-id", remoteJid: pn, fromMe: true };
+  f.store.receipt(a.id, key, "READ");
+  f.store.receipt(b.id, key, "DELIVERY_ACK");
   f.store.alias(a.id, pn, lid);
+  const receipts = (id) =>
+    f.store.receipts(id, key.id).map((r) => [r.chat, r.status]);
+  assert.deepEqual(receipts(a.id), [[lid, "READ"]]);
+  assert.deepEqual(receipts(b.id), [[pn, "DELIVERY_ACK"]]);
   f.sessions.ingest(a.id, {
     ...message("same-id", pn),
     key: { id: "same-id", remoteJid: pn, remoteJidAlt: lid, fromMe: false },
