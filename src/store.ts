@@ -103,8 +103,19 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_page ON messages(account,ts DESC,id DESC);
       CREATE INDEX IF NOT EXISTS message_chat ON messages(account,chat,ts DESC,id DESC);
       CREATE TABLE IF NOT EXISTS receipts(account TEXT,id TEXT,chat TEXT,participant TEXT NOT NULL DEFAULT '',status TEXT,updated INTEGER,PRIMARY KEY(account,id,chat,participant));
-      CREATE INDEX IF NOT EXISTS receipt_chat ON receipts(account,chat) WHERE ${phoneReceipt};
       CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY CHECK(id=1),owner TEXT,expires INTEGER,fence INTEGER);`);
+    try {
+      this.db.exec(
+        `CREATE INDEX IF NOT EXISTS receipt_chat ON receipts(account,chat) WHERE ${phoneReceipt}`,
+      );
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error; // SQLITE_FULL
+      console.warn(
+        "Essoria: insufficient space for receipt index, retrying on next open",
+      );
+    }
     this.db.function(
       "essoria_match",
       { deterministic: true, varargs: true },
