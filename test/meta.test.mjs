@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { MetaInbox } from "../dist/meta-inbox.js";
+import { fixture as local } from "./helpers.mjs";
 import {
   fixture,
   email,
@@ -29,6 +30,35 @@ test("inbox cleanup removes only expired slots under its retention policy", asyn
     rows.map((r) => r.id),
     ["live", "other", "permanent"],
   );
+});
+
+test("a full database still purges expired slots and retries indexing on reopen", (t) => {
+  const { store } = local(t);
+  const { db } = store;
+  db.exec("CREATE TABLE customers(id TEXT PRIMARY KEY)");
+  new MetaInbox(store);
+  db.exec("DROP INDEX slot_expiry; VACUUM");
+  store.put("meta-body", "r", "old", {}, 1);
+  store.put("meta-body", "r", "live", {}, Date.now() + 60000);
+  const pages = db.prepare("PRAGMA page_count").get().page_count;
+  db.exec(`PRAGMA max_page_count=${pages}`);
+  const warning = t.mock.method(console, "warn", () => {});
+  const index = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='index' AND name='slot_expiry'",
+  );
+  new MetaInbox(store);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.ok(!index.get());
+  const rows = db.prepare("SELECT id FROM slots WHERE kind='meta-body'").all();
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ["live"],
+  );
+  store.transaction(() => new MetaInbox(store));
+  assert.equal(warning.mock.callCount(), 1);
+  db.exec(`PRAGMA max_page_count=${pages + 10}`);
+  new MetaInbox(store);
+  assert.ok(index.get());
 });
 
 test("WhatsApp registration identifies its private route and rejects expired sessions before contacting Meta", async (t) => {
