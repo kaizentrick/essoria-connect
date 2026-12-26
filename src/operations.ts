@@ -88,6 +88,15 @@ export const toolName = z.enum([
   "meta_media_reply",
 ]);
 const count = z.int().min(0).max(10000000);
+export const guidePath = z.enum([
+  "/guias",
+  "/guias/whatsapp-chatgpt",
+  "/guias/whatsapp-claude",
+  "/guias/whatsapp-codex",
+  "/guias/buscar-mensajes-whatsapp",
+  "/guias/dos-numeros-whatsapp",
+  "/guias/whatsapp-qr-o-api",
+]);
 export const operation = z.strictObject({
   event: z.enum([
     "service",
@@ -104,6 +113,8 @@ export const operation = z.strictObject({
     "search",
     "agent",
     "account",
+    "support",
+    "guide",
     "inbox",
     "receipt",
     "billing",
@@ -150,6 +161,20 @@ export const operation = z.strictObject({
     "configured",
   ]),
   channel: channel.optional(),
+  guide: guidePath.optional(),
+  discovery: z
+    .enum([
+      "chatgpt",
+      "claude",
+      "gemini",
+      "perplexity",
+      "copilot",
+      "search",
+      "internal",
+      "other",
+      "unknown",
+    ])
+    .optional(),
   reason: eventReason.optional(),
   source: z
     .enum([

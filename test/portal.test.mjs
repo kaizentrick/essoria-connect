@@ -706,6 +706,15 @@ test("guides respect installations with closed registration", async (t) => {
   );
 });
 
+test("privacy covers support, renewal consent and separate encrypted recovery", async (t) => {
+  const f = await portalFixture(t);
+  const html = await (await f.get("/privacidad")).text();
+  assert.match(html, /Solo el operador puede consultar la bandeja/);
+  assert.match(html, /versión del consentimiento/);
+  assert.match(html, /copias cifradas en un depósito privado de Cloudflare R2/);
+  assert.match(html, /hasta 30 días/);
+});
+
 test("security and privacy pages explain opt-in Meta access and separate reply permission", async (t) => {
   const f = await portalFixture(t);
   for (const path of ["/seguridad", "/privacidad"]) {

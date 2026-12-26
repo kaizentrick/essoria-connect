@@ -701,8 +701,9 @@ function billingBlock() {
       </div>
       <div class="billing-total"><span>${change ? "Nueva mensualidad" : "Total mensual"}</span><output id="monthly-total" for="instance-quantity" aria-live="polite"></output></div>
       <p class="plan-info" id="price-hint">${formatPrice(1)} por la primera y ${formatCents(b.extraPrice)} por cada adicional. Hasta cinco conexiones de agente por empresa.</p>
-      <p class="plan-info">${buying ? "El cobro y la renovación mensual empiezan al confirmar en Stripe." + (trial ? " Al pagar se termina tu prueba." : "") : "Stripe mostrará el ajuste proporcional antes de que confirmes. Para reducir la cantidad, retira primero los números que ya no uses."} <a href="/precios" target="_blank" rel="noopener">Precios y límites</a></p>
-      <button id="checkout" type="submit">${buying ? "Continuar a Stripe" : "Revisar cambio en Stripe"} ${icon("next")}</button>
+      <p class="plan-info">${buying ? "El primer cobro se hará al confirmar en Stripe." + (trial ? " Al pagar se termina tu prueba." : "") : "Stripe mostrará el ajuste proporcional antes de que confirmes." + (b.paidUntil ? " Tu próxima renovación será el " + end(b.paidUntil) + "." : "") + " Para reducir la cantidad, retira primero los números que ya no uses."} <a href="/precios" target="_blank" rel="noopener">Precios y límites</a></p>
+      <label class="plan-info" id="renewal-label"><input type="checkbox" id="renewal-consent" required autocomplete="off"> <span>Acepto la renovación automática por <strong id="renewal-amount"></strong> al mes. Puedo cancelarla en Mi cuenta.</span></label>
+      <button id="checkout" type="submit" disabled>${buying ? "Continuar a Stripe" : "Revisar cambio en Stripe"} ${icon("next")}</button>
     </form>`
         : ""
     }
@@ -727,13 +728,19 @@ function formatCents(cents) {
     })
   );
 }
+function monthlyCents(quantity) {
+  return me.billing.price + (quantity - 1) * me.billing.extraPrice;
+}
 function formatPrice(quantity) {
-  return formatCents(me.billing.price + (quantity - 1) * me.billing.extraPrice);
+  return formatCents(monthlyCents(quantity));
 }
 function bindBilling() {
   const form = byId("billing-form"),
     qty = byId("instance-quantity");
   if (form) {
+    const consent = byId("renewal-consent"),
+      checkout = byId("checkout");
+    let quotedQuantity;
     const update = () => {
       const q = qty.valueAsNumber,
         valid = Number.isInteger(q) && qty.validity.valid;
@@ -744,8 +751,13 @@ function bindBilling() {
             ? "Solo queda una instancia para tu cuenta"
             : "Puedes contratar hasta " + qty.max + " instancias en total"
           : "Elige una cantidad válida";
-      byId("checkout").disabled =
+      consent.checked = false;
+      consent.disabled =
         !valid || (me.billing.paid && q === me.billing.quantity);
+      quotedQuantity = consent.disabled ? null : q;
+      byId("renewal-label").hidden = consent.disabled;
+      byId("renewal-amount").textContent = valid ? formatPrice(q) : "";
+      checkout.disabled = true;
       for (const el of form.querySelectorAll("button[data-step]"))
         el.disabled =
           valid &&
@@ -761,12 +773,30 @@ function bindBilling() {
         update();
       };
     qty.oninput = update;
+    qty.onchange = () => {
+      // A blur can fire between pointerdown and click on the consent label.
+      if (qty.valueAsNumber !== quotedQuantity) update();
+    };
+    consent.onchange = () => {
+      checkout.disabled = consent.disabled || !consent.checked;
+    };
     form.onsubmit = (e) => {
       e.preventDefault();
-      if (byId("checkout").disabled || !qty.reportValidity()) return;
+      if (checkout.disabled || !form.reportValidity()) return;
+      if (qty.valueAsNumber !== quotedQuantity) return update();
+      const b = me.billing;
       goBilling(
-        me.billing.subscribed ? "/api/app/billing/portal" : "/api/app/checkout",
-        { quantity: qty.valueAsNumber },
+        b.subscribed ? "/api/app/billing/portal" : "/api/app/checkout",
+        {
+          quantity: quotedQuantity,
+          renewal: {
+            accepted: consent.checked,
+            version: b.renewalVersion,
+            currency: b.currency,
+            monthlyCents: monthlyCents(quotedQuantity),
+            next: b.subscribed ? b.paidUntil : null,
+          },
+        },
       );
     };
     update();

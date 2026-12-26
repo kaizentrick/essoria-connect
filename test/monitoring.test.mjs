@@ -219,6 +219,52 @@ test("monitoring is optional and will not accept a third-party ingest host", asy
   assert.equal(monitoring(dir, {}).enabled, false);
 });
 
+test("guide discovery counts navigations without retaining URLs or visitor data", async (t) => {
+  const ops = [];
+  const { service } = await fixture(
+    t,
+    new Diagnostics([
+      {
+        write() {},
+        close: async () => {},
+        operation: (r) => ops.push(r.activity),
+      },
+    ]),
+  );
+  const path = "/guias/whatsapp-chatgpt";
+  const visit = async (url, referer, extra = {}) => {
+    const response = await fetch(service.address() + url, {
+      headers: { referer, "sec-fetch-dest": "document", ...extra },
+    });
+    await response.body?.cancel();
+  };
+  await visit(path + "?utm_source=SENTINEL", "https://chatgpt.com/c/SENTINEL");
+  await visit("/solicitar-acceso", origin + path + "?private=SENTINEL");
+  await visit("/registro", "https://example.test" + path);
+  await visit(path, "https://chatgpt.com.other.example/SENTINEL");
+  await visit(path, "https://search.example", { "sec-purpose": "prefetch" });
+  await visit("/guias/SENTINEL", origin);
+  await visit(path + "?utm_source=chatgpt.com", "");
+  await visit(path + "?utm_source=chatgpt.com&utm_source=SENTINEL", "");
+  await visit(path, "https://www.google.com.mx/search?q=SENTINEL");
+  const visits = ops.filter((o) => o.event === "guide");
+  assert.deepEqual(
+    visits.map((o) => [o.guide, o.discovery, o.outcome]),
+    [
+      [path, "chatgpt", "ok"],
+      [path, "internal", "requested"],
+      [path, "other", "ok"],
+      [path, "chatgpt", "ok"],
+      [path, "unknown", "ok"],
+      [path, "search", "ok"],
+    ],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(visits),
+    /SENTINEL|example|https:|utm_source|private/,
+  );
+});
+
 test("same-origin reporting accepts only locations in our own static files, deduplicates and rate limits", async (t) => {
   const out = [];
   const d = new Diagnostics([
@@ -337,6 +383,17 @@ test("both SDKs send the same incident without message, IP, request, customer, c
     bytes: 156,
   });
   d.track({ event: "media", outcome: "received", text: "SENTINEL" });
+  d.track({
+    event: "support",
+    target: "dashboard",
+    outcome: "accepted",
+    source: "mail",
+  });
+  d.track({
+    event: "support",
+    outcome: "created",
+    email: "SENTINEL@example.test",
+  });
   d.track({ event: "tool", outcome: "ok", tool: "SENTINEL" });
   d.track({ event: "connection", outcome: "interrupted", reason: "SENTINEL" });
   d.failure("oauth", "TypeError", e);
@@ -353,8 +410,9 @@ test("both SDKs send the same incident without message, IP, request, customer, c
   assert.deepEqual(events.map((e) => e.event).sort(), [
     "essoria_media",
     "essoria_service",
+    "essoria_support",
   ]);
-  assert.equal(logs.length, 4);
+  assert.equal(logs.length, 5);
   for (const e of [...events, ...posthog]) {
     assert.ok(
       logs.some((l) =>

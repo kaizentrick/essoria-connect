@@ -1,5 +1,60 @@
 import { icon, startLink, type Availability } from "./home.js";
 import { amountLabel, money, plan } from "./plan.js";
+import { guidePath, type Track } from "./operations.js";
+import type { Request } from "express";
+
+function discovery(req: Request, ref: URL | null, internal: boolean) {
+  if (internal) return "internal";
+  if (!ref) {
+    const tag = req.query.utm_source;
+    return tag === "chatgpt.com" || tag === "openai" ? "chatgpt" : "unknown";
+  }
+  switch (ref.hostname.replace(/^www\./, "")) {
+    case "chatgpt.com":
+    case "chat.openai.com":
+      return "chatgpt";
+    case "claude.ai":
+      return "claude";
+    case "gemini.google.com":
+      return "gemini";
+    case "perplexity.ai":
+      return "perplexity";
+    case "copilot.microsoft.com":
+      return "copilot";
+    case "google.com":
+    case "google.com.mx":
+    case "bing.com":
+    case "duckduckgo.com":
+      return "search";
+    default:
+      return "other";
+  }
+}
+
+// Count only document navigations. Never forward a visitor's referrer, URL or query.
+export function guideNavigation(req: Request, origin: string, track: Track) {
+  if (
+    req.method !== "GET" ||
+    req.get("sec-fetch-dest") !== "document" ||
+    req.get("sec-purpose")?.includes("prefetch") ||
+    req.get("purpose") === "prefetch"
+  )
+    return;
+  const ref = URL.parse(req.get("referer") ?? "");
+  const internal = ref?.origin === origin;
+  const signup = req.path === "/registro" || req.path === "/solicitar-acceso";
+  const guide = guidePath.safeParse(
+    signup ? (internal ? ref?.pathname : "") : req.path,
+  );
+  if (!guide.success) return;
+  track({
+    event: "guide",
+    source: "web",
+    guide: guide.data,
+    discovery: discovery(req, ref, internal),
+    outcome: signup ? "requested" : "ok",
+  });
+}
 
 const copy = (value: string, label: string) =>
   `<div class="guide-example"><p class="guide-value">${value}</p><button type="button" class="button secondary compact" data-guide-copy aria-live="polite">Copiar ${label}</button></div>`;

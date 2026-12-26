@@ -1787,6 +1787,16 @@ dialog .app-form {
 .billing-overview > .plan-info {
   margin-top: 12px;
 }
+#renewal-label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+  cursor: pointer;
+}
+#renewal-label input {
+  margin-top: 2px;
+}
 .billing-form {
   display: grid;
   justify-items: start;

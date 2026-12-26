@@ -1,11 +1,32 @@
 import test from "node:test";
+import { once } from "node:events";
+import express from "express";
 import assert from "node:assert/strict";
 import Stripe from "stripe";
 import { Portal } from "../dist/portal.js";
 import { plan, maxQuantity, monthlyTotal } from "../dist/plan.js";
 import { Billing } from "../dist/billing.js";
+import { hash } from "../dist/store.js";
 import { fixture } from "./helpers.mjs";
 // All identifiers, keys and provider responses below are synthetic fixtures. No network or charge occurs.
+function approval(quantity = 1, next = null) {
+  return {
+    accepted: true,
+    version: "2026-12-26",
+    currency: plan.currency,
+    monthlyCents: monthlyTotal(quantity),
+    next,
+  };
+}
+function changeQuantity(f, quantity) {
+  const user = f.user();
+  return f.billing.customerPortal(
+    user,
+    quantity,
+    false,
+    approval(quantity, user.paid_until),
+  );
+}
 function billingFixture(t, maxNumbers = 0) {
   const f = fixture(t),
     options = {
@@ -323,22 +344,36 @@ test("merchant identity and price are checked; retries use identical checkout pa
     }
     return session;
   };
-  await assert.rejects(f.billing.checkout(f.user()), /connection lost/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /connection lost/,
+  );
+  assert.equal(
+    f.store.db.prepare("SELECT * FROM billing_consents").all().length,
+    0,
+  );
   const [a, b] = await Promise.all([
-    f.billing.checkout(f.user()),
-    f.billing.checkout(f.user()),
+    f.billing.checkout(f.user(), 1, approval()),
+    f.billing.checkout(f.user(), 1, approval()),
   ]);
   assert.equal(a, b);
   const [one, two] = f.calls.filter((c) => c.body);
   assert.deepEqual(one, two);
   assert.equal(f.sessions.size, 1);
+  assert.equal(
+    f.store.db.prepare("SELECT * FROM billing_consents").all().length,
+    1,
+  );
   assert(!("payment_method_types" in one.body));
   assert.match(one.body.integration_identifier, /^essoria-subscribe-[a-z]{8}$/);
   f.client.rawRequest = async () => ({
     id: "acct_other",
     business_profile: { url: "https://cenlo.example" },
   });
-  await assert.rejects(f.billing.checkout(f.user()), /marca Essoria/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /marca Essoria/,
+  );
 });
 
 test("paid QR uses per-number pacing across restarts and never draws on the shared official allowance", async (t) => {
@@ -425,7 +460,10 @@ test("closing new sales still allows existing clients to cancel or manage; cance
   await f.billing.cancelForDeletion(f.user());
   assert.equal(cancelled, 1);
   f.billing.finishDeletion(f.user().id);
-  await assert.rejects(f.billing.checkout(f.user()), /no están habilitados/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /no están habilitados/,
+  );
 });
 
 test("concurrent webhook reconciliation cannot write a stale active state after cancellation", async (t) => {
@@ -461,6 +499,116 @@ test("concurrent webhook reconciliation cannot write a stale active state after 
   assert.equal(f.portal.entitled(f.user()), false);
 });
 
+test("account requires an explicit current monthly renewal quote for checkout and changes only", async (t) => {
+  const f = billingFixture(t);
+  f.portal.billing = f.billing; // Exercise the real routes against the synthetic provider.
+  let cookie;
+  f.portal.newSession("u_test", {
+    cookie: (name, value) => {
+      cookie = name + "=" + value;
+    },
+  });
+  const server = express().use(f.portal.router).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = "http://127.0.0.1:" + server.address().port + "/api/app/";
+  const post = (path, body) =>
+    fetch(base + path, {
+      method: "POST",
+      headers: {
+        Cookie: cookie,
+        Origin: f.config.publicUrl,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const receipts = () =>
+    f.store.db.prepare("SELECT * FROM billing_consents ORDER BY rowid").all();
+  f.store.db.exec("UPDATE customers SET stripe_subscription=NULL");
+  const me = await (
+    await fetch(base + "me", { headers: { Cookie: cookie } })
+  ).json();
+  const renewal = approval(2);
+  assert.equal(me.billing.renewalVersion, renewal.version);
+  const started = Date.now();
+  for (const invalid of [
+    undefined,
+    { ...renewal, accepted: false },
+    { ...renewal, accepted: "true" },
+    { ...renewal, version: "outdated" },
+    { ...renewal, currency: "mxn" },
+    approval(1),
+  ]) {
+    const response = await post("checkout", { quantity: 2, renewal: invalid });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /renovación mensual/);
+  }
+  assert.equal(f.sessions.size, 0);
+  assert.equal(receipts().length, 0);
+  const response = await post("checkout", { quantity: 2, renewal });
+  assert.equal(response.status, 200);
+  const { url } = await response.json();
+  assert.equal(
+    (await (await post("checkout", { quantity: 2, renewal })).json()).url,
+    url,
+  );
+  assert.equal(f.sessions.size, 1);
+  assert.equal(f.user().billing_state, "beta");
+  const [receipt] = receipts();
+  assert.equal(receipts().length, 1);
+  assert(receipt.accepted >= started && receipt.accepted <= Date.now());
+  assert.deepEqual(
+    { ...receipt },
+    {
+      user_id: "u_test",
+      session_hash: hash("cs_test_0"),
+      accepted: receipt.accepted,
+      version: renewal.version,
+      quantity: 2,
+      monthly_cents: 1750,
+      currency: "usd",
+      renews: null,
+    },
+  );
+
+  f.store.db.exec("UPDATE customers SET stripe_subscription='sub_current'");
+  await f.billing.process(f.event("evt_current", "invoice.paid"));
+  let calls = 0;
+  f.client.billingPortal = {
+    sessions: {
+      create: async () => ({
+        id: "bps_test_" + ++calls,
+        url: "https://billing.stripe.com/synthetic",
+      }),
+    },
+  };
+  const next = f.user().paid_until;
+  const change = (renewal) => post("billing/portal", { quantity: 2, renewal });
+  for (const invalid of [
+    undefined,
+    renewal,
+    approval(1, next),
+    approval(2, next + 1),
+  ])
+    assert.equal((await change(invalid)).status, 400);
+  assert.equal(calls, 0);
+  const item = f.subs.get("sub_current").items.data[0];
+  item.current_period_end++;
+  assert.equal((await change(approval(2, next))).status, 400);
+  item.current_period_end--;
+  assert.equal(calls, 0);
+  assert.equal((await change(approval(2, next))).status, 200);
+  assert.equal(f.user().billing_quantity, 1);
+  assert.equal((await post("billing/portal", {})).status, 200);
+  assert.equal((await post("billing/portal", { cancel: true })).status, 200);
+  assert.equal(calls, 3);
+  assert.equal(receipts().length, 2);
+  assert.equal(receipts()[1].renews, next);
+  assert.equal(receipts()[1].session_hash, hash("bps_test_1"));
+  f.store.db.exec("DELETE FROM customers WHERE id='u_test'");
+  assert.equal(receipts().length, 0);
+});
+
 test("one graduated subscription quotes the exact number of QR slots and survives checkout retries and restarts", async (t) => {
   const f = billingFixture(t);
   f.store.db.exec("UPDATE customers SET stripe_subscription=NULL");
@@ -475,7 +623,7 @@ test("one graduated subscription quotes the exact number of QR slots and survive
     [5, 4000],
     [10, 7750],
   ]) {
-    const url = await service.checkout(f.user(), qty);
+    const url = await service.checkout(f.user(), qty, approval(qty));
     const { body } = f.calls.filter((x) => x.body).at(-1);
     assert.deepEqual(body.line_items, [
       { price: f.options.stripePrice, quantity: qty },
@@ -488,13 +636,16 @@ test("one graduated subscription quotes the exact number of QR slots and survive
     assert.equal(open[0].amount_total, total);
     assert.equal(open[0].url, url);
     service = new Billing(f.portal, f.options, f.client);
-    assert.equal(await service.checkout(f.user(), qty), url);
+    assert.equal(await service.checkout(f.user(), qty, approval(qty)), url);
   }
   assert.equal(f.sessions.size, 5);
   f.client.subscriptions.list = async () => ({
     data: [f.subs.get("sub_current")],
   });
-  await assert.rejects(service.checkout(f.user(), 5), /existe una suscripción/);
+  await assert.rejects(
+    service.checkout(f.user(), 5, approval(5)),
+    /existe una suscripción/,
+  );
   assert.equal(f.user().billing_state, "active");
   assert.equal(f.sessions.size, 5);
 });
@@ -505,10 +656,16 @@ test("Checkout fails closed on altered amount, currency, automatic tax, catalog,
   const price = await f.client.prices.retrieve();
   f.client.prices.retrieve = async () => price;
   price.tax_behavior = "exclusive";
-  await assert.rejects(f.billing.checkout(f.user()), /precio configurado/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /precio configurado/,
+  );
   price.tax_behavior = "unspecified";
   price.tiers[1].unit_amount = 800;
-  await assert.rejects(f.billing.checkout(f.user()), /precio configurado/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /precio configurado/,
+  );
   price.tiers[1].unit_amount = 750;
   const create = f.client.checkout.sessions.create;
   for (const override of [
@@ -519,7 +676,10 @@ test("Checkout fails closed on altered amount, currency, automatic tax, catalog,
   ]) {
     f.client.checkout.sessions.create = async (...args) =>
       Object.assign(await create(...args), override);
-    await assert.rejects(f.billing.checkout(f.user(), 5), /importe de Stripe/);
+    await assert.rejects(
+      f.billing.checkout(f.user(), 5, approval(5)),
+      /importe de Stripe/,
+    );
     assert.ok([...f.sessions.values()].every((x) => x.status === "expired"));
     assert.equal(
       f.store.db.prepare("SELECT COUNT(*) n FROM billing_attempts").get().n,
@@ -528,19 +688,28 @@ test("Checkout fails closed on altered amount, currency, automatic tax, catalog,
   }
   f.client.checkout.sessions.create = create;
   assert.match(
-    await f.billing.checkout(f.user(), 5),
+    await f.billing.checkout(f.user(), 5, approval(5)),
     /^https:\/\/checkout.stripe.com/,
   );
   [...f.sessions.values()].at(-1).amount_total = 4100;
-  await assert.rejects(f.billing.checkout(f.user(), 5), /importe de Stripe/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 5, approval(5)),
+    /importe de Stripe/,
+  );
   f.config.publicUrl = "https://essoria.app";
   assert.equal(f.billing.publicState().enabled, false);
   f.options.stripeKey = ["rk", "live", "synthetic_fixture"].join("_");
   price.livemode = true;
   price.product.metadata = { brand: "other" };
-  await assert.rejects(f.billing.checkout(f.user()), /precio configurado/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /precio configurado/,
+  );
   price.product.metadata.brand = "essoria";
-  await assert.rejects(f.billing.checkout(f.user()), /cobros y depósitos/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /cobros y depósitos/,
+  );
   f.options.stripeChanges = undefined;
   assert.equal(f.billing.publicState().enabled, false);
 });
@@ -597,14 +766,17 @@ test("quantity changes use Stripe confirmation, management cannot silently edit 
     sessions: {
       create: async (data) => {
         created.push(data);
-        return { url: "https://billing.stripe.com/synthetic-fixture" };
+        return {
+          id: "bps_test_" + created.length,
+          url: "https://billing.stripe.com/synthetic-fixture",
+        };
       },
     },
   };
   await f.billing.customerPortal(f.user());
   assert.equal(created[0].configuration, f.options.stripePortal);
   assert.equal(created[0].flow_data, undefined);
-  await f.billing.customerPortal(f.user(), 5);
+  await changeQuantity(f, 5);
   assert.equal(created[1].configuration, f.options.stripeChanges);
   const flow = created[1].flow_data;
   assert.equal(flow.type, "subscription_update_confirm");
@@ -626,9 +798,9 @@ test("quantity changes use Stripe confirmation, management cannot silently edit 
   );
   assert.equal(f.user().cancel_at, 0);
   f.options.commercialReady = true;
-  await assert.rejects(f.billing.customerPortal(f.user(), 2), /Actualiza/);
+  await assert.rejects(changeQuantity(f, 2), /Actualiza/);
   sub.cancel_at_period_end = true;
-  await assert.rejects(f.billing.customerPortal(f.user(), 3), /Actualiza/);
+  await assert.rejects(changeQuantity(f, 3), /Actualiza/);
   await assert.rejects(
     f.billing.customerPortal(f.user(), undefined, true),
     /ya está cancelada/,
@@ -646,14 +818,17 @@ test("quantity changes use Stripe confirmation, management cannot silently edit 
 test("a stale completed Checkout cannot duplicate a subscription or prevent rejoining after it has ended", async (t) => {
   const f = billingFixture(t);
   f.store.db.exec("UPDATE customers SET stripe_subscription=NULL");
-  const url = await f.billing.checkout(f.user());
+  const url = await f.billing.checkout(f.user(), 1, approval());
   const session = [...f.sessions.values()][0];
   session.status = "complete";
   session.subscription = "sub_current";
-  await assert.rejects(f.billing.checkout(f.user()), /Ya recibimos/);
+  await assert.rejects(
+    f.billing.checkout(f.user(), 1, approval()),
+    /Ya recibimos/,
+  );
   assert.equal(f.sessions.size, 1);
   f.subs.get("sub_current").status = "canceled";
-  assert.notEqual(await f.billing.checkout(f.user()), url);
+  assert.notEqual(await f.billing.checkout(f.user(), 1, approval()), url);
   assert.equal(f.sessions.size, 2);
 });
 test("the initial meter migration counts old QR, retired slots and outbound Meta operations exactly once", (t) => {
@@ -718,8 +893,8 @@ test("competing buyers cannot reserve the same last place and signed expiration 
   const second = { id: "other" },
     initial = Date.now();
   const results = await Promise.allSettled([
-    f.billing.checkout(f.user(), 2),
-    f.billing.checkout(second, 2),
+    f.billing.checkout(f.user(), 2, approval(2)),
+    f.billing.checkout(second, 2, approval(2)),
   ]);
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
   assert.match(
@@ -736,7 +911,7 @@ test("competing buyers cannot reserve the same last place and signed expiration 
   const winner = { id: body.client_reference_id },
     loser = winner.id === second.id ? f.user() : second;
   const resumed = new Billing(f.portal, f.options, f.client);
-  await resumed.checkout(winner, 2);
+  await resumed.checkout(winner, 2, approval(2));
   assert.equal(f.sessions.size, 1);
   const session = [...f.sessions.values()][0];
   await resumed.process(
@@ -758,7 +933,7 @@ test("competing buyers cannot reserve the same last place and signed expiration 
       body: Buffer.from(payload),
     });
   assert.equal(f.portal.capacity.status().available, 2);
-  await resumed.checkout(loser, 2);
+  await resumed.checkout(loser, 2, approval(2));
   assert.equal(f.portal.capacity.status().used, 2);
 });
 test("a trial phone and its future paid quantity share one allocation, unused paid seats are protected", async (t) => {
@@ -770,7 +945,7 @@ test("a trial phone and its future paid quantity share one allocation, unused pa
   await f.portal.sessions.start(account);
   assert.equal(f.portal.capacity.status().used, 1);
   assert.equal(f.portal.capacity.maximum(f.user().id), 4);
-  await f.billing.checkout(f.user(), 4);
+  await f.billing.checkout(f.user(), 4, approval(4));
   assert.equal(f.portal.capacity.status().used, 4);
   assert.equal(f.portal.numberLimit(f.user()), 1);
   const other = f.store.createAccount("Control");
@@ -813,22 +988,25 @@ test("portal increase holds capacity without activating units and a failed hando
     sessions: {
       create: async () => {
         if (++calls === 2) throw new Error("Fixture offline");
-        return { url: "https://billing.stripe.com/synthetic" };
+        return {
+          id: "bps_test_" + calls,
+          url: "https://billing.stripe.com/synthetic",
+        };
       },
     },
   };
-  await assert.rejects(f.billing.customerPortal(f.user(), 7), /espacio/);
+  await assert.rejects(changeQuantity(f, 7), /espacio/);
   assert.equal(calls, 0);
-  await f.billing.customerPortal(f.user(), 4);
+  await changeQuantity(f, 4);
   assert.equal(f.portal.capacity.status().used, 4);
-  await assert.rejects(f.billing.customerPortal(f.user(), 6), /offline/);
+  await assert.rejects(changeQuantity(f, 6), /offline/);
   assert.equal(f.portal.capacity.status().used, 4);
-  await f.billing.customerPortal(f.user(), 3);
+  await changeQuantity(f, 3);
   assert.equal(f.portal.capacity.status().used, 4);
   assert.equal(f.portal.numberLimit(f.user()), 2);
   f.store.db.exec("UPDATE qr_commitments SET expires=0");
   assert.equal(f.portal.capacity.status().used, 2);
-  await f.billing.customerPortal(f.user(), 6);
+  await changeQuantity(f, 6);
   sub.items.data[0].quantity = 6;
   sub.latest_invoice.status = "open";
   await f.billing.process(
@@ -858,15 +1036,15 @@ test("a failed checkout with no saved session is retryable and cannot tie up sea
     f.calls.push({ data, params });
     throw new Error("Fixture offline");
   };
-  await assert.rejects(f.billing.checkout(f.user(), 3), /offline/);
-  await assert.rejects(f.billing.checkout(f.user(), 3), /offline/);
+  await assert.rejects(f.billing.checkout(f.user(), 3, approval(3)), /offline/);
+  await assert.rejects(f.billing.checkout(f.user(), 3, approval(3)), /offline/);
   const attempts = f.calls.filter((c) => c.data);
   assert.deepEqual(attempts[0], attempts[1]);
   assert.equal(f.portal.capacity.status().used, 3);
   f.store.db.exec("UPDATE billing_attempts SET created=1");
   assert.equal(f.portal.capacity.status().used, 0);
   f.client.checkout.sessions.create = create;
-  await f.billing.checkout(f.user(), 1);
+  await f.billing.checkout(f.user(), 1, approval(1));
   assert.equal(f.portal.capacity.status().used, 1);
   // A real session ID needs confirmation from Stripe, even when a local clock advances.
   f.store.db.exec("UPDATE billing_attempts SET created=1");
