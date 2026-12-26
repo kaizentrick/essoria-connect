@@ -38,12 +38,14 @@ type Runtime = {
   creds: any;
   closed: boolean;
   generation: number;
-  qr?: {
+  qrTimer?: NodeJS.Timeout;
+  qr?: Readonly<{
+    account: string;
     value: string;
     generation: number;
     createdAt: number;
     expiresAt: number;
-  };
+  }>;
   queue: Promise<void>;
   retry?: NodeJS.Timeout;
   attempts: number;
@@ -52,6 +54,11 @@ type Runtime = {
   drained?: boolean;
   loggingOut?: boolean;
 };
+function clearQr(rt: Runtime) {
+  clearTimeout(rt.qrTimer);
+  rt.qrTimer = undefined;
+  rt.qr = undefined;
+}
 // Only the protocol category leaves this function. The original node may
 // include message IDs, recipients, or other private provider data.
 function disconnectReason(error: any): Reason {
@@ -318,6 +325,7 @@ export class Sessions {
       this.providerError(account.id, rt, error);
       if (this.active.get(account.id) === rt) {
         rt.closed = true;
+        clearQr(rt);
         if (rt.creds.me?.id) this.notify(account.id, "interrupted", "network");
         this.retry(account.id, rt);
       }
@@ -400,17 +408,21 @@ export class Sessions {
     }
     const connection = events["connection.update"];
     if (connection?.qr) {
-      const at = Date.now();
-      rt.qr = {
+      clearQr(rt);
+      const at = Date.now(),
+        ttl = 43000;
+      rt.qr = Object.freeze({
+        account: id,
         value: connection.qr,
         generation: ++rt.generation,
         createdAt: at,
-        expiresAt: at + 43000,
-      };
+        expiresAt: at + ttl,
+      });
+      rt.qrTimer = setTimeout(clearQr, ttl, rt).unref();
       this.store.updateAccount(id, { state: "qr" });
     }
     if (connection?.connection === "open") {
-      rt.qr = undefined;
+      clearQr(rt);
       rt.opened = Date.now();
       const user = rt.socket?.user();
       const account = this.store.account(id);
@@ -625,7 +637,7 @@ export class Sessions {
       this.store.remove("group", id, events["group-participants.update"].id);
     if (connection?.connection === "close") {
       rt.closed = true;
-      rt.qr = undefined;
+      clearQr(rt);
       const code = connection.lastDisconnect?.error?.output?.statusCode;
       const linked = !!(rt.creds?.me?.id || rt.opened);
       const report = (reason: Reason, relink = false) => {
@@ -849,7 +861,7 @@ export class Sessions {
   qr(nameOrId: string) {
     const a = this.store.account(nameOrId),
       qr = this.active.get(a.id)?.qr;
-    return qr && qr.expiresAt > Date.now() ? { account: a.id, ...qr } : null;
+    return qr && qr.expiresAt > Date.now() ? qr : null;
   }
   private socket(id: string): SocketPort {
     const a = this.store.account(id),
@@ -866,6 +878,7 @@ export class Sessions {
     const a = this.store.account(id),
       rt = this.active.get(a.id);
     this.active.delete(a.id);
+    if (rt) clearQr(rt);
     if (rt?.retry) clearTimeout(rt.retry);
     this.store.updateAccount(a.id, { autoStart, state: "paused" });
     this.notify(a.id, "paused", autoStart ? "inactive" : "manual");
@@ -914,6 +927,7 @@ export class Sessions {
     try {
       this.store.updateAccount(id, { state: "paused", autoStart: false });
       this.active.delete(id);
+      if (rt) clearQr(rt);
       if (rt?.retry) clearTimeout(rt.retry);
       // Drain operations already writing this number before purging its local data.
       await Promise.allSettled([
@@ -1312,6 +1326,7 @@ export class Sessions {
     for (const [id, rt] of this.active) {
       if (rt.retry) clearTimeout(rt.retry);
       this.active.delete(id);
+      clearQr(rt);
       await rt.socket?.close().catch(() => {});
       await rt.queue.catch(() => {});
     }
