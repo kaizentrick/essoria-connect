@@ -327,6 +327,11 @@ test("web QR binds retries across tabs, chats, company numbers and restarts, inc
   const lost = f.reply("Resultado incierto");
   assert.deepEqual(await (await f.post(lost)).json(), { status: "uncertain" });
   assert.deepEqual(await (await f.post(lost)).json(), { status: "uncertain" });
+  assert.equal(
+    (await f.post({ ...lost, route: f.extra, thread: another.thread })).status,
+    409,
+  );
+  assert.equal(f.second.sends.length, 0);
   assert.equal(f.socket.sends.length, 2);
   assert.equal(f.portal.usage(f.route), 2);
   assert.deepEqual(
