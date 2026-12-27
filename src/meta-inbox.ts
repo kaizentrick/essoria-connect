@@ -693,45 +693,68 @@ export class MetaInbox {
       ? "route=?"
       : "route IN (SELECT value FROM json_each(?))";
     const scope = single ? routes[0]! : JSON.stringify(routes);
-    const messages = `FROM meta_messages WHERE customer=? AND ${channel} AND stamp>?`;
+    const messages = (scope: string, join = "") =>
+      `FROM ${join}meta_messages m WHERE customer=? AND ${scope} AND stamp>?`;
     const visible = "(?=1 OR id NOT IN (SELECT id FROM meta_imports))";
-    const directory = `FROM meta_catalog WHERE ?=1 AND customer=? AND ${channel} AND expires>?`;
-    const messageArgs = [customer, scope, now - expiry];
-    const directoryArgs = [+history, customer, scope, now];
-    const page: string[] = [];
+    const directory = (scope: string, join = "") =>
+      `FROM ${join}meta_catalog d WHERE ?=1 AND customer=? AND ${scope} AND expires>?`;
+    const messageArgs = (key: string) => [customer, key, now - expiry];
+    const directoryArgs = (key: string) => [+history, customer, key, now];
+    let page: string | undefined;
     const needed = offset + limit + 1;
     const prefixLimit = 512;
-    if (single && needed < prefixLimit) {
-      // Rank only complete timestamp groups. Fall back if the prefix cannot fill the page.
+    // Bound the compound query. Deep pages and wide scopes use the full summary.
+    if (
+      !unreadOnly &&
+      routes.length &&
+      routes.length <= 16 &&
+      needed < prefixLimit
+    ) {
+      const sources = [...new Set(routes)];
+      const fields = single ? "thread" : "route,thread";
+      const head = `
+          SELECT ${fields},stamp,id ${messages("route=?")}
+          UNION ALL SELECT ${fields},stamp,NULL ${directory("route=?")}
+          ORDER BY stamp DESC LIMIT ?`;
+      // A complete timestamp group in the merged prefix is complete on every route.
+      const prefix = single
+        ? head
+        : sources.map(() => `SELECT * FROM (${head})`).join(" UNION ALL ") +
+          ` ORDER BY stamp DESC LIMIT ${prefixLimit}`;
       const keys = this.store.db
         .prepare(
           `
-        WITH prefix AS (
-          SELECT thread,stamp,id ${messages}
-          UNION ALL SELECT thread,stamp,NULL ${directory}
-          ORDER BY stamp DESC LIMIT ?
+        WITH prefix AS (${prefix})
+        SELECT ${fields} FROM prefix WHERE ${visible}
+        GROUP BY ${fields} HAVING MAX(stamp)>(SELECT MIN(stamp) FROM prefix)
+        ORDER BY MAX(stamp) DESC,${fields} LIMIT ?`,
         )
-        SELECT thread FROM prefix WHERE ${visible}
-        GROUP BY thread HAVING MAX(stamp)>(SELECT MIN(stamp) FROM prefix)
-        ORDER BY MAX(stamp) DESC,thread LIMIT ?`,
-        )
-        .all(...messageArgs, ...directoryArgs, prefixLimit, +history, needed);
+        .all(
+          ...sources.flatMap((key) => [
+            ...messageArgs(key),
+            ...directoryArgs(key),
+            prefixLimit,
+          ]),
+          +history,
+          needed,
+        );
       if (keys.length === needed)
-        page.push(JSON.stringify(keys.slice(offset).map((row) => row.thread)));
+        page = JSON.stringify(
+          keys.slice(offset).map((row) => [row.route ?? routes[0], row.thread]),
+        );
     }
-    const filter = page.length
-      ? "AND thread IN (SELECT value FROM json_each(?))"
-      : "";
+    const join = page ? "page CROSS JOIN " : "";
+    const filter = page ? "AND route=page.r AND thread=page.t" : "";
     const rows = this.store.db
       .prepare(
         `
-    WITH recent AS (
+    WITH page AS (SELECT value->>0 AS r,value->>1 AS t FROM json_each(?)), recent AS (
       SELECT id,route,thread,stamp,outgoing,status,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
         MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
-        ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,rowid DESC) AS rank
-        ${messages} AND ${visible} ${filter}
+        ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,m.rowid DESC) AS rank
+        ${messages(channel, join)} AND ${visible} ${filter}
     ), directory AS (
-      SELECT * ${directory} ${filter}
+      SELECT d.* ${directory(channel, join)} ${filter}
     ), summary AS (
       SELECT m.id, m.route, m.thread, MAX(m.stamp,COALESCE(d.stamp,0)) stamp,m.outgoing,m.status,m.unread,
       MAX(COALESCE(m.last_in,0),COALESCE(d.last_in,0)) last_in,d.thread AS history
@@ -743,14 +766,13 @@ export class MetaInbox {
     SELECT * FROM summary WHERE (?=0 OR unread>0) ORDER BY stamp DESC,route,thread LIMIT ? OFFSET ?`,
       )
       .all(
-        ...messageArgs,
+        page ?? "[]",
+        ...messageArgs(scope),
         +history,
-        ...page,
-        ...directoryArgs,
-        ...page,
+        ...directoryArgs(scope),
         +unreadOnly,
         limit + 1,
-        page.length ? 0 : offset,
+        page ? 0 : offset,
       );
     return {
       more: rows.length > limit,

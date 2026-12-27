@@ -47,3 +47,53 @@ test("Meta thread pages rank visible messages and directory entries but count th
   db.prepare("UPDATE meta_messages SET stamp=? WHERE thread='busy'").run(now);
   assert.equal(inbox.threads("c", "r", 1, 1).items[0].id, "last");
 });
+
+test("Meta pages keep each channel's thread identity across ties and offsets", (t) => {
+  const { store } = fixture(t),
+    { db } = store;
+  db.exec(
+    "CREATE TABLE customers(id TEXT PRIMARY KEY); INSERT INTO customers VALUES('c'),('other')",
+  );
+  const inbox = new MetaInbox(store);
+  for (const route of ["a", "b"])
+    store.put("meta-route", "", route, { customer: "c" });
+  const now = Date.now();
+  db.exec(`
+    INSERT INTO meta_messages VALUES
+      ('private','other','a','same',${now + 1},0,NULL,'received',0),
+      ('import','c','b','imported',${now},0,NULL,'received',1),
+      ('one','c','a','same',${now - 1},0,NULL,'received',0),
+      ('two','c','b','same',${now - 1},1,NULL,'accepted',1),
+      ('three','c','b','third',${now - 2},0,NULL,'received',0),
+      ('older','c','a','same',${now - 3},0,NULL,'received',0);
+    INSERT INTO meta_imports VALUES('import');
+    INSERT INTO meta_catalog VALUES('a','only','c',${now + 1},0,${now + 60000});
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<600)
+    INSERT INTO meta_messages SELECT 'm'||i,'c','a','busy',${now}-100-i,0,NULL,'received',1 FROM seq;
+  `);
+  const routes = ["b", "a", "b"];
+  const page = inbox.threads("c", routes, 0, 2);
+  assert.equal(page.more, true);
+  assert.deepEqual(
+    page.items.map((m) => [m.id, m.unread]),
+    [
+      ["one", 2],
+      ["two", 0],
+    ],
+  );
+  assert.equal(inbox.threads("c", routes, 1, 1).items[0].id, "two");
+  assert.deepEqual(
+    inbox.threads("c", routes, 0, 2, false, true).items.map((m) => m.thread),
+    ["only", "imported"],
+  );
+  assert.deepEqual(
+    inbox.threads("c", routes, 0, 2, true).items.map((m) => m.id),
+    ["one", "three"],
+  );
+  db.prepare("UPDATE meta_messages SET stamp=? WHERE thread='busy'").run(
+    now - 1,
+  );
+  assert.equal(inbox.threads("c", routes, 1, 1).items[0].id, "one");
+  store.remove("meta-route", "", "a");
+  assert.throws(() => inbox.threads("c", routes, 0));
+});
