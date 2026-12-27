@@ -141,9 +141,43 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   if (a.query) {
     const terms = fold(a.query).match(/[\p{L}\p{N}]+/gu);
     if (store.fullText && terms) {
-      sql +=
-        " AND m.rowid IN (SELECT rowid FROM qr_text WHERE qr_text MATCH ?)";
-      args.push(terms.map((t) => '"' + t + '"*').join(" AND "));
+      const match = terms.map((t) => '"' + t + '"*').join(" AND ");
+      // Hold the FTS read open while checking the same SQLite snapshot.
+      const sample = 256;
+      const hits = store.db.prepare(
+        `SELECT json_group_array(rid) AS ids,min(rid) AS first,count(*) AS n
+         FROM (SELECT rowid AS rid FROM qr_text WHERE qr_text MATCH ?
+               ORDER BY rowid DESC LIMIT ?)`,
+      );
+      for (const head of hits.iterate(match, sample)) {
+        if (!head.n) return [];
+        const rows = store.db
+          .prepare(
+            `${sql} AND m.rowid IN (SELECT value FROM json_each(?))
+             ORDER BY m.ts DESC,m.rowid DESC LIMIT ?`,
+          )
+          .all(...args, head.ids as string, a.limit + 1) as QRow[];
+        if (Number(head.n) < sample) return rows;
+        // Late imports can reorder time. An omitted match can only beat
+        // the lookahead with a strictly newer timestamp, since its rowid
+        // is lower. Fall back to the full index whenever that's possible.
+        if (
+          rows.length > a.limit &&
+          !store.db
+            .prepare(
+              "SELECT 1 FROM messages WHERE account IN(SELECT value FROM json_each(?)) AND ts>? AND rowid<? LIMIT 1",
+            )
+            .get(JSON.stringify(ids), rows[a.limit]!.ts, head.first as number)
+        )
+          return rows;
+      }
+      // Drive the fallback from FTS without materializing all matching rowids.
+      return store.db
+        .prepare(
+          `SELECT hit.* FROM qr_text CROSS JOIN (${sql}) AS hit ON hit.rid=qr_text.rowid
+           WHERE qr_text MATCH ? ORDER BY hit.ts DESC,hit.rid DESC LIMIT ?`,
+        )
+        .all(...args, match, a.limit + 1) as QRow[];
     } else {
       sql += " AND essoria_match(?,m.text)";
       args.push(fold(a.query));
