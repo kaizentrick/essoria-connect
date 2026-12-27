@@ -145,9 +145,21 @@ export class Portal {
     }
     this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
-    sessions.canRun = (id) => {
+    const seatVersion = store.db.prepare(
+      "SELECT data_version || ':' || total_changes() AS version FROM pragma_data_version",
+    );
+    sessions.canRun = (id, sweep) => {
       const u = this.customerForAccount(id);
-      return !u || this.authorizedFor(u, [id]);
+      if (!u) return true;
+      if (!sweep || !u.id || store.db.isTransaction)
+        return this.authorizedFor(u, [id]);
+      // Check other connections and local writes, including synchronous hooks.
+      const version = String(seatVersion.get()!.version);
+      if (sweep.version !== version) {
+        sweep.seats.clear();
+        sweep.version = version;
+      }
+      return this.authorizedFor(u, [id], sweep.seats);
     };
     sessions.onIncoming = (a, m, n) => {
       const u = this.customerForAccount(a);
@@ -1085,12 +1097,12 @@ export class Portal {
         { status: 429 },
       );
   }
+  private ownerLookup?: StatementSync;
   private customerForAccount(account: string): any {
-    return this.store.db
-      .prepare(
-        "SELECT * FROM customers WHERE account=? OR id IN (SELECT customer FROM company_numbers WHERE account=?)",
-      )
-      .get(account, account);
+    this.ownerLookup ??= this.store.db.prepare(
+      "SELECT * FROM customers WHERE account=? OR id IN (SELECT customer FROM company_numbers WHERE account=?)",
+    );
+    return this.ownerLookup.get(account, account);
   }
   guard(name: string, p: Principal): void {
     // Meta rechecks the customer, binding, enrollment and quota independently.
@@ -1117,16 +1129,13 @@ export class Portal {
       ["active", "past_due", "awaiting_payment"].includes(u.billing_state)
     );
   }
+  private holdLookup?: StatementSync;
   entitled(u: any): boolean {
     if (u.owner_access === 1) return true;
-    if (
-      this.store.db
-        .prepare(
-          "SELECT id FROM billing_holds WHERE user_id=? AND subscription=? LIMIT 1",
-        )
-        .get(u.id, u.stripe_subscription ?? "")
-    )
-      return false;
+    this.holdLookup ??= this.store.db.prepare(
+      "SELECT id FROM billing_holds WHERE user_id=? AND subscription=? LIMIT 1",
+    );
+    if (this.holdLookup.get(u.id, u.stripe_subscription ?? "")) return false;
     return (
       this.isPaid(u) ||
       u.trial_until > Date.now() ||
@@ -1139,7 +1148,11 @@ export class Portal {
     return this.isPaid(u) ? u.billing_quantity : plan.trialNumbers;
   }
   private seatIds?: StatementSync;
-  private authorizedFor(u: any, ids: string[]): boolean {
+  private authorizedFor(
+    u: any,
+    ids: string[],
+    orders?: Map<string, string[]>,
+  ): boolean {
     const cap = this.numberLimit(u);
     if (cap === null) return true;
     if (!cap) return false;
@@ -1150,10 +1163,18 @@ export class Portal {
       LEFT JOIN accounts a ON a.id=n.account
       LEFT JOIN accounts x ON x.name=n.account
       WHERE n.customer=? ORDER BY n.rowid`);
-    const seats = u.account ? [this.store.account(u.account).id] : [];
-    for (const row of this.seatIds.all(u.id))
-      seats.push(String(row.id ?? this.store.account(String(row.account)).id));
-    const permitted = new Set(seats.slice(0, cap));
+    let seats = orders?.get(u.id);
+    if (!seats) {
+      seats = u.account ? [this.store.account(u.account).id] : [];
+      for (const row of this.seatIds.all(u.id))
+        seats.push(
+          String(row.id ?? this.store.account(String(row.account)).id),
+        );
+      orders?.set(u.id, seats);
+    }
+    const eligible = seats.slice(0, cap);
+    if (ids.length === 1) return eligible.includes(ids[0]!);
+    const permitted = new Set(eligible);
     return ids.every((id) => permitted.has(id));
   }
   requestLimit(u: any): number | null {
