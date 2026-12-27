@@ -37,13 +37,24 @@ const encode = (value: unknown) =>
       : v,
   );
 const decode = (value: string) =>
-  JSON.parse(value, (_k, v) =>
-    v && v.__bytes
-      ? Buffer.from(v.__bytes, "base64")
-      : v?.type === "Buffer" && Array.isArray(v.data)
-        ? Buffer.from(v.data)
-        : v,
-  );
+  JSON.parse(value, (_k, v) => restoreBinaryValue(v));
+const restoreBinaryValue = (v: any) =>
+  v && v.__bytes
+    ? Buffer.from(v.__bytes, "base64")
+    : v?.type === "Buffer" && Array.isArray(v.data)
+      ? Buffer.from(v.data)
+      : v;
+// Legacy thumbnails contain thousands of numbers. Skip reviver callbacks for primitives.
+function restoreMessage(v: any): any {
+  if (!v || typeof v !== "object") return v;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++)
+      if (typeof v[i] === "object") v[i] = restoreMessage(v[i]);
+  } else {
+    for (const key of Object.keys(v)) v[key] = restoreMessage(v[key]);
+  }
+  return restoreBinaryValue(v);
+}
 export type Account = {
   id: string;
   name: string;
@@ -166,9 +177,14 @@ export class Store {
       dec = createDecipheriv("aes-256-gcm", this.key, b.subarray(0, 12));
     dec.setAAD(Buffer.from(aad));
     dec.setAuthTag(b.subarray(12, 28));
-    return decode(
-      Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString(),
-    );
+    const json = Buffer.concat([
+      dec.update(b.subarray(28)),
+      dec.final(),
+    ]).toString();
+    return aad.startsWith("message:") &&
+      json.includes('"type":"Buffer","data":[')
+      ? restoreMessage(JSON.parse(json))
+      : decode(json);
   }
   put(
     kind: string,
