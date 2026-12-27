@@ -164,11 +164,11 @@ export class MetaSync {
       "current",
     );
   }
-  display(customer: string, a: Asset) {
+  display(customer: string, a: Asset, includeSummary = true) {
     const display = assetDisplay(a);
     const channels = display.channels.map((c) => {
       const p = this.profile(c.key),
-        sync = this.summary(c.key, c.kind);
+        sync = includeSummary ? this.summary(c.key, c.kind) : undefined;
       return {
         ...c,
         name: p?.name || c.name,
