@@ -1148,6 +1148,19 @@ export class Portal {
     return this.isPaid(u) ? u.billing_quantity : plan.trialNumbers;
   }
   private seatIds?: StatementSync;
+  numberIds(u: any) {
+    // Keep numbers() order and defer missing or ambiguous rows to Store.account.
+    this.seatIds ??= this.store.db.prepare(`
+      SELECT n.account,CASE WHEN x.name IS NULL THEN a.id END AS id
+      FROM company_numbers n
+      LEFT JOIN accounts a ON a.id=n.account
+      LEFT JOIN accounts x ON x.name=n.account
+      WHERE n.customer=? ORDER BY n.rowid`);
+    const seats = u.account ? [this.store.account(u.account).id] : [];
+    for (const row of this.seatIds.all(u.id))
+      seats.push(String(row.id ?? this.store.account(String(row.account)).id));
+    return seats;
+  }
   private authorizedFor(
     u: any,
     ids: string[],
@@ -1156,20 +1169,9 @@ export class Portal {
     const cap = this.numberLimit(u);
     if (cap === null) return true;
     if (!cap) return false;
-    // Keep numbers() order and defer missing or ambiguous rows to Store.account.
-    this.seatIds ??= this.store.db.prepare(`
-      SELECT n.account,CASE WHEN x.name IS NULL THEN a.id END AS id
-      FROM company_numbers n
-      LEFT JOIN accounts a ON a.id=n.account
-      LEFT JOIN accounts x ON x.name=n.account
-      WHERE n.customer=? ORDER BY n.rowid`);
     let seats = orders?.get(u.id);
     if (!seats) {
-      seats = u.account ? [this.store.account(u.account).id] : [];
-      for (const row of this.seatIds.all(u.id))
-        seats.push(
-          String(row.id ?? this.store.account(String(row.account)).id),
-        );
+      seats = this.numberIds(u);
       orders?.set(u.id, seats);
     }
     const eligible = seats.slice(0, cap);
