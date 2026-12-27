@@ -132,6 +132,21 @@ test("Meta pages keep each channel's thread identity across ties and offsets", (
   );
   assert.equal(full.more, false);
   assert.equal(inbox.threads("c", all, 1, 1, true, true).items[0].id, "one");
+  db.exec(`
+    UPDATE meta_messages SET seen=1 WHERE customer='c';
+    UPDATE meta_messages SET seen=0 WHERE id='import';
+    INSERT INTO meta_messages VALUES
+      ('sent','c','b','imported',${now + 3},1,NULL,'accepted',1),
+      ('expired','c','a','busy',0,0,NULL,'received',0);
+  `);
+  assert.deepEqual(inbox.threads("c", all, 0, 10, true), {
+    more: false,
+    items: [],
+  });
+  assert.deepEqual(
+    inbox.threads("c", all, 0, 10, true, true).items.map((m) => m.id),
+    ["sent"],
+  );
   store.remove("meta-route", "", "a");
   assert.throws(() => inbox.threads("c", routes, 0));
 });

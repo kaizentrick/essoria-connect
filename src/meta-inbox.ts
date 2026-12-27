@@ -798,6 +798,14 @@ export class MetaInbox {
     }
     const join = page ? "page CROSS JOIN " : "";
     const filter = page ? "AND route=page.r AND thread=page.t" : "";
+    // Skip read threads before seeking their latest visible and inbound messages.
+    // Dense unread pages are only selected when the partial index exists.
+    const unseen =
+      dense && unreadOnly
+        ? `WHERE EXISTS (SELECT 1 FROM meta_messages INDEXED BY meta_unseen
+             WHERE customer=? AND route=value->>0 AND thread=value->>1
+               AND seen<>1 AND stamp>? AND ${visible})`
+        : "";
     const same = `WHERE customer=m.customer AND route=m.route AND thread=m.thread AND stamp>? AND ${visible}`;
     const recent = dense
       ? `SELECT m.id,m.route,m.thread,m.stamp,m.outgoing,m.status,1 AS rank,
@@ -814,7 +822,7 @@ export class MetaInbox {
     const rows = this.store.db
       .prepare(
         `
-    WITH page AS (SELECT value->>0 AS r,value->>1 AS t FROM json_each(?)), recent AS ${dense ? "MATERIALIZED" : ""} (
+    WITH page AS (SELECT value->>0 AS r,value->>1 AS t FROM json_each(?) ${unseen}), recent AS ${dense ? "MATERIALIZED" : ""} (
       ${recent}
     ), directory AS (
       SELECT d.* ${directory(channel, join)} ${filter}
@@ -830,6 +838,7 @@ export class MetaInbox {
       )
       .all(
         page ?? String(dense?.pairs ?? "[]"),
+        ...(unseen ? [customer, now - expiry, +history] : []),
         ...(dense ? [now - expiry, +history, now - expiry, +history] : []),
         customer,
         ...(dense ? [] : [scope]),
