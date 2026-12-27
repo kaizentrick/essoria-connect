@@ -227,9 +227,10 @@ export async function messages({
             JSON.stringify(next.channels) !== JSON.stringify(state.channels)
           ) {
             const active = document.activeElement?.closest?.("[data-key]");
+            const previous = state;
             state = next;
-            channels();
-            if (active)
+            channels(previous);
+            if (active && !active.isConnected)
               Array.from(root.querySelectorAll("[data-key]"))
                 .find(
                   (b) =>
@@ -252,8 +253,29 @@ export async function messages({
       attempt < 3 ? 3000 : 9000,
     );
   }
-  function channels() {
+  function channels(previous) {
     const can = state.enabled;
+    // Pending grants can share IDs with installed cards. Retry failed avatars on a full refresh.
+    if (
+      previous &&
+      previous.enabled === can &&
+      !previous.pending.length &&
+      !state.pending.length &&
+      state.channels.length === previous.channels.length &&
+      state.channels.every(
+        (a, i) => a.key === previous.channels[i].key && a.expires > Date.now(),
+      ) &&
+      !root.querySelector("#mc-register, .mc-highlight, .mc-avatar-failed")
+    ) {
+      const changed = state.channels.filter(
+        (a, i) => JSON.stringify(a) !== JSON.stringify(previous.channels[i]),
+      );
+      if (changed.length * 2 <= state.channels.length + qr.length) {
+        for (const a of changed)
+          $("mc-card-" + a.key).outerHTML = connectCard(a, false);
+        return;
+      }
+    }
     const setup = !qr.length && me.numbers.length === 1;
     $("mc-view").innerHTML = `
       ${
@@ -1063,7 +1085,7 @@ export async function messages({
     (e) => {
       const image = e.target;
       if (image.matches?.("img.mc-avatar")) {
-        image.classList.remove("mc-avatar");
+        image.classList.replace("mc-avatar", "mc-avatar-failed");
         image.src = "/assets/brand/essoria/v2/mark-light.svg";
       }
     },
