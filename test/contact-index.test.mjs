@@ -65,3 +65,35 @@ test("contact filters keep the ordered page across a prefix boundary", (t) => {
   assert.deepEqual(page("2499", 0), ["2499"]);
   assert.deepEqual(page("jose", 2498), []);
 });
+
+test("contact pages merge only selected directories before filtering and offset", (t) => {
+  const store = new Store(":memory:", Buffer.alloc(32));
+  t.after(() => store.close());
+  store.saveContact("private", "0", null, "1555");
+  for (const id of ["a", "b"]) {
+    store.saveContact(id, "1", null, "1555");
+    store.saveContact(id, "2", "Ána", "1555");
+  }
+  for (let i = 0; i < 2100; i++)
+    store.saveContact("a", String(i + 3), "Beto", "1555");
+  const page = (query, offset) =>
+    store
+      .searchContacts(["b", "a", "b"], query, 2, offset)
+      .map((c) => [c.account, c.jid]);
+  assert.deepEqual(page("", 0), [
+    ["a", "1"],
+    ["b", "1"],
+  ]);
+  assert.deepEqual(page("555", 1), [
+    ["b", "1"],
+    ["a", "10"],
+  ]);
+  assert.deepEqual(page("ana", 0), [
+    ["a", "2"],
+    ["b", "2"],
+  ]);
+  assert.deepEqual(page("555", 2102), [
+    ["a", "2"],
+    ["b", "2"],
+  ]);
+});

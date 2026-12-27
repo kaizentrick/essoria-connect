@@ -388,28 +388,35 @@ export class Store {
     offset: number,
   ) {
     const q = fold(query);
-    const page = (source: string, scope: string) =>
+    const page = (source: string, ...scope: string[]) =>
       this.db
         .prepare(
           `SELECT account,jid,name,phone,lid FROM ${source}
            WHERE (?='' OR essoria_match(?,name,phone,jid,lid))
            ORDER BY name,account,jid LIMIT ? OFFSET ?`,
         )
-        .all(scope, q, q, limit, offset) as {
+        .all(...scope, q, q, limit, offset) as {
         account: string;
         jid: string;
         name: string | null;
         phone: string | null;
         lid: string | null;
       }[];
-    if (accounts.length === 1) {
-      const account = accounts[0]!;
-      if (!q) return page("(SELECT * FROM contacts WHERE account=?)", account);
+    // Merge ordered directories for small scopes. Bound the compound statement.
+    if (accounts.length && accounts.length <= 16) {
+      const ids = [...new Set(accounts)];
+      const source = ids
+        .map(() => "SELECT * FROM contacts WHERE account=?")
+        .join(" UNION ALL ");
+      if (!q) return page(`(${source})`, ...ids);
       // A full page in the ordered prefix cannot be displaced by later rows.
-      if (offset + limit <= 128 && this.largeDirectory?.get(account)) {
+      if (
+        offset + limit <= 128 &&
+        ids.some((id) => this.largeDirectory?.get(id))
+      ) {
         const rows = page(
-          "(SELECT * FROM contacts WHERE account=? ORDER BY name,jid LIMIT 128)",
-          account,
+          `(${source} ORDER BY name,account,jid LIMIT 128)`,
+          ...ids,
         );
         if (rows.length === limit) return rows;
       }
