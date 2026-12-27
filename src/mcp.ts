@@ -179,7 +179,7 @@ export class Tools {
             .accounts(p.accountIds ?? (p.accountId ? [p.accountId] : undefined))
             .map((a) => ({
               ...a,
-              syncStatus: this.sessions.historySummary(a.id).status,
+              syncStatus: this.sessions.historyStatus(a),
             })),
         }),
       ),
@@ -593,7 +593,7 @@ export class Tools {
             .map((a) => ({
               id: a.id,
               state: a.state,
-              syncStatus: this.sessions.historySummary(a.id).status,
+              syncStatus: this.sessions.historyStatus(a),
             })),
         }),
       ),

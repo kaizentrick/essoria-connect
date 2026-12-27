@@ -767,21 +767,34 @@ export class Sessions {
       });
     } else this.store.saveMessage(account, stored);
   }
+  private lastBatch(id: string) {
+    return this.store.get<{ at: number }>("history", id, "latest")?.at ?? null;
+  }
+  historyStatus(
+    a: Account,
+    summary?: { messages: number; lastBatch: number | null },
+  ) {
+    if (a.syncStatus !== "syncing") return a.syncStatus;
+    const hasMessages = summary
+      ? summary.messages > 0
+      : this.store.db
+          .prepare("SELECT 1 FROM messages WHERE account=? LIMIT 1")
+          .get(a.id);
+    if (!hasMessages) {
+      const last = summary ? summary.lastBatch : this.lastBatch(a.id);
+      const since = last ?? this.active.get(a.id)?.opened ?? 0;
+      if (Date.now() - since <= 120000) return "syncing";
+    }
+    return a.syncProgress === 100 ? "latest_batch_received" : "partial";
+  }
   historySummary(id: string) {
-    const summary = this.store.historyCounts(id);
-    const last = this.store.get<{ at: number }>("history", id, "latest");
-    const a = this.store.account(id);
-    const since = last?.at ?? this.active.get(id)?.opened ?? 0;
+    const summary = {
+      ...this.store.historyCounts(id),
+      lastBatch: this.lastBatch(id),
+    };
     return {
       ...summary,
-      lastBatch: last?.at ?? null,
-      status:
-        a.syncStatus === "syncing" &&
-        (summary.messages > 0 || Date.now() - since > 120000)
-          ? a.syncProgress === 100
-            ? "latest_batch_received"
-            : "partial"
-          : a.syncStatus,
+      status: this.historyStatus(this.store.account(id), summary),
     };
   }
   async requestHistory(id: string, jid: string, count: number) {
