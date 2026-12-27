@@ -406,11 +406,17 @@ test("web QR verifies resolved recipients, rejects stale references, and recheck
   assert.equal((await f.post(f.reply())).status, 404);
   const current = (await f.list()).items[0].thread;
   assert.notEqual(current, f.thread);
-  f.socket.socket.typing = async () => {
+  let paused = false;
+  f.socket.socket.typing = async (jid, source) => {
+    assert.equal(jid, peer);
+    assert.equal(source, "web");
     f.store.db.exec("DELETE FROM web_sessions");
-    return async () => {};
+    return async () => {
+      paused = true;
+    };
   };
   assert.equal((await f.post({ ...f.reply(), thread: current })).status, 401);
+  assert.equal(paused, true);
   assert.equal(f.socket.sends.length, 0);
   assert.equal(f.portal.usage(f.route), 0);
 });

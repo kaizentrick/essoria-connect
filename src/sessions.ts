@@ -1127,7 +1127,7 @@ export class Sessions {
         if (this.socket(a.id) !== socket) throw qrOffline(a.id, "reconnecting");
         this.checkRemoval(a.id);
         verify?.();
-        const stopTyping = await socket.typing?.(jid);
+        const stopTyping = await socket.typing?.(jid, source);
         try {
           // A QR session or grant can change while WhatsApp shows "typing".
           if (this.socket(a.id) !== socket)

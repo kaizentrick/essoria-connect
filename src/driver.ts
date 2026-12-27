@@ -16,7 +16,7 @@ export interface SocketPort {
   user(): { id: string; name?: string } | undefined;
   close(): Promise<void>;
   logout(): Promise<void>;
-  typing?(jid: string): Promise<() => Promise<void>>;
+  typing?(jid: string, source?: "agent" | "web"): Promise<() => Promise<void>>;
   send(jid: string, content: any, messageId: string): Promise<any>;
   history?(
     count: number,
@@ -78,10 +78,11 @@ export const baileysDriver: DriverFactory = async (options) => {
     history: (count, oldest, timestamp) =>
       sock.fetchMessageHistory(count, oldest, timestamp),
     readMessages: (keys) => sock.readMessages(keys),
-    async typing(jid) {
+    async typing(jid, source) {
       try {
         await sock.sendPresenceUpdate("composing", jid);
-        await delay(randomInt(900, 2301));
+        // A web reply has already been typed by the user.
+        if (source !== "web") await delay(randomInt(900, 2301));
       } catch {}
       return async () => {
         await sock.sendPresenceUpdate("paused", jid).catch(() => {});

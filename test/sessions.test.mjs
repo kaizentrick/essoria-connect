@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import timers, { setTimeout as delay } from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { DisconnectReason } from "../dist/driver.js";
 import { fixture, connected, message } from "./helpers.mjs";
 test("concurrent starts share one socket, persist Signal keys, expire QR, and ignore a previous generation", async (t) => {
@@ -455,7 +456,7 @@ test("discovery queries only the authorized subset, including an empty or duplic
   }
 });
 
-test("Baileys acknowledges live and queued status frames once without reading stories or connecting to WhatsApp", async (t) => {
+test("Baileys acknowledges live and queued status frames once and delays only agent typing without connecting to WhatsApp", async (t) => {
   const { baileysDriver, initAuthCreds } = await import("../dist/driver.js");
   const { WebSocketClient } = await import(
     new URL(
@@ -486,7 +487,7 @@ test("Baileys acknowledges live and queued status frames once without reading st
   });
   const socket = await baileysDriver({
     auth: {
-      creds: initAuthCreds(),
+      creds: { ...initAuthCreds(), me: { id: "15550000001@s.whatsapp.net" } },
       keys: { get: async () => ({}), set: async () => {} },
     },
     onEvents: async (events) => {
@@ -522,6 +523,29 @@ test("Baileys acknowledges live and queued status frames once without reading st
   assert.equal(writes.length, 2);
   assert.ok(writes.every((n) => n > 0));
   assert.equal(messages.length, 0);
+
+  // Exercise the real presence writes without sleeping or timing the event loop.
+  const timer = t.mock.method(timers, "setTimeout", async () => {});
+  syncBuiltinESMExports();
+  try {
+    for (const source of ["web", "agent", undefined]) {
+      const sent = writes.length;
+      const pause = await socket.typing("15550000004@s.whatsapp.net", source);
+      assert.equal(writes.length, sent + 1);
+      await pause();
+      assert.equal(writes.length, sent + 2);
+      const waits = timer.mock.calls;
+      assert.equal(waits.length, source === "web" ? 0 : 1);
+      if (waits.length) {
+        const [ms] = waits[0].arguments;
+        assert.ok(ms >= 900 && ms <= 2300);
+      }
+      timer.mock.resetCalls();
+    }
+  } finally {
+    timer.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("queued notifications, history and status stories remain distinct on reconnect", async (t) => {
@@ -896,7 +920,8 @@ test("the typing delay keeps consent revocable up to submission and always clear
     presence = [];
   let allowed = true;
   f.tools.verifyQr = () => allowed;
-  socket.socket.typing = async (jid) => {
+  socket.socket.typing = async (jid, source) => {
+    assert.equal(source, "agent");
     presence.push(["composing", jid]);
     allowed = false;
     return async () => {
