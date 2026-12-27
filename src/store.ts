@@ -423,8 +423,8 @@ export class Store {
     unreadOnly = false,
     inbox = false,
   ) {
-    // Merge at most offset + limit rows per account before resolving names.
     const q = fold(query),
+      // Merge at most offset + limit rows per account before resolving names.
       browse = accounts.length > 1 && !q && !unreadOnly && !inbox,
       ids = JSON.stringify(accounts),
       single = inbox && accounts.length === 1;
