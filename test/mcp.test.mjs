@@ -92,6 +92,67 @@ test("account keys filter discovery and enforce read/send/manage boundaries on d
   assert.equal(f.access.identify(issued.token), null);
   assert.equal(f.access.resolve(p), null);
 });
+test("owner account discovery checks the whole ordered scope on every page", async (t) => {
+  const f = fixture(t);
+  const [a, b, c, d] = ["A", "B", "C", "D"].map(
+    (name) => f.store.createAccount(name).id,
+  );
+  const owner = f.access.owner();
+  const search = (cursor, principal = owner) =>
+    f.tools.execute("essoria_search", { limit: 2, cursor }, principal);
+  const first = textResult(await search());
+  assert.deepEqual(
+    first.items.map((x) => x.account),
+    [a, b],
+  );
+  assert.ok(first.nextCursor);
+  const grant = f.access.identify(f.access.issue(a, ["read"]).token);
+  assert.ok((await search(first.nextCursor, grant)).isError);
+  assert.deepEqual(
+    textResult(await search(undefined, grant)).items.map((x) => x.account),
+    [a],
+  );
+
+  f.store.updateAccount(c, { label: "Current label", state: "open" });
+  const next = textResult(await search(first.nextCursor));
+  assert.deepEqual(
+    next.items.map((x) => x.account),
+    [c, d],
+  );
+  assert.equal(next.items[0].name, "Current label");
+  assert.equal(next.items[0].send, true);
+  assert.equal(next.nextCursor, undefined);
+
+  // Only the order beyond the first page changes.
+  f.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run("E", c);
+  assert.ok((await search(first.nextCursor)).isError);
+});
+test("search loads only the exact authorized QR source, never a matching name", async (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("A").id,
+    b = f.store.createAccount("B").id,
+    other = f.store.createAccount(b).id,
+    grant = (ids) =>
+      f.access.identify(f.access.issue(a, ["read"], 1, "Search", ids).token),
+    search = (p, source, kind) =>
+      f.tools.execute("essoria_search", { source, kind }, p);
+  const reads = t.mock.method(f.store, "accounts");
+  for (const p of [f.access.owner(), grant([a, b])]) {
+    const { items } = textResult(await search(p, b));
+    assert.deepEqual(
+      items.map((item) => item.account),
+      [b],
+    );
+    assert.deepEqual(
+      reads.mock.calls.at(-1).result.map((row) => row.id),
+      [b],
+    );
+  }
+  assert.ok((await search(grant([a, other]), b)).isError);
+  assert.ok((await search(grant([]), a)).isError);
+  assert.ok((await search(f.access.owner(), b, "instagram")).isError);
+  assert.equal(reads.mock.callCount(), 2);
+});
 test("HTTP and stdio speak standard MCP, share one daemon, and expose no account data anonymously", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "wa-mcp-http-"));
   initialize(dir);

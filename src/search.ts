@@ -216,16 +216,24 @@ export function searchSpec(
         { meta, track } = services();
       const qr =
         p.permissions.includes("read") &&
-        (!p.customerId || !!p.accountIds?.length);
-      const accounts = qr
-        ? store
-            .accounts(p.accountIds ?? (p.accountId ? [p.accountId] : undefined))
-            .filter(
-              (n) =>
-                (!a.source || n.id === a.source) &&
-                (!a.kind || a.kind === "qr"),
-            )
-        : [];
+        (!p.customerId || !!p.accountIds?.length) &&
+        (!a.kind || a.kind === "qr");
+      const allowed = p.accountIds ?? (p.accountId ? [p.accountId] : undefined);
+      const last = a.cursor ? pages.get(a.cursor) : undefined;
+      const directory =
+        qr &&
+        p.role === "owner" &&
+        !allowed &&
+        !a.source &&
+        a.target === "accounts" &&
+        !a.query
+          ? store.accountPage(a.limit + 1, last?.qr ?? 0)
+          : undefined;
+      const accounts =
+        directory?.accounts ??
+        (qr && (!a.source || !allowed || allowed.includes(a.source))
+          ? store.accounts(a.source ? [a.source] : allowed)
+          : []);
       const ctx =
         meta &&
         p.customerId &&
@@ -262,12 +270,11 @@ export function searchSpec(
           p.tokenHash,
           p.profileId,
           p.permissions,
-          ids,
+          directory?.scope ?? ids,
           channels.map((c) => c.id),
           { ...a, cursor: undefined },
         ]),
       );
-      const last = a.cursor ? pages.get(a.cursor) : undefined;
       if (a.cursor && (!last || last.owner !== owner || last.expires <= start))
         throw stale();
       const next: Page = {
@@ -334,9 +341,10 @@ export function searchSpec(
                 history: ctx?.canReadHistory && c.historyAvailable,
               })),
           ];
-          items.push(...found.slice(next.qr, next.qr + limit));
+          const offset = directory ? 0 : next.qr;
+          items.push(...found.slice(offset, offset + limit));
           next.qr += items.length;
-          more = found.length > next.qr;
+          more = found.length > offset + items.length;
           break;
         }
         case "contacts": {
