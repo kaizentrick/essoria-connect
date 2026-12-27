@@ -82,17 +82,38 @@ export class MetaSync {
   }
   start() {
     if (!this.graph) return;
+    let fresh = new Map<string, number>(),
+      version: number | undefined;
     const sweep = () => {
       try {
+        // External commits can change the slots between the scan and the reads.
+        const current =
+          this.pending.size || this.store.db.isTransaction
+            ? undefined
+            : Number(
+                this.store.db.prepare("PRAGMA data_version").get()
+                  ?.data_version,
+              );
+        const previous = current === version ? fresh : undefined;
+        version = current;
+        fresh = new Map();
+        const health =
+          current === undefined
+            ? ""
+            : `,(SELECT hex(substr(h.data,1,12)) FROM slots h
+               WHERE h.kind='meta-health' AND h.account=c.account AND h.id=c.id
+                 AND h.expires=0 AND c.expires=0) AS health`;
         for (const row of this.store.db
           // Store.seal prefixes each write with a fresh nonce, even within one millisecond.
           .prepare(
-            "SELECT account,id,hex(substr(data,1,12)) AS revision FROM slots WHERE kind='meta-channel'",
+            `SELECT account,id,hex(substr(data,1,12)) AS revision ${health}
+             FROM slots c WHERE kind='meta-channel'`,
           )
           .all()) {
           const customer = String(row.account),
             key = String(row.id),
-            queued = this.pending.get(customer + ":" + key)?.snapshot;
+            id = customer + ":" + key,
+            queued = this.pending.get(id)?.snapshot;
           // The worker still checks the live grant and installation before every refresh.
           if (
             queued &&
@@ -100,6 +121,16 @@ export class MetaSync {
             queued.expires > Date.now()
           )
             continue;
+          // A fresh check is valid only for the same asset and health writes.
+          const stamp =
+            row.health &&
+            fresh.size < 16384 &&
+            id + ":" + row.revision + ":" + row.health;
+          const until = stamp && previous?.get(stamp);
+          if (stamp && until && until > Date.now()) {
+            fresh.set(stamp, until);
+            continue;
+          }
           const last = this.store.get<Health>("meta-health", customer, key);
           const asset = this.store.get<Asset>("meta-channel", customer, key);
           if (!asset) continue;
@@ -113,6 +144,11 @@ export class MetaSync {
               revision: String(row.revision),
               expires: asset.expires,
             });
+          else if (stamp && last)
+            fresh.set(
+              stamp,
+              Math.min(last.checked + 15 * minute, asset.expires),
+            );
         }
       } catch (e) {
         this.diagnostics?.failure("integration", "Provider", e);
