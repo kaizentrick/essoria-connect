@@ -116,13 +116,12 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   const fields =
     "m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type";
   let sql = `SELECT ${multi ? "m.rowid" : fields} FROM messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
-  if (pos) {
-    // Let SQLite seek to the tighter cursor bound before the original cutoff.
-    sql += " AND (m.ts,m.rowid)<(?,?)";
-    args.push(pos.at / 1000, pos.row);
-  }
-  sql += " AND m.ts<?";
-  args.push(Math.ceil((a.before ?? Number.MAX_SAFE_INTEGER) / 1000));
+  // Let SQLite seek to the tighter cursor bound before the original cutoff.
+  const timeFilter = pos ? "(m.ts,m.rowid)<(?,?) AND m.ts<?" : "m.ts<?";
+  const times = pos ? [pos.at / 1000, pos.row] : [];
+  times.push(Math.ceil((a.before ?? Number.MAX_SAFE_INTEGER) / 1000));
+  sql += " AND " + timeFilter;
+  args.push(...times);
   if (a.chat) {
     sql += " AND m.chat=?";
     args.push(store.canonical(ids[0]!, a.chat));
@@ -144,12 +143,21 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
       const match = terms.map((t) => '"' + t + '"*').join(" AND ");
       // Hold the FTS read open while checking the same SQLite snapshot.
       const sample = 256;
+      // Skip out-of-window hits before filling the sample. Check timestamps
+      // individually because history can arrive late. Bound extra lookups to
+      // hits in the last 4096 rowids, then sample as usual and filter below.
+      const skip =
+        pos || a.before
+          ? `AND (rowid <= (SELECT max(rowid) - 4096 FROM messages)
+                  OR EXISTS (SELECT 1 FROM messages m
+                             WHERE m.rowid=qr_text.rowid AND ${timeFilter}))`
+          : "";
       const hits = store.db.prepare(
         `SELECT json_group_array(rid) AS ids,min(rid) AS first,count(*) AS n
-         FROM (SELECT rowid AS rid FROM qr_text WHERE qr_text MATCH ?
+         FROM (SELECT rowid AS rid FROM qr_text WHERE qr_text MATCH ? ${skip}
                ORDER BY rowid DESC LIMIT ?)`,
       );
-      for (const head of hits.iterate(match, sample)) {
+      for (const head of hits.iterate(match, ...(skip ? times : []), sample)) {
         if (!head.n) return [];
         const rows = store.db
           .prepare(
