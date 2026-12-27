@@ -748,13 +748,26 @@ export class Store {
         })[0]
       : undefined;
   }
-  saveMessage(account: string, m: StoredMessage): void {
+  saveMessage(account: string, m: StoredMessage, replay = false): void {
     const chat = this.canonical(account, m.chatId);
-    (this.messageWrite ??= this.db.prepare(
-      "INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,id,chat,from_me) DO UPDATE SET raw=excluded.raw,text=excluded.text,type=excluded.type",
-    ))
-      // Reuse the compiled insert and history triggers throughout a batch.
-      .run(
+    const raw = this.seal(
+      m,
+      `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`,
+      true,
+    );
+    // Live replays already matched this key. Avoid invalidating history totals
+    // in the BEFORE INSERT trigger for a content-only update.
+    if (
+      !replay ||
+      !this.db
+        .prepare(
+          "UPDATE messages SET raw=?,text=?,type=? WHERE account=? AND id=? AND chat=? AND from_me=?",
+        )
+        .run(raw, m.text, m.type, account, m.id, chat, Number(m.fromMe)).changes
+    )
+      (this.messageWrite ??= this.db.prepare(
+        "INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,id,chat,from_me) DO UPDATE SET raw=excluded.raw,text=excluded.text,type=excluded.type",
+      )).run(
         account,
         m.id,
         chat,
@@ -763,11 +776,7 @@ export class Store {
         m.type,
         m.text,
         m.status,
-        this.seal(
-          m,
-          `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`,
-          true,
-        ),
+        raw,
       );
     this.saveChat(account, chat, null, m.timestamp);
     if (m.fromMe) this.advanceStatus(account, m.id, chat, m.status);
