@@ -465,6 +465,7 @@ export class MetaInbox {
     }
   }
   private watermark(
+    customer: string,
     route: string,
     peer: string,
     stamp: number,
@@ -474,10 +475,10 @@ export class MetaInbox {
       return;
     const changed = this.store.db
       .prepare(
-        `UPDATE meta_messages SET status=? WHERE route=? AND thread=? AND outgoing=1 AND stamp<=?
+        `UPDATE meta_messages SET status=? WHERE customer=? AND route=? AND thread=? AND outgoing=1 AND stamp<=?
       AND (status='accepted' OR (status='delivered' AND ?='read'))`,
       )
-      .run(status, route, hash(route + ":" + peer), stamp, status);
+      .run(status, customer, route, hash(route + ":" + peer), stamp, status);
     this.trackReceipt(route, status, Number(changed.changes));
   }
   ingest(payload: any) {
@@ -633,8 +634,9 @@ export class MetaInbox {
       const kind: Kind = payload.object === "page" ? "messenger" : "instagram",
         target = id(entry?.id);
       if (!target) continue;
-      const route = routeKey(kind, target);
-      if (!this.linked(route)) continue;
+      const route = routeKey(kind, target),
+        bound = this.linked(route);
+      if (!bound) continue;
       for (const ev of items(entry.messaging)) {
         const peer = id(ev?.sender?.id);
         if (!peer || peer === target || id(ev?.recipient?.id) !== target)
@@ -657,13 +659,20 @@ export class MetaInbox {
           this.progress(route, clean(item, 512), "delivered");
         if (ev.delivery?.watermark)
           this.watermark(
+            bound.customer,
             route,
             peer,
             Number(ev.delivery.watermark),
             "delivered",
           );
         if (ev.read?.watermark)
-          this.watermark(route, peer, Number(ev.read.watermark), "read");
+          this.watermark(
+            bound.customer,
+            route,
+            peer,
+            Number(ev.read.watermark),
+            "read",
+          );
         if (ev.read?.mid) this.progress(route, clean(ev.read.mid, 512), "read");
       }
     }
