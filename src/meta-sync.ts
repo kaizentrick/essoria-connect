@@ -35,7 +35,12 @@ type Sync = {
   incomplete?: boolean;
   finished: boolean;
 };
-type Settings = { customer: string; key: string; force: boolean };
+type Settings = {
+  customer: string;
+  key: string;
+  force: boolean;
+  snapshot?: { revision: string; expires: number };
+};
 type Check = () => boolean;
 type Social = "instagram" | "messenger";
 type Health = { checked: number; subscribed?: boolean; unavailable?: boolean };
@@ -65,19 +70,34 @@ export class MetaSync {
     const sweep = () => {
       try {
         for (const row of this.store.db
-          .prepare("SELECT account,id FROM slots WHERE kind='meta-channel'")
+          // Store.seal prefixes each write with a fresh nonce, even within one millisecond.
+          .prepare(
+            "SELECT account,id,hex(substr(data,1,12)) AS revision FROM slots WHERE kind='meta-channel'",
+          )
           .all()) {
           const customer = String(row.account),
-            key = String(row.id);
+            key = String(row.id),
+            queued = this.pending.get(customer + ":" + key)?.snapshot;
+          // The worker still checks the live grant and installation before every refresh.
+          if (
+            queued &&
+            queued.revision === row.revision &&
+            queued.expires > Date.now()
+          )
+            continue;
           const last = this.store.get<Health>("meta-health", customer, key);
           const asset = this.store.get<Asset>("meta-channel", customer, key);
-          if (!asset || !this.allowed(customer)) continue;
+          if (!asset) continue;
           if (asset.expires <= Date.now()) {
-            this.expired(customer, key);
-            continue;
-          }
-          if (!last || last.checked < Date.now() - 15 * minute)
-            this.enqueue(customer, key, false);
+            if (this.allowed(customer)) this.expired(customer, key);
+          } else if (
+            (!last || last.checked < Date.now() - 15 * minute) &&
+            this.allowed(customer)
+          )
+            this.enqueue(customer, key, false, {
+              revision: String(row.revision),
+              expires: asset.expires,
+            });
         }
       } catch (e) {
         this.diagnostics?.failure("integration", "Provider", e);
@@ -92,13 +112,19 @@ export class MetaSync {
     clearInterval(this.poll);
     this.pending.clear();
   }
-  enqueue(customer: string, key: string, force = true) {
+  enqueue(
+    customer: string,
+    key: string,
+    force = true,
+    snapshot?: Settings["snapshot"],
+  ) {
     if (!this.graph || this.stopped) return;
     const id = customer + ":" + key;
     this.pending.set(id, {
       customer,
       key,
       force: force || !!this.pending.get(id)?.force,
+      snapshot,
     });
     this.schedule();
   }
