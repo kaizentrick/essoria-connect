@@ -245,7 +245,7 @@ export class Meta {
           !["CONNECTED", "REGISTERED"].includes(asset.status))
       )
         return [];
-      const { key, channels } = this.sync.display(user.id, asset);
+      const { key, channels } = this.sync.display(user.id, asset, false);
       return channels.flatMap(
         ({ kind, name, key: route, connection, handle }) => {
           const id = this.inbox.channelId(user.id, key, route);
