@@ -13,7 +13,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.4">
     <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
-    <script src="/admin.js?v=3.3" type="module"></script>
+    <script src="/admin.js?v=3.4" type="module"></script>
     ${themeHead}
   </head>
   <body>
@@ -174,7 +174,7 @@ footer{color:var(--body);font-size:.86rem;margin-top:28px}
 `;
 
 export const adminJs = `
-import { createUserDirectory } from "/assets/operator-users.js?v=1.2";
+import { createUserDirectory } from "/assets/operator-users.js?v=1.3";
 import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
 (() => {
   let key = "",

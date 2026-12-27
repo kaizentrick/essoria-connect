@@ -265,7 +265,17 @@ export function createUserDirectory(states, unauthorized) {
     page = 0,
     request = null,
     updated = "";
-  function render(previouslyOpen = new Set()) {
+  function showRows(items, previouslyOpen) {
+    rows.replaceChildren(
+      ...items.map((u) => {
+        const row = userRow(u, states);
+        row.open = previouslyOpen.has(u.email);
+        return row;
+      }),
+    );
+    byId("user-directory").hidden = !items.length;
+  }
+  function render(previouslyOpen = new Set(), reuseFirstPage = false) {
     const query = normalize(search.value.trim());
     const found = users.filter(
       (u) =>
@@ -275,14 +285,8 @@ export function createUserDirectory(states, unauthorized) {
     const pages = Math.ceil(found.length / size);
     page = Math.max(0, Math.min(page, pages - 1));
     const start = page * size;
-    rows.replaceChildren(
-      ...found.slice(start, start + size).map((u) => {
-        const row = userRow(u, states);
-        row.open = previouslyOpen.has(u.email);
-        return row;
-      }),
-    );
-    byId("user-directory").hidden = !found.length;
+    if (!reuseFirstPage || page || query || filter.value !== "all")
+      showRows(found.slice(start, start + size), previouslyOpen);
     byId("user-pages").hidden = pages < 2;
     byId("previous-users").disabled = page === 0;
     byId("next-users").disabled = page + 1 >= pages;
@@ -360,6 +364,15 @@ export function createUserDirectory(states, unauthorized) {
         if (!next) {
           capacity = batch.capacity;
           renderBackup(batch.backup);
+          // Later batches only append older users. Keep totals and filters pending.
+          if (
+            batch.next &&
+            batch.users.length >= size &&
+            page === 0 &&
+            !search.value.trim() &&
+            filter.value === "all"
+          )
+            showRows(batch.users.slice(0, size), expanded);
         }
         data.push(...batch.users);
         next = batch.next;
@@ -403,7 +416,7 @@ export function createUserDirectory(states, unauthorized) {
         byId("qr-availability").dataset.low = String(available <= limit * 0.2);
         byId("qr-availability").hidden = false;
       }
-      render(expanded);
+      render(expanded, rows.childElementCount > 0);
     } catch {
       if (!signal.aborted) {
         reset();
