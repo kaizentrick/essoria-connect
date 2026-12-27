@@ -47,6 +47,7 @@ type Runtime = {
     expiresAt: number;
   }>;
   queue: Promise<void>;
+  groupReads: Map<string | undefined, Promise<any>>;
   retry?: NodeJS.Timeout;
   attempts: number;
   started: number;
@@ -268,6 +269,7 @@ export class Sessions {
       closed: false,
       generation: (old?.generation ?? 0) + 1,
       queue: Promise.resolve(),
+      groupReads: new Map(),
       attempts: old?.attempts ?? 0,
     };
     this.active.set(account.id, rt);
@@ -642,14 +644,14 @@ export class Sessions {
       [...(events["groups.upsert"] ?? []), ...(events["groups.update"] ?? [])],
       (group) => {
         if (group.id) {
-          this.store.remove("group", id, group.id);
+          this.invalidateGroup(rt, id, group.id);
           this.store.saveChat(id, group.id, group.subject ?? null);
         }
       },
     );
     if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
     if (events["group-participants.update"]?.id)
-      this.store.remove("group", id, events["group-participants.update"].id);
+      this.invalidateGroup(rt, id, events["group-participants.update"].id);
     if (connection?.connection === "close") {
       rt.closed = true;
       clearQr(rt);
@@ -1220,9 +1222,41 @@ export class Sessions {
       if (this.sendQueues.get(a.id) === run) this.sendQueues.delete(a.id);
     }
   }
+  private invalidateGroup(rt: Runtime, id: string, jid: string) {
+    rt.groupReads.delete(undefined); // Membership or size can also change the list.
+    rt.groupReads.delete(jid);
+    this.store.remove("group", id, jid);
+  }
+  private readGroups(nameOrId: string, jid?: string) {
+    const { id } = this.store.account(nameOrId);
+    if (jid) {
+      const value = this.store.get<any>("group", id, jid);
+      if (value) return value;
+    }
+    const socket = this.socket(nameOrId),
+      rt = this.active.get(id)!,
+      pending = rt.groupReads.get(jid);
+    if (pending) return pending;
+    const read = (jid ? socket.group(jid) : socket.groups())
+      .then((value) => {
+        if (!jid) return Object.values(value);
+        if (
+          !rt.closed &&
+          this.active.get(id) === rt &&
+          rt.groupReads.get(jid) === read
+        )
+          this.store.put("group", id, jid, value, Date.now() + 60000);
+        return value;
+      })
+      .finally(() => {
+        if (rt.groupReads.get(jid) === read) rt.groupReads.delete(jid);
+      });
+    rt.groupReads.set(jid, read);
+    return read;
+  }
   async groups(id: string) {
-    const groups = await this.socket(id).groups();
-    return Object.values(groups).map((g: any) => ({
+    const groups: any[] = await this.readGroups(id);
+    return groups.map((g) => ({
       id: g.id,
       name: g.subject,
       size: g.size ?? g.participants?.length,
@@ -1230,15 +1264,7 @@ export class Sessions {
   }
   async group(id: string, jid: string) {
     if (!jid.endsWith("@g.us")) throw new Error("Expected a group JID");
-    const a = this.store.account(id);
-    let value = this.store.get<any>("group", a.id, jid);
-    if (!value) {
-      const socket = this.socket(a.id);
-      value = await socket.group(jid);
-      if (this.active.get(a.id)?.socket === socket)
-        this.store.put("group", a.id, jid, value, Date.now() + 60000);
-    }
-    return value;
+    return this.readGroups(id, jid);
   }
   async markViewed(id: string, messages: StoredMessage[]) {
     if (!this.store.get("preferences", id, "read-receipts")) return;
