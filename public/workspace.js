@@ -390,11 +390,12 @@ function renderDirectory() {
         tidy(numberName(a)).includes(query) ||
         (phone && displayNumber(a).includes(phone));
       const isOpen = a.state === "open";
-      card.hidden =
+      const hidden =
         !matches ||
         (state.value === "open" && !isOpen) ||
         (state.value === "other" && isOpen);
-      if (!card.hidden) visible++;
+      if (card.hidden !== hidden) card.hidden = hidden;
+      if (!hidden) visible++;
     });
     byId("no-results").hidden = visible > 0;
   };
