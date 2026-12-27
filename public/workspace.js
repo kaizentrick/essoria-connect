@@ -304,8 +304,18 @@ function setupDialog(trigger, dialog) {
 function status(state) {
   return `<span class="wa-status" data-state="${escape(state)}">${escape(stateText(state))}</span>`;
 }
-function directoryCard(account) {
-  const agents = connections(account);
+function directoryCards() {
+  const memberships = me.agents.map((a) => new Set(a.numberIds));
+  return me.numbers
+    .map((account) =>
+      directoryCard(
+        account,
+        me.agents.filter((_, i) => memberships[i].has(account.id)),
+      ),
+    )
+    .join("");
+}
+function directoryCard(account, agents) {
   return `<a class="instance-card" href="${instanceUrl(account)}" data-state="${escape(account.state)}">
     <span class="card-head"><span class="wa-logo">${waLogo}</span>${status(account.state)}</span>
     <strong>${escape(numberName(account))}</strong>
@@ -357,7 +367,7 @@ function renderDirectory() {
       <label class="filter"><select id="filter-instance" aria-label="Estado"><option value="">Todos los estados</option><option value="open">Conectadas</option><option value="other">Sin conexión</option></select>${icon("more")}</label>
       <button type="button" class="secondary" id="refresh-instances" title="Actualizar estados" aria-label="Actualizar estados">${icon("refresh")}</button>
     </div>
-    <div class="instance-grid${count === 1 ? " single" : ""}">${me.numbers.map(directoryCard).join("")}</div>
+    <div class="instance-grid${count === 1 ? " single" : ""}">${directoryCards()}</div>
     <div id="no-results" class="empty" hidden><h2>Sin resultados</h2><p>Prueba con otro nombre o cambia el filtro de estado.</p><button type="button" id="clear-filter" class="secondary">Borrar filtros</button></div>`
       : `<section class="empty"><span class="wa-logo">${waLogo}</span><h2>Crea tu primera instancia</h2><p>Asigna un nombre a tu número y vincúlalo con un código QR.</p>${addButton}</section>`);
   if (!atLimit) bindNumberForm();

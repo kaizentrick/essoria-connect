@@ -9,7 +9,12 @@ test("directory refresh still checks the session and redraws changed instances",
       { id: "a", state: "open" },
       { id: "b", state: "paused" },
     ],
-    agents: [],
+    agents: [
+      { name: "Alpha", numberIds: ["b", "a", "a"] },
+      { name: "Beta", numberIds: ["a"] },
+      { name: "Gamma", numberIds: ["a"] },
+      { name: "Delta", numberIds: ["a"] },
+    ],
   };
   let renders = 0;
   const focused = [];
@@ -27,6 +32,7 @@ test("directory refresh still checks the session and redraws changed instances",
         this.html = html;
       },
     },
+    "agent-guide": { content: { getElementById: () => null } },
     "refresh-instances": button,
     "find-instance": { dispatchEvent() {} },
     "filter-instance": {},
@@ -55,13 +61,26 @@ test("directory refresh still checks the session and redraws changed instances",
   await refresh();
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(renders, 1);
+  const cards = () =>
+    nodes["workspace-content"].html.split('class="instance-card"').slice(1);
+  const [a, b] = cards();
+  assert.match(a, /4 agentes/);
+  assert.deepEqual(
+    Array.from(a.matchAll(/class="agent-initial"[^>]*>(.)/g), (m) => m[1]),
+    ["A", "B", "G"],
+  );
+  assert.match(b, /1 agente/);
   me.numbers[1].state = "open";
   await refresh();
   assert.equal(renders, 2);
   assert.match(nodes["workspace-content"].html, /2 conectadas/);
+  me.agents.shift();
+  await refresh();
+  assert.match(cards()[0], /3 agentes/);
+  assert.match(cards()[1], /Sin agentes/);
   me.user.id = "other";
   await refresh();
   assert.equal(location.reload.mock.callCount(), 1);
-  assert.deepEqual(focused, [true, true]);
-  assert.equal(renders, 2);
+  assert.deepEqual(focused, [true, true, true]);
+  assert.equal(renders, 3);
 });
