@@ -71,6 +71,32 @@ test("account keys filter discovery and enforce read/send/manage boundaries on d
   assert.equal(f.access.identify(issued.token), null);
   assert.equal(f.access.resolve(p), null);
 });
+test("search loads only the exact authorized QR source, never a matching name", async (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("A").id,
+    b = f.store.createAccount("B").id,
+    other = f.store.createAccount(b).id,
+    grant = (ids) =>
+      f.access.identify(f.access.issue(a, ["read"], 1, "Search", ids).token),
+    search = (p, source, kind) =>
+      f.tools.execute("essoria_search", { source, kind }, p);
+  const reads = t.mock.method(f.store, "accounts");
+  for (const p of [f.access.owner(), grant([a, b])]) {
+    const { items } = textResult(await search(p, b));
+    assert.deepEqual(
+      items.map((item) => item.account),
+      [b],
+    );
+    assert.deepEqual(
+      reads.mock.calls.at(-1).result.map((row) => row.id),
+      [b],
+    );
+  }
+  assert.ok((await search(grant([a, other]), b)).isError);
+  assert.ok((await search(grant([]), a)).isError);
+  assert.ok((await search(f.access.owner(), b, "instagram")).isError);
+  assert.equal(reads.mock.callCount(), 2);
+});
 test("HTTP and stdio speak standard MCP, share one daemon, and expose no account data anonymously", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "wa-mcp-http-"));
   initialize(dir);

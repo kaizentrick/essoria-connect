@@ -163,16 +163,13 @@ export function searchSpec(
         { meta, track } = services();
       const qr =
         p.permissions.includes("read") &&
-        (!p.customerId || !!p.accountIds?.length);
-      const accounts = qr
-        ? store
-            .accounts(p.accountIds ?? (p.accountId ? [p.accountId] : undefined))
-            .filter(
-              (n) =>
-                (!a.source || n.id === a.source) &&
-                (!a.kind || a.kind === "qr"),
-            )
-        : [];
+        (!p.customerId || !!p.accountIds?.length) &&
+        (!a.kind || a.kind === "qr");
+      const allowed = p.accountIds ?? (p.accountId ? [p.accountId] : undefined);
+      const accounts =
+        qr && (!a.source || !allowed || allowed.includes(a.source))
+          ? store.accounts(a.source ? [a.source] : allowed)
+          : [];
       const ctx =
         meta &&
         p.customerId &&
