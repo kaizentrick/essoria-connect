@@ -253,3 +253,36 @@ test("history counts invalidate both sides of a direct key replacement", (t) => 
   store.db.exec("UPDATE OR REPLACE messages SET id='m2' WHERE id='m1'");
   assert.equal(store.historyCounts("one").messages, 1);
 });
+
+test("new chats keep live totals accurate across batches, replacements and external writes", (t) => {
+  const f = fixture(t),
+    { store, sessions } = f,
+    a = store.createAccount("A").id,
+    other = new Store(join(f.dir, "whatsapp.sqlite"), f.config.masterKey);
+  t.after(() => other.close());
+  assert.equal(store.historyCounts(a).chats, 0);
+  store.transaction(() => {
+    for (const n of [3, 1, 2])
+      sessions.ingest(a, {
+        ...message(String(n), n + "@lid"),
+        messageTimestamp: n,
+      });
+    store.db
+      .prepare("INSERT OR REPLACE INTO chats(account,jid) VALUES(?,?)")
+      .run(a, "1@lid");
+  });
+  assert.deepEqual(store.historyCounts(a), {
+    chats: 3,
+    messages: 3,
+    oldest: 1,
+    newest: 3,
+  });
+  store.saveChat(a, "4@lid", null);
+  other.db.prepare("DELETE FROM messages WHERE account=? AND ts=3").run(a);
+  assert.deepEqual(store.historyCounts(a), {
+    chats: 4,
+    messages: 2,
+    oldest: 1,
+    newest: 2,
+  });
+});

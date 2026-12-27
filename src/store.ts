@@ -145,7 +145,7 @@ export class Store {
     this.db.exec(`
       CREATE TEMP TABLE history_counts(account TEXT PRIMARY KEY,version,chats,messages,oldest,newest) WITHOUT ROWID;
       CREATE TEMP TRIGGER history_chats_add AFTER INSERT ON main.chats
-        BEGIN DELETE FROM history_counts WHERE account=NEW.account; END;
+        BEGIN UPDATE history_counts SET chats=NULL WHERE account=NEW.account; END;
       CREATE TEMP TRIGGER history_messages_replace BEFORE INSERT ON main.messages
         WHEN EXISTS (SELECT 1 FROM history_counts) BEGIN
         DELETE FROM history_counts WHERE account=NEW.account AND EXISTS (
@@ -502,12 +502,21 @@ export class Store {
     }[];
   }
   historyCounts(account: string) {
+    const current =
+      "account=? AND version=(SELECT data_version FROM pragma_data_version)";
     const { chats, messages, oldest, newest } =
       this.db
         .prepare(
-          "SELECT * FROM history_counts WHERE account=? AND version=(SELECT data_version FROM pragma_data_version)",
+          `SELECT * FROM history_counts WHERE ${current} AND chats IS NOT NULL`,
         )
         .get(account) ??
+      // Recount chats once per batch, leaving the larger message totals intact.
+      this.db
+        .prepare(
+          `UPDATE history_counts SET chats=(SELECT count(*) FROM chats WHERE account=?)
+          WHERE ${current} RETURNING *`,
+        )
+        .get(account, account) ??
       this.db
         .prepare(
           `
