@@ -132,9 +132,48 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   if (a.query) {
     const terms = fold(a.query).match(/[\p{L}\p{N}]+/gu);
     if (store.fullText && terms) {
+      const match = terms.map((t) => '"' + t + '"*').join(" AND ");
+      if (
+        ids.length === 1 &&
+        !pos &&
+        !a.before &&
+        !a.chat &&
+        !a.media &&
+        a.fromMe === undefined
+      ) {
+        // Hold the FTS read open while checking the same SQLite snapshot.
+        const sample = 256;
+        const hits = store.db.prepare(
+          `SELECT json_group_array(rid) AS ids,min(rid) AS first,count(*) AS n
+           FROM (SELECT rowid AS rid FROM qr_text WHERE qr_text MATCH ?
+                 ORDER BY rowid DESC LIMIT ?)`,
+        );
+        for (const head of hits.iterate(match, sample)) {
+          if (!head.n) return [];
+          const rows = store.db
+            .prepare(
+              `${sql} AND m.rowid IN (SELECT value FROM json_each(?))
+               ORDER BY m.ts DESC,m.rowid DESC LIMIT ?`,
+            )
+            .all(...args, head.ids as string, a.limit + 1) as QRow[];
+          if (Number(head.n) < sample) return rows;
+          // Late imports can reorder time. An omitted match can only beat
+          // the lookahead with a strictly newer timestamp, since its rowid
+          // is lower. Fall back to the full index whenever that's possible.
+          if (
+            rows.length > a.limit &&
+            !store.db
+              .prepare(
+                "SELECT 1 FROM messages WHERE account=? AND ts>? AND rowid<? LIMIT 1",
+              )
+              .get(ids[0]!, rows[a.limit]!.ts, head.first as number)
+          )
+            return rows;
+        }
+      }
       sql +=
         " AND m.rowid IN (SELECT rowid FROM qr_text WHERE qr_text MATCH ?)";
-      args.push(terms.map((t) => '"' + t + '"*').join(" AND "));
+      args.push(match);
     } else {
       sql += " AND essoria_match(?,m.text)";
       args.push(fold(a.query));
