@@ -171,6 +171,8 @@ export class Tools {
       run,
       ownerOnly,
     });
+    // Only the immutable object for this socket and generation owns its PNG.
+    const pairingImages = new WeakMap<object, string | Promise<string>>();
     this.specs = [
       searchSpec(store, () => ({ meta: this.meta, track: this.track })),
       spec(
@@ -226,20 +228,35 @@ export class Tools {
         async (a, p) => {
           const ac = scope(a, p),
             qr = this.sessions.qr(ac.id);
-          if (!qr)
-            return {
-              account: ac.id,
-              state: ac.state,
-              linked: this.sessions.hasLinkedSession(ac.id),
-              qr: null,
-            };
-          const url = await QRCode.toDataURL(qr.value, {
-            errorCorrectionLevel: "L",
-            margin: 4,
-            width: 360,
+          const unavailable = (state: string) => ({
+            account: ac.id,
+            state,
+            linked: this.sessions.hasLinkedSession(ac.id),
+            qr: null,
           });
+          if (!qr) return unavailable(ac.state);
+          let image = pairingImages.get(qr);
+          if (!image) {
+            image = QRCode.toDataURL(qr.value, {
+              errorCorrectionLevel: "L",
+              margin: 4,
+              width: 360,
+            })
+              .then((url) => url.split(",")[1]!)
+              .catch((error) => {
+                pairingImages.delete(qr);
+                throw error;
+              });
+            pairingImages.set(qr, image);
+          }
+          if (typeof image !== "string") {
+            image = await image;
+            if (this.sessions.qr(ac.id) !== qr)
+              return unavailable(this.store.account(ac.id).state);
+            pairingImages.set(qr, image);
+          }
           return {
-            __image: url.split(",")[1],
+            __image: image,
             account: ac.id,
             generation: qr.generation,
             createdAt: qr.createdAt,
