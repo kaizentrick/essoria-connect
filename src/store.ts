@@ -407,15 +407,23 @@ export class Store {
       this.db
         .prepare("INSERT OR REPLACE INTO aliases VALUES(?,?,?)")
         .run(account, alias, canonical);
-      const rows = this.db
-        .prepare("SELECT * FROM messages WHERE account=? AND chat=?")
-        .all(account, alias) as Row[];
-      for (const r of rows) {
+      // Snapshot IDs and statuses before writing to messages. Including status
+      // keeps the original non-covering scan order even after ANALYZE.
+      const snapshot = this.db.prepare(
+        "SELECT rowid,status FROM messages WHERE account=? AND chat=?",
+      );
+      snapshot.setReadBigInts(true);
+      let load: StatementSync | undefined;
+      for (const { rowid, status } of snapshot.all(account, alias)) {
+        load ??= this.db.prepare(
+          "SELECT id,chat,from_me,raw FROM messages WHERE rowid=? AND account=? AND chat=?",
+        );
+        const r = load.get(rowid!, account, alias)!;
         const m = this.open(
           r.raw as Uint8Array,
           `message:${account}:${r.id}:${r.chat}:${r.from_me}`,
         );
-        this.saveMessage(account, { ...m, status: r.status });
+        this.saveMessage(account, { ...m, status });
       }
       this.db
         .prepare("DELETE FROM messages WHERE account=? AND chat=?")
