@@ -353,19 +353,18 @@ export class AgentEvents {
       Date.now(),
     ) as Sub[]) {
       const c = this.store.get<Config>("agent-callback", account, row.id);
-      if (!c || !this.allowed(row.owner, account) || (c.newChat && !newChat))
-        continue;
-      if (c.contact) {
-        const wanted = this.store.canonical(
-          account,
-          c.contact + "@s.whatsapp.net",
-        );
-        if (
+      if (!c || (c.newChat && !newChat)) continue;
+      const wanted =
+        c.contact &&
+        this.store.canonical(account, c.contact + "@s.whatsapp.net");
+      if (
+        (c.contact &&
           ![m.participant ?? m.chatId, m.participantAlt ?? m.remoteJidAlt].some(
             (v) => v && this.store.canonical(account, v) === wanted,
-          )
-        )
-          continue;
+          )) ||
+        !this.allowed(row.owner, account)
+      ) {
+        continue;
       }
       this.queueDelivery.run(
         randomUUID(),
