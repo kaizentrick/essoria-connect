@@ -43,3 +43,29 @@ test("monthly usage stays isolated when a full database defers indexing and retr
   await indexed.removeNumber("owner", extra);
   assert.equal(indexed.companyUsage(user.get("owner")), 2);
 });
+
+test("owner usage follows current UTC month, archived requests and account identity", (t) => {
+  const { store, access, sessions, tools, config } = fixture(t),
+    db = store.db,
+    portal = new Portal(store, access, sessions, tools, config, {}),
+    main = store.createAccount("main").id,
+    owner = { id: "owner", owner_access: 1, account: null };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 1, 1) - 1 });
+  db.exec(`
+    INSERT INTO customers(id,owner_access) VALUES('owner',1);
+    INSERT INTO removed_number_usage VALUES('owner','2026-01',3);`);
+  assert.equal(portal.companyUsage(owner), 3);
+  db.prepare("INSERT INTO company_numbers VALUES('owner',?)").run(main);
+  db.prepare(
+    "INSERT INTO send_usage VALUES(?,'a','2026-01',0),(?,'b','2026-02',0)",
+  ).run(main, main);
+  assert.equal(portal.companyUsage(owner), 4);
+  owner.account = main;
+  assert.equal(portal.companyUsage(owner), 5);
+  t.mock.timers.tick(1);
+  assert.equal(portal.companyUsage(owner), 2);
+  owner.account = "main";
+  assert.equal(portal.companyUsage(owner), 2);
+  owner.account = "missing";
+  assert.throws(() => portal.companyUsage(owner), /Account not found/);
+});
