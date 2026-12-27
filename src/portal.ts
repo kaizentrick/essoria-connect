@@ -841,9 +841,11 @@ export class Portal {
     );
   }
   private agentGroups(u: any) {
-    const tokens = this.numbers(u)
-      .flatMap((a) => this.access.tokens(a.id))
-      .concat(this.access.channelTokens(u.id))
+    const tokens = this.access
+      .tokens(
+        this.numbers(u).map((a) => a.id),
+        u.id,
+      )
       .sort(
         (a, b) =>
           (b.expiresAt || Infinity) - (a.expiresAt || Infinity) ||
