@@ -745,15 +745,22 @@ export class Store {
         })[0]
       : undefined;
   }
-  saveMessage(account: string, m: StoredMessage, replay = false): void {
+  private messageLookup?: StatementSync;
+  saveMessage(account: string, m: StoredMessage, replay?: boolean): void {
     const chat = this.canonical(account, m.chatId);
     const raw = this.seal(
       m,
       `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`,
       true,
     );
-    // Live replays already matched this key. Avoid invalidating history totals
-    // in the BEFORE INSERT trigger for a content-only update.
+    // A send echoes as an append. Check standalone writes before INSERT
+    // invalidates history totals, without adding a lookup per bulk import row.
+    if (replay === undefined && !this.db.isTransaction) {
+      this.messageLookup ??= this.db.prepare(
+        "SELECT 1 FROM messages WHERE account=? AND id=? AND chat=? AND from_me=?",
+      );
+      replay = !!this.messageLookup.get(account, m.id, chat, Number(m.fromMe));
+    }
     if (
       !replay ||
       !this.db
