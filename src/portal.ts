@@ -275,6 +275,21 @@ export class Portal {
         );
     };
     this.meta = new Meta(this, options.meta, route);
+    // SQLITE_FULL during indexing can roll back a caller's entire transaction.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS usage_month ON send_usage(account,month)",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for usage index, retrying on next open",
+        );
+      }
+    }
     tools.meta = this.meta;
     tools.specs.push(...metaTools(this.meta));
     route("get", "/api/app/config", (_req, res) =>
@@ -1180,15 +1195,27 @@ export class Portal {
   }
   companyUsage(u: any): number {
     if (u.owner_access !== 1) return this.cycleUsage(u);
-    const archived = this.store.db
+    const month = new Date().toISOString().slice(0, 7);
+    const counts = this.store.db
       .prepare(
-        "SELECT requests FROM removed_number_usage WHERE customer=? AND month=?",
+        `WITH numbers(id) AS (
+          SELECT :primary WHERE :primary IS NOT NULL
+          UNION ALL SELECT account FROM company_numbers WHERE customer=:customer
+        )
+        SELECT (SELECT requests FROM removed_number_usage WHERE customer=:customer AND month=:month) AS archived,
+          SUM((SELECT COUNT(*) FROM send_usage WHERE account=n.id AND month=:month)) AS active,
+          MAX(a.id IS NULL OR x.name IS NOT NULL) AS ambiguous
+        FROM numbers n LEFT JOIN accounts a ON a.id=n.id LEFT JOIN accounts x ON x.name=n.id`,
       )
-      .get(u.id, new Date().toISOString().slice(0, 7));
-    return this.numbers(u).reduce(
-      (sum, a) => sum + this.usage(a.id),
-      Number(archived?.requests ?? 0),
-    );
+      .get({ primary: u.account || null, customer: u.id, month })!;
+    const archived = Number(counts.archived ?? 0);
+    // Preserve Store.account's ID-or-name lookup and errors for unusual references.
+    if (counts.ambiguous)
+      return this.numbers(u).reduce(
+        (sum, a) => sum + this.usage(a.id),
+        archived,
+      );
+    return archived + Number(counts.active ?? 0);
   }
   checkSend(account: string, requestId: string): void {
     const u = this.customerForAccount(account);
