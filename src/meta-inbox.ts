@@ -171,6 +171,20 @@ export class MetaInbox {
       }
     }
     this.purge();
+    // A failed index build (SQLITE_FULL) can roll back the caller’s transaction.
+    if (store.db.isTransaction) return;
+    try {
+      store.db.exec(
+        "CREATE INDEX IF NOT EXISTS meta_inflight ON meta_messages(route) WHERE status='sending'",
+      );
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error;
+      console.warn(
+        "Essoria: insufficient space for pending receipt index, retrying on next open",
+      );
+    }
   }
   purge() {
     const now = Date.now();
