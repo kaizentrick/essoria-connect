@@ -1,4 +1,4 @@
-import { byId as $, request, notice } from "./essoria.js?v=3.3";
+import { byId as $, request, notice } from "./essoria.js?v=3.4";
 const names = {
   messenger: "Messenger",
   instagram: "Instagram",
@@ -91,11 +91,12 @@ export async function messages({
   const controller = new AbortController(),
     { signal } = controller;
   let reads = new AbortController();
-  const api = (path = "", data, service = "meta") =>
+  const api = (path = "", data, service = "meta", previous) =>
     request(
       "/api/app/" + service + (path ? "/" + path : ""),
       data,
       data === undefined ? reads.signal : undefined,
+      previous,
     );
   // Seat limits apply in account order, before sorting or hiding empty slots.
   const entitled = me.billing.accessActive
@@ -154,7 +155,8 @@ export async function messages({
     "/app/mensajes?" +
     (c.kind === "qr" ? "qr=" : "canal=") +
     encodeURIComponent(c.key);
-  const inboxApi = (path, data) => api(path, data, isQR() ? "qr" : "meta");
+  const inboxApi = (path, data, previous) =>
+    api(path, data, isQR() ? "qr" : "meta", previous);
   if (status) {
     history.replaceState(null, "", location.pathname);
     if (Object.hasOwn(warnings, status)) notice(warnings[status]);
@@ -351,6 +353,7 @@ export async function messages({
   function stop() {
     clearTimeout(poll);
     reads.abort();
+    lastList = lastLog = null;
     reads = new AbortController();
     epoch++;
     busy = false;
@@ -526,7 +529,6 @@ export async function messages({
     remotePartial = localMore = false;
     rows = [];
     canReply = null;
-    lastLog = "";
     const c = selected(),
       room = $("mc-room"),
       item = threads.find((t) => t.thread === key);
@@ -827,8 +829,8 @@ export async function messages({
     }
     log(localMore, initial, !initial);
   }
-  let lastList = "",
-    lastLog = "";
+  let lastList = null,
+    lastLog = null;
   async function sync(down = false) {
     if (signal.aborted || tab !== "inbox" || busy || sending || !selected())
       return;
@@ -845,7 +847,12 @@ export async function messages({
         offset: String(pageOffset),
       });
       if (isQR() && search.trim()) params.set("q", search.trim());
-      const list = await inboxApi("threads?" + params);
+      const page = await inboxApi(
+        "threads?" + params,
+        undefined,
+        down ? null : lastList,
+      );
+      const list = page.value;
       if (n !== epoch) return;
       threads = list.items;
       const c = selected();
@@ -854,9 +861,8 @@ export async function messages({
         c.sync = list.sync;
       }
       syncStatus(c, list.sync);
-      const snapshot = JSON.stringify(list);
-      if (snapshot !== lastList || down) {
-        lastList = snapshot;
+      if (page !== lastList) {
+        lastList = page;
         threadList(list.more);
       }
       const item = threads.find((t) => t.thread === current);
@@ -870,9 +876,12 @@ export async function messages({
         if (!remoteState) await fetchHistory(true);
         return;
       }
-      const batch = await inboxApi(
+      const logPage = await inboxApi(
         "messages?" + new URLSearchParams({ route: chosen, thread: current }),
+        undefined,
+        down ? null : lastLog,
       );
+      const batch = logPage.value;
       if (n !== epoch) return;
       if (isQR()) {
         c.state = batch.state;
@@ -880,9 +889,8 @@ export async function messages({
         syncStatus(c, c.sync);
         compose(item);
       }
-      const signature = JSON.stringify(batch);
-      if (signature !== lastLog || down) {
-        lastLog = signature;
+      if (logPage !== lastLog) {
+        lastLog = logPage;
         const known = new Set(batch.items.map((m) => m.id));
         const earlier = historyOffset
           ? rows.filter((m) => !known.has(m.id) && m.at <= batch.items[0]?.at)
@@ -900,7 +908,7 @@ export async function messages({
         });
     } catch (e) {
       if (n !== epoch || sending) return;
-      lastList = lastLog = "";
+      lastList = lastLog = null;
       $("mc-threads").innerHTML =
         `<p class="mc-list-empty" role="status">${esc(e.message)}</p><button class="mc-text" data-do="refresh">Reintentar</button>`;
       if (current) {
@@ -1115,7 +1123,7 @@ export async function messages({
       drafts.clear();
       threads = [];
       rows = [];
-      lastList = lastLog = chosen = current = "";
+      chosen = current = "";
       pageOffset = 0;
       change("channels");
       notice(
@@ -1144,7 +1152,6 @@ export async function messages({
     rows = [];
     remoteRows = [];
     remoteThread = nextCursor = "";
-    lastList = lastLog = "";
   };
   root.addEventListener(
     "click",

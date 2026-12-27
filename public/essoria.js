@@ -1,10 +1,16 @@
 export { byId, route, request, notice };
 const byId = (id) => document.getElementById(id),
   route = document.body.dataset.route;
-async function request(path, body, signal) {
+async function request(path, body, signal, previous) {
+  const same = body === undefined && previous?.path === path && previous.value;
+  const tag = same && previous.etag;
   const res = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: tag
+      ? { "Cache-Control": "no-store", "If-None-Match": tag }
+      : body === undefined
+        ? {}
+        : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     signal,
@@ -16,6 +22,7 @@ async function request(path, body, signal) {
       "No se pudo conectar con Essoria. Comprueba tu conexión y vuelve a intentarlo.",
     );
   });
+  if (tag && res.status === 304) return previous;
   const value = await res.json().catch((error) => {
     if (error.name === "AbortError") throw error;
     return {};
@@ -27,6 +34,17 @@ async function request(path, body, signal) {
       document.dispatchEvent(new CustomEvent("sessionexpired"));
     }
     throw new Error(value?.error || "No se pudo completar la operación.");
+  }
+  // Only inbox polls opt in with null for the first page or the prior result.
+  if (body === undefined && previous !== undefined) {
+    const etag = res.headers.get("etag");
+    if (
+      same &&
+      previous.etag === etag &&
+      JSON.stringify(previous.value) === JSON.stringify(value)
+    )
+      return previous;
+    return { path, etag, value };
   }
   return value;
 }
