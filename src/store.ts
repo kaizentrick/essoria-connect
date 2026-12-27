@@ -644,8 +644,9 @@ export class Store {
            (SELECT name FROM contacts WHERE account=c.account AND jid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND lid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND phone=c.jid AND name<>'' LIMIT 1),
-           (SELECT x.name FROM aliases a JOIN contacts x ON x.account=a.account AND x.jid=a.alias
-           WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' LIMIT 1)) display
+           -- Start with this chat's aliases, never the account-wide directory.
+           (SELECT x.name FROM aliases a CROSS JOIN contacts x ON x.account=a.account AND x.jid=a.alias
+           WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' ORDER BY a.rowid LIMIT 1)) display
         FROM chats c WHERE ${
           browse
             ? `c.rowid IN (
