@@ -158,7 +158,7 @@ export class Store {
         "CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid)",
       );
       this.largeDirectory = this.db.prepare(
-        "SELECT 1 FROM contacts WHERE account=? LIMIT 1 OFFSET 2048",
+        "SELECT 1 FROM contacts WHERE account=? LIMIT 1 OFFSET ?",
       );
     } catch (error) {
       const sqlite = error as { code?: string; errcode?: number };
@@ -520,12 +520,12 @@ export class Store {
         .join(" UNION ALL ");
       if (!q) return page(`(${source})`, ...ids);
       // A full page in the ordered prefix cannot be displaced by later rows.
-      if (
-        offset + limit <= 128 &&
-        ids.some((id) => this.largeDirectory?.get(id))
-      ) {
+      // Keep each probe below 1/16 of a directory so misses stay bounded.
+      for (const size of [128, 1024]) {
+        if (offset + limit > size) continue;
+        if (!ids.some((id) => this.largeDirectory?.get(id, size * 16))) break;
         const rows = page(
-          `(${source} ORDER BY name,account,jid LIMIT 128)`,
+          `(${source} ORDER BY name,account,jid LIMIT ${size})`,
           ...ids,
         );
         if (rows.length === limit) return rows;
