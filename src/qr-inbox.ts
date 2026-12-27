@@ -106,14 +106,18 @@ export function qrInbox(portal: Portal, route: Route) {
       .update(JSON.stringify(["qr-inbox-v1", ...values]))
       .digest("base64url");
   function access(user: ReturnType<Portal["user"]>, route: string) {
-    const index = portal.numberIds(user).indexOf(route);
-    if (index < 0) throw missing();
-    const limit = portal.numberLimit(user);
-    if (limit !== null && index >= limit)
-      throw problem(
-        403,
-        "Revisa el acceso y la cantidad de números de tu plan en Mi cuenta.",
-      );
+    if (user.owner_access === 1) {
+      if (!portal.ownsNumber(user, route)) throw missing();
+    } else {
+      const index = portal.numberIds(user).indexOf(route);
+      if (index < 0) throw missing();
+      const limit = portal.numberLimit(user);
+      if (limit !== null && index >= limit)
+        throw problem(
+          403,
+          "Revisa el acceso y la cantidad de números de tu plan en Mi cuenta.",
+        );
+    }
     const [account] = store.accounts([route]);
     if (!account) throw missing();
     // The row only locates a candidate. Verify its identity, owner, number and
