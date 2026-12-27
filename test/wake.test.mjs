@@ -61,3 +61,32 @@ test("wake narrows grant reads while respecting moves, rollback, epochs and revo
   await wake.drain();
   assert.deepEqual(sent, ["first", "second", "restored", "moved"]);
 });
+
+test("new-chat wake skips repeat grant reads and rechecks matching arrivals", async (t) => {
+  const { store, access } = fixture(t),
+    a = store.createAccount("A"),
+    b = store.createAccount("B"),
+    { id } = access.issue(a.id, ["read"], 1, "Team", [a.id, b.id]),
+    sent = [],
+    wake = new Wake(store, async (_, event) => sent.push(event.messageId)),
+    settings = { contacts: [], url: "https://agent.example.test" },
+    enqueue = (message, first = false) =>
+      wake.enqueue(a.id, { id: message, chatId: "peer@lid" }, first);
+  wake.configure(id, { ...settings, mode: "new" });
+  enqueue("cold repeat");
+  const read = t.mock.method(store, "get");
+  enqueue("warm repeat");
+  assert.ok(!read.mock.calls.some((c) => c.arguments[0] === "access-key"));
+  enqueue("first", true);
+  await wake.drain();
+  wake.configure(id, { ...settings, mode: "all" });
+  enqueue("all");
+  await wake.drain();
+  store.updateAccount(b.id, { epoch: 1 });
+  enqueue("invalid team", true);
+  assert.equal(
+    store.db.prepare("SELECT count(*) AS n FROM wake_queue").get().n,
+    0,
+  );
+  assert.deepEqual(sent, ["first", "all"]);
+});
