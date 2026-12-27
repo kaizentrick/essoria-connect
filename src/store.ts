@@ -415,6 +415,16 @@ export class Store {
       ({ account, ...row }) => row,
     );
   }
+  private inboxProbe?: StatementSync;
+  private sparseInbox(account: string) {
+    // With less than a full page plus its lookahead, the ordered scan has
+    // to visit every chat. Keep both index probes bounded.
+    this.inboxProbe ??= this.db.prepare(`
+      SELECT 1 WHERE
+        NOT EXISTS (SELECT 1 FROM messages WHERE account=? LIMIT 1 OFFSET 50)
+        AND EXISTS (SELECT 1 FROM chats WHERE account=? LIMIT 1 OFFSET 512)`);
+    return this.inboxProbe.get(account, account);
+  }
   searchChats(
     accounts: string[],
     limit: number,
@@ -423,12 +433,25 @@ export class Store {
     unreadOnly = false,
     inbox = false,
   ) {
+    // During partial sync start from message-bearing chats, keeping real
+    // row IDs. The probe only picks the plan. The query rechecks all rows.
+    const sparse =
+      inbox && accounts.length === 1 && this.sparseInbox(accounts[0]!);
     const q = fold(query),
       ids = JSON.stringify(accounts),
       single = inbox && accounts.length === 1;
     return this.db
       .prepare(
         `
+      ${
+        sparse
+          ? `WITH chats AS MATERIALIZED (
+        SELECT t.rowid AS rowid,t.*
+        FROM (SELECT DISTINCT account,chat FROM messages WHERE account=?) m
+        CROSS JOIN main.chats t ON t.account=m.account AND t.jid=m.chat
+      )`
+          : ""
+      }
       SELECT account,jid,display AS name,kind,ts,unread${inbox ? ",rid" : ""} FROM (
         SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox ? "c.rowid AS rid," : ""}
           COALESCE(NULLIF(c.name,''),
@@ -451,6 +474,7 @@ export class Store {
     `,
       )
       .all(
+        ...(sparse ? accounts : []),
         single ? accounts[0]! : ids,
         Number(unreadOnly),
         q,
