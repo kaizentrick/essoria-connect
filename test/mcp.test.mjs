@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,6 +10,26 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { initialize, loadConfig } from "../dist/config.js";
 import { Service } from "../dist/service.js";
 import { fixture, connected, textResult, fakeDriver } from "./helpers.mjs";
+test("local CLI commands run without loading server or MCP dependencies", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "essoria-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (command) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--permission",
+        "--allow-fs-read=dist",
+        "--allow-fs-read=" + dir,
+        "--allow-fs-write=" + dir,
+        "dist/cli.js",
+        command,
+      ],
+      { env: { WA_DATA_DIR: dir }, encoding: "utf8" },
+    );
+  assert.match(run("--help"), /Commands:/);
+  assert.match(run("init"), /Initialized/);
+  assert.deepEqual(JSON.parse(run("account:list")), []);
+});
 test("account keys filter discovery and enforce read/send/manage boundaries on direct calls", async (t) => {
   const f = fixture(t),
     { account } = await connected(f),
