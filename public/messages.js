@@ -24,15 +24,16 @@ const platform = (kind, size = 26) => {
 };
 const stack = (kinds) =>
   `<span class="brand-stack">${kinds.map((k) => platform(k, 30)).join("")}</span>`;
-const humanTime = (ms) =>
-  new Intl.DateTimeFormat("es-MX", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(ms);
-const when = (ms) =>
-  new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short" }).format(
-    ms,
-  );
+function dates() {
+  return {
+    humanTime: new Intl.DateTimeFormat("es-MX", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format,
+    when: new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short" })
+      .format,
+  };
+}
 const today = (ms) => new Date(ms).toDateString() === new Date().toDateString();
 const warnings = {
   "sin-activos":
@@ -51,6 +52,21 @@ const description = {
   channels: "Administra tus canales de Meta y tus números de WhatsApp por QR.",
   templates: "Gestiona las plantillas de servicio de WhatsApp Business.",
 };
+
+// Compare the live nodes, including their text and attributes, without retaining a copy of the log.
+export function updateLog(el, next) {
+  let current = el.firstChild;
+  while (current && current.isEqualNode(next.firstChild)) {
+    current = current.nextSibling;
+    next.firstChild.remove();
+  }
+  while (current) {
+    const stale = current;
+    current = current.nextSibling;
+    stale.remove();
+  }
+  el.append(next);
+}
 
 export async function messages({
   root,
@@ -454,6 +470,7 @@ export async function messages({
       .join(" · ");
   }
   function threadList(more) {
+    const { humanTime, when } = dates();
     const el = $("mc-threads"),
       before = el.scrollTop;
     const active = document.activeElement?.dataset?.thread;
@@ -647,6 +664,7 @@ export async function messages({
         : item.historyOnly
           ? "Historial de Meta. Espera un nuevo mensaje para responder."
           : "La ventana de atención terminó. Espera otro mensaje para responder.";
+    const { humanTime, when } = dates();
     $("mc-until").textContent = active
       ? "Puedes responder hasta el " +
         when(item.until) +
@@ -654,7 +672,7 @@ export async function messages({
         humanTime(item.until)
       : "";
   }
-  function attachments(m) {
+  function attachments(m, channel, viaQR) {
     return (m.attachments || [])
       .map((media, index) => {
         const name =
@@ -667,8 +685,8 @@ export async function messages({
           }[media.kind] ||
           "Archivo";
         if (
-          (isQR() && selected().state !== "open") ||
-          (m.outgoing && selected().kind === "whatsapp" && !m.remote)
+          (viaQR && channel.state !== "open") ||
+          (m.outgoing && channel.kind === "whatsapp" && !m.remote)
         )
           return `<small>${esc(name)}</small>`;
         const q = new URLSearchParams({
@@ -678,16 +696,18 @@ export async function messages({
           index: String(index),
         });
         if (m.remote && m.messageId) q.set("historyThread", remoteThread);
-        return `<a class="mc-file" href="/api/app/${isQR() ? "qr" : "meta"}/media?${esc(q.toString())}" download referrerpolicy="no-referrer">Descargar ${esc(name)}</a>`;
+        return `<a class="mc-file" href="/api/app/${viaQR ? "qr" : "meta"}/media?${esc(q.toString())}" download referrerpolicy="no-referrer">Descargar ${esc(name)}</a>`;
       })
       .join("");
   }
   function log(more, down = false, older = false) {
-    const el = $("mc-log");
+    const el = $("mc-log"),
+      channel = selected(),
+      viaQR = isQR();
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     localMore = more;
     const available =
-      !isQR() && threads.find((t) => t.thread === current)?.history;
+      !viaQR && threads.find((t) => t.thread === current)?.history;
     const known = new Set(rows.flatMap((m) => [m.id, m.historyId]));
     const combined = [
       ...remoteRows.filter((m) => !known.has(m.id)),
@@ -699,21 +719,47 @@ export async function messages({
         : nextCursor
           ? "Ver más mensajes de Meta"
           : "Ver historial de Meta";
-    el.innerHTML = `${more ? '<button class="mc-text mc-history" data-do="history">Ver mensajes anteriores</button>' : ""}
-       ${!more && available && remoteState !== "loading" && (remoteState !== "done" || nextCursor) ? `<button class="mc-text mc-history" data-do="remote">${historyText}</button>` : ""}
-       ${remoteState === "loading" ? '<p class="mc-date">Consultando el historial…</p>' : remotePartial ? '<p class="mc-date">Meta solo devolvió una parte de los mensajes.</p>' : remoteState === "done" && !combined.length ? '<p class="mc-date">Meta no devolvió mensajes disponibles.</p>' : ""}
-       ${!combined.length && !remoteState ? '<p class="mc-date">No hay mensajes disponibles en este chat.</p>' : ""}
-       ${combined
-         .map(
-           (
-             m,
-             i,
-           ) => `${!i || when(combined[i - 1].at) !== when(m.at) ? `<p class="mc-date">${today(m.at) ? "Hoy" : when(m.at)}</p>` : ""}
-        <div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
-        <p dir="auto">${esc(m.text)}</p>${attachments(m)}
-        <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`,
-         )
-         .join("")}`;
+    const elements = [];
+    if (more)
+      elements.push(
+        '<button class="mc-text mc-history" data-do="history">Ver mensajes anteriores</button>',
+      );
+    else if (
+      available &&
+      remoteState !== "loading" &&
+      (remoteState !== "done" || nextCursor)
+    )
+      elements.push(
+        `<button class="mc-text mc-history" data-do="remote">${historyText}</button>`,
+      );
+    if (remoteState === "loading")
+      elements.push('<p class="mc-date">Consultando el historial…</p>');
+    else if (remotePartial)
+      elements.push(
+        '<p class="mc-date">Meta solo devolvió una parte de los mensajes.</p>',
+      );
+    else if (remoteState === "done" && !combined.length)
+      elements.push(
+        '<p class="mc-date">Meta no devolvió mensajes disponibles.</p>',
+      );
+    if (!combined.length && !remoteState)
+      elements.push(
+        '<p class="mc-date">No hay mensajes disponibles en este chat.</p>',
+      );
+    const { when, humanTime } = dates();
+    let lastDate;
+    for (const m of combined) {
+      const date = when(m.at);
+      if (lastDate !== date)
+        elements.push(`<p class="mc-date">${today(m.at) ? "Hoy" : date}</p>`);
+      lastDate = date;
+      elements.push(`<div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
+        <p dir="auto">${esc(m.text)}</p>${attachments(m, channel, viaQR)}
+        <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`);
+    }
+    const template = document.createElement("template");
+    template.innerHTML = elements.join("");
+    updateLog(el, template.content);
     if (older) el.scrollTop = el.scrollHeight - el.clientHeight - distance;
     else if (down || distance < 80) el.scrollTop = el.scrollHeight;
   }
@@ -924,7 +970,7 @@ export async function messages({
      <div class="mc-actions"><button>Enviar a revisión</button><button type="button" class="secondary" data-do="reload">Cancelar</button></div>
      <small>Meta revisará la plantilla. Crearla no envía mensajes a tus clientes.</small>
      </form><section class="mc-preview"><div>${platform("whatsapp")}<h3>Vista previa</h3></div><small>${esc(number.name)}</small>
-     <div class="mc-bubble"><p id="mc-copy" dir="auto">Aquí aparecerá tu mensaje.</p><small>${humanTime(Date.now())}</small></div></section></div>`;
+     <div class="mc-bubble"><p id="mc-copy" dir="auto">Aquí aparecerá tu mensaje.</p><small>${dates().humanTime(Date.now())}</small></div></section></div>`;
     const form = $("mc-template-form"),
       area = form.elements.namedItem("text");
     area.oninput = () => {
