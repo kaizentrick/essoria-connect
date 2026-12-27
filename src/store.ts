@@ -425,7 +425,7 @@ export class Store {
   ) {
     const q = fold(query),
       ids = JSON.stringify(accounts),
-      single = accounts.length === 1;
+      single = inbox && accounts.length === 1;
     return this.db
       .prepare(
         `
