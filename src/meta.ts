@@ -69,6 +69,8 @@ const summary = (e: unknown) => {
   return "sesion";
 };
 const group = (a: Asset) => hash(a.kind + ":" + a.parent);
+// A Page is its own subscription group. WhatsApp numbers can share a parent.
+const standalonePage = (a: Asset) => a.kind === "pages" && a.parent === a.id;
 const day = 86400000;
 export class Meta {
   reserveMedia?: (req: Request, res: Response) => boolean;
@@ -591,15 +593,19 @@ export class Meta {
                 : "unconfirmed",
       }));
   }
-  private all<T>(kind: string) {
-    return this.store.db
-      .prepare("SELECT account,id FROM slots WHERE kind=?")
-      .all(kind)
-      .map((r) => {
-        const customer = String(r.account),
-          key = String(r.id);
-        return { customer, key, value: this.store.get<T>(kind, customer, key) };
-      });
+  private all<T>(kind: string, id?: string) {
+    const db = this.store.db;
+    const rows =
+      id === undefined
+        ? db.prepare("SELECT account,id FROM slots WHERE kind=?").all(kind)
+        : db
+            .prepare("SELECT account,id FROM slots WHERE kind=? AND id=?")
+            .all(kind, id);
+    return rows.map((r) => {
+      const customer = String(r.account),
+        key = String(r.id);
+      return { customer, key, value: this.store.get<T>(kind, customer, key) };
+    });
   }
   private async locked<T>(name: string, fn: () => Promise<T>) {
     if (this.busy.has(name))
@@ -654,7 +660,10 @@ export class Meta {
           this.validate(fresh) !== customer
         )
           throw missing();
-        const taken = this.all<Asset>("meta-channel").some(
+        const taken = this.all<Asset>(
+          "meta-channel",
+          standalonePage(a) ? selected : undefined,
+        ).some(
           (c) =>
             c.value && group(c.value) === group(a) && c.customer !== customer,
         );
@@ -728,9 +737,11 @@ export class Meta {
   private async disconnect(customer: string, id: string) {
     const a = this.asset(customer, id);
     return this.locked(group(a), async () => {
-      const shared = this.channels(customer).some(
-        (row) => group(row) === group(a) && assetKey(row) !== id,
-      );
+      const shared =
+        !standalonePage(a) &&
+        this.channels(customer).some(
+          (row) => group(row) === group(a) && assetKey(row) !== id,
+        );
       let confirmed = false;
       if (!shared && this.graph) {
         try {
