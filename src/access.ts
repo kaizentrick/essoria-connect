@@ -35,6 +35,8 @@ export const equalSecret = (a: string, b: string) =>
   timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export class Access {
   readonly ownerProfileId: string;
+  private readonly listingVersion;
+  private readonly accountEpoch;
   constructor(
     readonly store: Store,
     private config: Config,
@@ -51,6 +53,12 @@ export class Access {
         AFTER DELETE ON main.slots WHEN OLD.kind='access-key'
         BEGIN DELETE FROM grant_anchor WHERE id=OLD.id; END;
     `);
+    this.listingVersion = store.db.prepare(
+      "SELECT data_version || ':' || total_changes() AS version FROM pragma_data_version",
+    );
+    this.accountEpoch = store.db.prepare(
+      "SELECT 1 FROM accounts WHERE id=? AND epoch=?",
+    );
     this.ownerProfileId =
       store.get<string>("meta", "", "owner-profile") ?? randomUUID();
     store.put("meta", "", "owner-profile", this.ownerProfileId);
@@ -320,6 +328,18 @@ export class Access {
     };
     // Preserve number order for ties, with customer channels last.
     const anchors = new Map<string, { epoch?: number; grants: Grant[] }>();
+    const version = this.listingVersion.get()!.version;
+    const validEpochs = (numbers: NumberGrant[]) => {
+      // Only reuse canonical account epochs while local and external writes are unchanged.
+      const current = version === this.listingVersion.get()!.version;
+      return numbers.every(
+        (n) =>
+          (current &&
+            Number.isSafeInteger(n.epoch) &&
+            anchors.get(n.id)?.epoch === n.epoch) ||
+          this.accountEpoch.get(n.id, n.epoch),
+      );
+    };
     for (const id of [accountIds].flat()) {
       const account = this.store.account(id);
       anchors.set(account.id, { epoch: account.epoch, grants: [] });
@@ -346,13 +366,7 @@ export class Access {
         anchor &&
         !v.pendingOAuth &&
         v.epoch === anchor.epoch &&
-        (v.customerId ||
-          !v.numbers ||
-          v.numbers.every((n: { id: string; epoch: number }) =>
-            this.store.db
-              .prepare("SELECT 1 FROM accounts WHERE id=? AND epoch=?")
-              .get(n.id, n.epoch),
-          ))
+        (v.customerId || !v.numbers || validEpochs(v.numbers))
       )
         anchor.grants.push({
           id: r.id,
@@ -414,11 +428,8 @@ export class Access {
     }
   }
   removeNumber(accountId: string): void {
-    const epoch = this.store.db.prepare(
-      "SELECT 1 FROM accounts WHERE id=? AND epoch=?",
-    );
-    const validEpoch = (n: { id: string; epoch: number }) =>
-      !!epoch.get(n.id, n.epoch);
+    const validEpoch = (n: NumberGrant) =>
+      !!this.accountEpoch.get(n.id, n.epoch);
     for (const row of this.store.db
       .prepare(
         "SELECT id,expires FROM slots WHERE kind='access-key' AND account='' AND (expires=0 OR expires>?)",
