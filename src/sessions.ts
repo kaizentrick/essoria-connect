@@ -1325,8 +1325,8 @@ export class Sessions {
     this.stopped = true;
     for (const [id, rt] of this.active) {
       if (rt.retry) clearTimeout(rt.retry);
-      this.active.delete(id);
       clearQr(rt);
+      this.active.delete(id);
       await rt.socket?.close().catch(() => {});
       await rt.queue.catch(() => {});
     }
