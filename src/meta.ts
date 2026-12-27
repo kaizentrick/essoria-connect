@@ -273,7 +273,7 @@ export class Meta {
   }
   // A channel ID includes the customer, asset key and generation. Remember
   // only where to look. Recheck the installation and permissions on every read.
-  private lastChannel?: { id: string; key: string };
+  private lastAsset?: { ids: string[]; key: string };
   selected(p: Principal) {
     if (
       !p.customerId ||
@@ -286,15 +286,18 @@ export class Meta {
       .get(p.customerId);
     const keys = new Set(p.metaIds);
     const only =
-      keys.size === 1 && this.lastChannel && keys.has(this.lastChannel.id)
-        ? this.lastChannel.key
+      this.lastAsset?.ids.length === keys.size &&
+      this.lastAsset.ids.every((id) => keys.has(id))
+        ? this.lastAsset.key
         : undefined;
     const selected = this.agentChannels(user, only).filter((c) =>
       keys.has(c.id),
     );
-    if (keys.size === 1) {
-      const channel = selected[0];
-      this.lastChannel = channel && { id: channel.id, key: channel.key };
+    // A Page can expose Messenger and Instagram from the same installation.
+    if (keys.size <= 2 && selected.length === keys.size) {
+      const key = selected[0]!.key;
+      if (selected.every((c) => c.key === key))
+        this.lastAsset = { ids: [...keys], key };
     }
     return selected;
   }
