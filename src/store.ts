@@ -578,12 +578,24 @@ export class Store {
     },
   ): StoredMessage[] {
     let sql = "SELECT * FROM messages WHERE account=?";
-    const args: any[] = [account];
+    const args: (string | number)[] = [account];
     if (options.chat) {
-      sql +=
-        " AND (chat=? OR chat IN (SELECT alias FROM aliases WHERE account=? AND canonical=?))";
       const c = this.canonical(account, options.chat);
-      args.push(c, account, c);
+      // Older stores may still have phone rows. Keep their original order across aliases.
+      const legacy = this.db
+        .prepare(
+          `SELECT 1 FROM aliases a WHERE a.account=? AND a.canonical=?
+           AND EXISTS (SELECT 1 FROM messages m WHERE m.account=a.account AND m.chat=a.alias)`,
+        )
+        .get(account, c);
+      if (legacy) {
+        sql +=
+          " AND (chat=? OR chat IN (SELECT alias FROM aliases WHERE account=? AND canonical=?))";
+        args.push(c, account, c);
+      } else {
+        sql += " AND chat=?";
+        args.push(c);
+      }
     }
     if (options.id) {
       sql += " AND id=?";
