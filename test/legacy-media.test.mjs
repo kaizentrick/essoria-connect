@@ -55,3 +55,16 @@ test("legacy thumbnails restore nested binary data without changing encrypted hi
     expected,
   );
 });
+
+test("legacy avatars restore the original bytes only for the unexpired route", (t) => {
+  const { store } = fixture(t),
+    bytes = Buffer.alloc(65536, 173),
+    photo = { bytes: bytes.toJSON(), mimeType: "image/jpeg" };
+  store.put("meta-avatar", "a", "current", photo, Date.now() + 60000);
+  store.put("meta-avatar", "b", "current", photo, Date.now() - 1);
+  assert.deepEqual(store.get("meta-avatar", "a", "current"), {
+    bytes,
+    mimeType: photo.mimeType,
+  });
+  assert.equal(store.get("meta-avatar", "b", "current"), undefined);
+});

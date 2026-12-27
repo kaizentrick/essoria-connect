@@ -44,14 +44,14 @@ const restoreBinaryValue = (v: any) =>
     : v?.type === "Buffer" && Array.isArray(v.data)
       ? Buffer.from(v.data)
       : v;
-// Legacy thumbnails contain thousands of numbers. Skip reviver callbacks for primitives.
-function restoreMessage(v: any): any {
+// Legacy thumbnails and avatars contain thousands of numbers. Skip reviver callbacks for primitives.
+function restoreMedia(v: any): any {
   if (!v || typeof v !== "object") return v;
   if (Array.isArray(v)) {
     for (let i = 0; i < v.length; i++)
-      if (typeof v[i] === "object") v[i] = restoreMessage(v[i]);
+      if (typeof v[i] === "object") v[i] = restoreMedia(v[i]);
   } else {
-    for (const key of Object.keys(v)) v[key] = restoreMessage(v[key]);
+    for (const key of Object.keys(v)) v[key] = restoreMedia(v[key]);
   }
   return restoreBinaryValue(v);
 }
@@ -181,9 +181,9 @@ export class Store {
       dec.update(b.subarray(28)),
       dec.final(),
     ]).toString();
-    return aad.startsWith("message:") &&
+    return (aad.startsWith("message:") || aad.startsWith("meta-avatar:")) &&
       json.includes('"type":"Buffer","data":[')
-      ? restoreMessage(JSON.parse(json))
+      ? restoreMedia(JSON.parse(json))
       : decode(json);
   }
   put(
