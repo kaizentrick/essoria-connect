@@ -208,14 +208,15 @@ export class Access {
         LEFT JOIN accounts a ON a.id=ref.value
         LEFT JOIN accounts x ON x.name=ref.value`,
       )
-      .all(JSON.stringify(numbers.map((n) => n.id)));
-    return (
-      rows.length === numbers.length &&
-      rows.every(({ idx, epoch }) => {
-        const n = numbers[Number(idx)]!;
-        return Number(epoch ?? this.store.account(n.id).epoch) === n.epoch;
-      })
-    );
+      .iterate(JSON.stringify(numbers.map((n) => n.id)));
+    let checked = 0;
+    for (const { idx, epoch } of rows) {
+      const n = numbers[Number(idx)]!;
+      if (Number(epoch ?? this.store.account(n.id).epoch) !== n.epoch)
+        return false;
+      checked++;
+    }
+    return checked === numbers.length;
   }
   identify(token: string): Principal | null {
     if (equalSecret(token, this.config.adminToken)) return this.owner();
@@ -224,8 +225,8 @@ export class Access {
     if (!record || record.customerId) return null;
     try {
       const account = this.store.account(record.accountId);
-      if (!this.epochsMatch(record.numbers)) return null;
-      if (account.epoch !== record.epoch) return null;
+      if (account.epoch !== record.epoch || !this.epochsMatch(record.numbers))
+        return null;
       this.touch(id, record);
       return {
         role: "account",
@@ -272,7 +273,8 @@ export class Access {
     if (principal.customerId || principal.metaIds) return null;
     try {
       const account = this.store.account(record.accountId);
-      if (!this.epochsMatch(record.numbers)) return null;
+      if (account.epoch !== record.epoch || !this.epochsMatch(record.numbers))
+        return null;
       const accountIds: string[] | undefined = record.numbers?.map(
         (n: { id: string }) => n.id,
       );
@@ -280,11 +282,10 @@ export class Access {
       // An existing grant may lose a removed number, including its original primary.
       // Never allow the stored grant to widen the original OAuth consent.
       if (
-        account.epoch !== record.epoch ||
-        (consent
+        consent
           ? !accountIds?.includes(account.id) ||
             accountIds.some((id) => !consent.has(id))
-          : account.id !== principal.accountId || accountIds !== undefined)
+          : account.id !== principal.accountId || accountIds !== undefined
       )
         return null;
       return {
