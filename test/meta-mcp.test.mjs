@@ -1777,7 +1777,7 @@ test("one compact authorized search spans QR and official inboxes without read r
   );
 });
 
-test("single-channel message search pages tied timestamps within the selected thread", async (t) => {
+test("message search pages tied timestamps across channels and within a selected thread", async (t) => {
   const f = await fixture(t);
   await f.connect();
   const at = Date.now();
@@ -1786,9 +1786,15 @@ test("single-channel message search pages tied timestamps within the selected th
     if (text === "unrelated") event.entry[0].messaging[0].sender.id = "66002";
     await f.hook(event);
   }
+  await f.hook(fb("instagram", "99001", "other", "other channel", at));
   const client = agent(f, (await (await authorize(f)).token({})).access_token);
   const search = (args) =>
     client.read("essoria_search", { target: "messages", limit: 1, ...args });
+  const newest = await search({});
+  assert.equal(newest.items[0].text, "other channel");
+  const previous = await search({ cursor: newest.nextCursor });
+  assert.equal(previous.items[0].text, "last");
+  assert.deepEqual((await search({ before: at })).items, []);
   const { sources } = await search({ kind: "messenger" });
   const scope = { source: sources[0].channel, chat: sources[0].thread };
   const first = await search(scope);
