@@ -20,15 +20,17 @@ export function matchName(
   query: string,
   ...values: (string | null | undefined)[]
 ) {
-  const haystack = fold(values.filter(Boolean).join(" "));
-  return (
-    query.split(/\s+/).every((term) => haystack.includes(term)) ||
-    (/^[\d+ ().-]+$/.test(query) &&
-      !!query.replace(/\D/g, "") &&
-      values.some((v) =>
-        v?.replace(/\D/g, "").includes(query.replace(/\D/g, "")),
-      ))
-  );
+  // Terms never contain whitespace, so ASCII needs only case folding.
+  const raw = values.join(" "),
+    haystack = /\P{ASCII}/u.test(raw) ? fold(raw) : raw.toLowerCase();
+  if (
+    /\s/.test(query)
+      ? query.split(/\s+/).every((term) => haystack.includes(term))
+      : haystack.includes(query)
+  )
+    return true;
+  const digits = /^[\d+ ().-]+$/.test(query) && query.replace(/\D/g, "");
+  return !!digits && values.some((v) => v?.replace(/\D/g, "").includes(digits));
 }
 const encode = (value: unknown) =>
   JSON.stringify(value, (_k, v) =>

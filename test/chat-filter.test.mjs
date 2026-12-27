@@ -55,3 +55,17 @@ test("a QR thread page skips unrelated phone and contact matches", (t) => {
   assert.equal(rows[0].jid, "2@lid");
   assert.ok(!seen.includes("15550000001@s.whatsapp.net"));
 });
+
+test("chat matching preserves accents, whitespace, and per-field phone searches", () => {
+  assert.equal(matchName("cafe", null, "Cafe\u0301"), true);
+  assert.equal(matchName("sur cafe", "CAFÉ\u00a0del", undefined, "Sur"), true);
+  assert.equal(matchName("sur norte", "NORTE\t\n  SUR"), true);
+  assert.equal(matchName("seattle", "SEAT", "TLE"), false);
+  assert.equal(
+    matchName("+1 (555) 000-0002", "15550000002@s.whatsapp.net"),
+    true,
+  );
+  assert.equal(matchName("15550000002", "1555", "0000002"), false);
+  assert.equal(matchName("...", "No numbers"), false);
+  assert.equal(matchName("", null, undefined), true);
+});
