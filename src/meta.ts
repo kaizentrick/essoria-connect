@@ -556,15 +556,19 @@ export class Meta {
                 : "unconfirmed",
       }));
   }
-  private all<T>(kind: string) {
-    return this.store.db
-      .prepare("SELECT account,id FROM slots WHERE kind=?")
-      .all(kind)
-      .map((r) => {
-        const customer = String(r.account),
-          key = String(r.id);
-        return { customer, key, value: this.store.get<T>(kind, customer, key) };
-      });
+  private all<T>(kind: string, id?: string) {
+    const db = this.store.db;
+    const rows =
+      id === undefined
+        ? db.prepare("SELECT account,id FROM slots WHERE kind=?").all(kind)
+        : db
+            .prepare("SELECT account,id FROM slots WHERE kind=? AND id=?")
+            .all(kind, id);
+    return rows.map((r) => {
+      const customer = String(r.account),
+        key = String(r.id);
+      return { customer, key, value: this.store.get<T>(kind, customer, key) };
+    });
   }
   private async locked<T>(name: string, fn: () => Promise<T>) {
     if (this.busy.has(name))
@@ -619,7 +623,12 @@ export class Meta {
           this.validate(fresh) !== customer
         )
           throw missing();
-        const taken = this.all<Asset>("meta-channel").some(
+        // A Page is its own subscription group. WhatsApp numbers can share a parent.
+        const page = a.kind === "pages" && a.parent === a.id;
+        const taken = this.all<Asset>(
+          "meta-channel",
+          page ? selected : undefined,
+        ).some(
           (c) =>
             c.value && group(c.value) === group(a) && c.customer !== customer,
         );
