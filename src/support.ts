@@ -76,11 +76,19 @@ export class Support {
     const { status, before, topic } = parsed.data;
     const [created, row] = before?.split(".").map(Number) ?? [];
     const size = 25;
+    // A short page has to exhaust the ticket index. Only explicit statuses
+    // can start from progress rows instead, since open tickets may lack one.
+    const from =
+      !before &&
+      (status === "in_progress" || status === "resolved") &&
+      Number(counts![status]) <= size
+        ? "FROM support_progress p CROSS JOIN support_requests r ON r.id=p.id"
+        : tickets;
     const rows = db
       .prepare(
         `SELECT r.rowid, r.id, r.email, r.message, r.created,
         COALESCE(p.status,'open') AS status, COALESCE(p.updated,r.created) AS updated
-        ${tickets} WHERE (r.created,r.rowid)<(?,?) AND (?='all' OR COALESCE(p.status,'open')=?)
+        ${from} WHERE (r.created,r.rowid)<(?,?) AND (?='all' OR COALESCE(p.status,'open')=?)
         AND (? IS NULL OR r.message=?)
         ORDER BY r.created DESC,r.rowid DESC LIMIT ?`,
       )

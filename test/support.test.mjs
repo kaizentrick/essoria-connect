@@ -179,6 +179,39 @@ test("support keeps existing folios and old inserts, and paginates tied timestam
   assert.ok(filtered.requests[0].updated > v.updated);
 });
 
+test("filtered support keeps ticket order when a short page gains a lookahead", async (t) => {
+  const f = await inbox(t),
+    db = f.service.store.db,
+    ids = Array.from({ length: 26 }, () => randomUUID());
+  for (const id of ids)
+    db.prepare("INSERT INTO support_requests VALUES(?,?,?,?)").run(
+      id,
+      email,
+      message,
+      100,
+    );
+  const resolve = db.prepare(
+    "INSERT INTO support_progress VALUES(?,'resolved',?)",
+  );
+  for (let i = 25; i > 0; i--) resolve.run(ids[i], 200 + i);
+  const page = async (suffix = "") =>
+    (await f.operator("?status=resolved" + suffix)).json();
+  const first = await page();
+  assert.deepEqual(
+    first.requests.map((r) => r.id),
+    ids.slice(1).reverse(),
+  );
+  assert.equal(first.next, null);
+  assert.deepEqual((await page("&topic=meta")).requests, []);
+  resolve.run(ids[0], 300);
+  const second = await page();
+  assert.deepEqual(second.requests, first.requests);
+  assert.deepEqual(
+    (await page("&before=" + second.next)).requests.map((r) => r.id),
+    [ids[0]],
+  );
+});
+
 test("only a direct operator can see support, change status or send a reply", async (t) => {
   const f = await inbox(t);
   const signup = await f.request("/api/app/register", {
