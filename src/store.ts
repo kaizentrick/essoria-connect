@@ -427,12 +427,19 @@ export class Store {
   ) {
     const q = fold(query),
       ids = JSON.stringify(accounts),
-      single = inbox && accounts.length === 1;
+      single = accounts.length === 1;
+    // Apply the filter in index order per source, then merge the matching pages.
+    const merge =
+      accounts.length > 1 &&
+      !!q &&
+      !inbox &&
+      accounts.length * (offset + limit) <= 4096;
     return this.db
       .prepare(
         `
       SELECT account,jid,display AS name,kind,ts,unread${inbox ? ",rid" : ""} FROM (
-        SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox ? "c.rowid AS rid," : ""}
+        ${merge ? "WITH matches AS NOT MATERIALIZED (SELECT * FROM (" : ""}
+        SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox || merge ? "c.rowid AS rid," : ""}
           COALESCE(NULLIF(c.name,''),
            (SELECT name FROM contacts WHERE account=c.account AND jid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND lid=c.jid AND name<>'' LIMIT 1),
@@ -449,6 +456,14 @@ export class Store {
       ) AS d WHERE (?='' OR essoria_match(?,display,jid)
         OR EXISTS (SELECT 1 FROM aliases WHERE account=d.account AND canonical=d.jid AND essoria_match(?,alias))
         OR EXISTS (SELECT 1 FROM contacts WHERE account=d.account AND lid=d.jid AND essoria_match(?,phone,jid)))
+      ${
+        merge
+          ? `)
+        SELECT m.* FROM (SELECT DISTINCT value FROM json_each(?)) src CROSS JOIN matches m
+        WHERE m.rid IN (SELECT rid FROM matches WHERE account=src.value ORDER BY ts DESC,jid LIMIT ?)
+      )`
+          : ""
+      }
       ORDER BY ts DESC,${single ? "" : "account,"}jid LIMIT ? OFFSET ?
     `,
       )
@@ -459,6 +474,7 @@ export class Store {
         q,
         q,
         q,
+        ...(merge ? [ids, offset + limit] : []),
         limit,
         offset,
       ) as {

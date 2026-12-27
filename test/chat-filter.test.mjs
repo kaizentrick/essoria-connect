@@ -69,3 +69,29 @@ test("chat matching preserves accents, whitespace, and per-field phone searches"
   assert.equal(matchName("...", "No numbers"), false);
   assert.equal(matchName("", null, undefined), true);
 });
+
+test("filtered pages merge distinct sources by time, account and chat without scanning older matches", (t) => {
+  const { store } = fixture(t);
+  const [a, b] = ["A", "B"].map((name) => store.createAccount(name).id).sort();
+  for (const account of [a, b]) {
+    store.saveChat(account, "1@lid", "Café antiguo", 1, 1);
+    store.saveChat(account, "2@lid", "Café", 2, 1);
+    store.saveChat(account, "3@lid", "Café", 2, 1);
+    store.saveChat(account, "4@lid", "Café", 3, 0);
+  }
+  const seen = [];
+  store.db.function("essoria_match", { varargs: true }, (q, ...values) => {
+    seen.push(...values);
+    return Number(matchName(q, ...values));
+  });
+  const page = (limit, offset) =>
+    store
+      .searchChats([b, a, b], limit, offset, "cafe", true)
+      .map((r) => [r.account, r.jid]);
+  assert.deepEqual(page(1, 1), [[a, "3@lid"]]);
+  assert.ok(!seen.includes("Café antiguo"));
+  assert.deepEqual(page(2, 2), [
+    [b, "2@lid"],
+    [b, "3@lid"],
+  ]);
+});
