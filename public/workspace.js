@@ -209,7 +209,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes" || route === "/app/canales") {
-    const { messages } = await import("./messages.js?v=4.0");
+    const { messages } = await import("./messages.js?v=4.1");
     await messages({
       root: content,
       escape,
@@ -390,11 +390,12 @@ function renderDirectory() {
         tidy(numberName(a)).includes(query) ||
         (phone && displayNumber(a).includes(phone));
       const isOpen = a.state === "open";
-      card.hidden =
+      const hidden =
         !matches ||
         (state.value === "open" && !isOpen) ||
         (state.value === "other" && isOpen);
-      if (!card.hidden) visible++;
+      if (card.hidden !== hidden) card.hidden = hidden;
+      if (!hidden) visible++;
     });
     byId("no-results").hidden = visible > 0;
   };
@@ -416,13 +417,20 @@ function renderDirectory() {
         return;
       }
       if (byId("number-dialog").open) return;
+      const changed = JSON.stringify(me) !== JSON.stringify(latest);
       me = latest;
-      renderDirectory();
+      if (changed) {
+        renderDirectory();
+        if (latest.numbers.length > 1) {
+          byId("find-instance").value = search.value;
+          byId("filter-instance").value = state.value;
+          byId("find-instance").dispatchEvent(new Event("input"));
+        }
+      }
       if (latest.numbers.length > 1) {
-        byId("find-instance").value = search.value;
-        byId("filter-instance").value = state.value;
-        byId("find-instance").dispatchEvent(new Event("input"));
-        byId("refresh-instances").focus({ preventScroll: true });
+        const refresh = byId("refresh-instances");
+        refresh.disabled = false;
+        refresh.focus({ preventScroll: true });
       }
       notice("Estados actualizados.");
     } catch (e) {

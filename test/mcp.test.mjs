@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,6 +10,26 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { initialize, loadConfig } from "../dist/config.js";
 import { Service } from "../dist/service.js";
 import { fixture, connected, textResult, fakeDriver } from "./helpers.mjs";
+test("local CLI commands run without loading server or MCP dependencies", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "essoria-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (command) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--permission",
+        "--allow-fs-read=dist",
+        "--allow-fs-read=" + dir,
+        "--allow-fs-write=" + dir,
+        "dist/cli.js",
+        command,
+      ],
+      { env: { WA_DATA_DIR: dir }, encoding: "utf8" },
+    );
+  assert.match(run("--help"), /Commands:/);
+  assert.match(run("init"), /Initialized/);
+  assert.deepEqual(JSON.parse(run("account:list")), []);
+});
 test("account keys filter discovery and enforce read/send/manage boundaries on direct calls", async (t) => {
   const f = fixture(t),
     { account } = await connected(f),
@@ -70,6 +91,67 @@ test("account keys filter discovery and enforce read/send/manage boundaries on d
   f.access.revoke(issued.id);
   assert.equal(f.access.identify(issued.token), null);
   assert.equal(f.access.resolve(p), null);
+});
+test("owner account discovery checks the whole ordered scope on every page", async (t) => {
+  const f = fixture(t);
+  const [a, b, c, d] = ["A", "B", "C", "D"].map(
+    (name) => f.store.createAccount(name).id,
+  );
+  const owner = f.access.owner();
+  const search = (cursor, principal = owner) =>
+    f.tools.execute("essoria_search", { limit: 2, cursor }, principal);
+  const first = textResult(await search());
+  assert.deepEqual(
+    first.items.map((x) => x.account),
+    [a, b],
+  );
+  assert.ok(first.nextCursor);
+  const grant = f.access.identify(f.access.issue(a, ["read"]).token);
+  assert.ok((await search(first.nextCursor, grant)).isError);
+  assert.deepEqual(
+    textResult(await search(undefined, grant)).items.map((x) => x.account),
+    [a],
+  );
+
+  f.store.updateAccount(c, { label: "Current label", state: "open" });
+  const next = textResult(await search(first.nextCursor));
+  assert.deepEqual(
+    next.items.map((x) => x.account),
+    [c, d],
+  );
+  assert.equal(next.items[0].name, "Current label");
+  assert.equal(next.items[0].send, true);
+  assert.equal(next.nextCursor, undefined);
+
+  // Only the order beyond the first page changes.
+  f.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run("E", c);
+  assert.ok((await search(first.nextCursor)).isError);
+});
+test("search loads only the exact authorized QR source, never a matching name", async (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("A").id,
+    b = f.store.createAccount("B").id,
+    other = f.store.createAccount(b).id,
+    grant = (ids) =>
+      f.access.identify(f.access.issue(a, ["read"], 1, "Search", ids).token),
+    search = (p, source, kind) =>
+      f.tools.execute("essoria_search", { source, kind }, p);
+  const reads = t.mock.method(f.store, "accounts");
+  for (const p of [f.access.owner(), grant([a, b])]) {
+    const { items } = textResult(await search(p, b));
+    assert.deepEqual(
+      items.map((item) => item.account),
+      [b],
+    );
+    assert.deepEqual(
+      reads.mock.calls.at(-1).result.map((row) => row.id),
+      [b],
+    );
+  }
+  assert.ok((await search(grant([a, other]), b)).isError);
+  assert.ok((await search(grant([]), a)).isError);
+  assert.ok((await search(f.access.owner(), b, "instagram")).isError);
+  assert.equal(reads.mock.callCount(), 2);
 });
 test("HTTP and stdio speak standard MCP, share one daemon, and expose no account data anonymously", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "wa-mcp-http-"));
@@ -168,6 +250,32 @@ test("HTTP and stdio speak standard MCP, share one daemon, and expose no account
   await client.close();
 });
 
+test("multi-number grants recheck every epoch and cannot widen consent", (t) => {
+  const { store, access } = fixture(t),
+    a = store.createAccount("First"),
+    b = store.createAccount("Second"),
+    c = store.createAccount("Third"),
+    shadow = store.createAccount(c.id);
+  store.updateAccount(shadow.id, { epoch: 3 });
+  const ids = [a.id, b.id, b.name, b.id, c.id],
+    grant = access.issue(a.id, ["read"], 30, "Team", ids),
+    original = access.identify(grant.token);
+  assert.deepEqual(access.resolve(original).accountIds, ids);
+  assert.equal(access.resolve({ ...original, accountIds: [a.id] }), null);
+  const record = store.get("access-key", "", grant.id);
+  for (const invalid of [1, "0", null]) {
+    record.numbers[3].epoch = invalid;
+    store.put("access-key", "", grant.id, record);
+    assert.equal(access.identify(grant.token), null);
+    assert.equal(access.resolve(original), null);
+  }
+  record.numbers = record.numbers.slice(0, 2);
+  store.put("access-key", "", grant.id, record);
+  assert.deepEqual(access.resolve(original).accountIds, [a.id, b.id]);
+  store.updateAccount(b.id, { epoch: 2 });
+  assert.equal(access.identify(grant.token), null);
+  assert.equal(access.resolve(original), null);
+});
 test("large media transfers have backpressure, precise size errors and leave text search available", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "essoria-transfer-"));
   initialize(dir);

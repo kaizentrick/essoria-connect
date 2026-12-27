@@ -69,6 +69,8 @@ const summary = (e: unknown) => {
   return "sesion";
 };
 const group = (a: Asset) => hash(a.kind + ":" + a.parent);
+// A Page is its own subscription group. WhatsApp numbers can share a parent.
+const standalonePage = (a: Asset) => a.kind === "pages" && a.parent === a.id;
 const day = 86400000;
 export class Meta {
   reserveMedia?: (req: Request, res: Response) => boolean;
@@ -149,6 +151,21 @@ export class Meta {
     );
     this.callbacks();
     this.api(route);
+    // An index build that runs out of space can roll back a caller's transaction.
+    if (config && !this.store.db.isTransaction) {
+      try {
+        this.store.db.exec(
+          "CREATE INDEX IF NOT EXISTS meta_unseen ON meta_messages(thread,stamp) WHERE seen<>1",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for unread index, retrying on next open",
+        );
+      }
+    }
   }
   private get store() {
     return this.portal.store;
@@ -219,17 +236,17 @@ export class Meta {
     const { channels } = assetDisplay(asset);
     return this.sync.profile(channels[0]!.key)?.name || asset.name;
   }
-  private channels(customer: string): Asset[] {
-    return this.store.db
-      .prepare(
-        "SELECT id FROM slots WHERE kind='meta-channel' AND account=? ORDER BY updated DESC",
-      )
-      .all(customer)
-      .map((o) => this.asset(customer, String(o.id)));
+  private channels(customer: string, only?: string): Asset[] {
+    const db = this.store.db;
+    const sql = "SELECT id FROM slots WHERE kind='meta-channel' AND account=?";
+    const rows = only
+      ? db.prepare(sql + " AND id=?").all(customer, only)
+      : db.prepare(sql + " ORDER BY updated DESC").all(customer);
+    return rows.map((o) => this.asset(customer, String(o.id)));
   }
   // The temporary review pass authorizes the web inbox only. Agent consent
   // must also be bound to a live, installed channel and a current entitlement.
-  agentChannels(user: any) {
+  agentChannels(user: any, only?: string) {
     if (
       !user ||
       !this.graph ||
@@ -237,7 +254,7 @@ export class Meta {
       !this.portal.entitled(user)
     )
       return [];
-    return this.channels(user.id).flatMap((asset) => {
+    return this.channels(user.id, only).flatMap((asset) => {
       if (
         asset.expires <= Date.now() ||
         (asset.kind === "whatsapp" &&
@@ -245,7 +262,7 @@ export class Meta {
           !["CONNECTED", "REGISTERED"].includes(asset.status))
       )
         return [];
-      const { key, channels } = this.sync.display(user.id, asset);
+      const { key, channels } = this.sync.display(user.id, asset, false);
       return channels.flatMap(
         ({ kind, name, key: route, connection, handle }) => {
           const id = this.inbox.channelId(user.id, key, route);
@@ -271,6 +288,9 @@ export class Meta {
       );
     });
   }
+  // A channel ID includes the customer, asset key and generation. Remember
+  // only where to look. Recheck the installation and permissions on every read.
+  private lastAsset?: { ids: string[]; key: string };
   selected(p: Principal) {
     if (
       !p.customerId ||
@@ -282,7 +302,21 @@ export class Meta {
       .prepare("SELECT * FROM customers WHERE id=?")
       .get(p.customerId);
     const keys = new Set(p.metaIds);
-    return this.agentChannels(user).filter((c) => keys.has(c.id));
+    const only =
+      this.lastAsset?.ids.length === keys.size &&
+      this.lastAsset.ids.every((id) => keys.has(id))
+        ? this.lastAsset.key
+        : undefined;
+    const selected = this.agentChannels(user, only).filter((c) =>
+      keys.has(c.id),
+    );
+    // A Page can expose Messenger and Instagram from the same installation.
+    if (keys.size <= 2 && selected.length === keys.size) {
+      const key = selected[0]!.key;
+      if (selected.every((c) => c.key === key))
+        this.lastAsset = { ids: [...keys], key };
+    }
+    return selected;
   }
   private installed(customer: string, route: string) {
     const link = this.store.get<{ key: string; customer: string }>(
@@ -498,13 +532,33 @@ export class Meta {
       return result;
     };
     const canReply = current.permissions.includes("meta:reply");
+    const canReadHistory = current.permissions.includes("meta:history");
+    const referenced = new Set<string>();
     return {
       channels,
       find,
       customer,
       inbox: this.inbox,
       canReply,
-      canReadHistory: current.permissions.includes("meta:history"),
+      canReadHistory,
+      // One synchronous page may contain many references to the same installation.
+      historyReference: (channel: string, thread: string) => {
+        const { kind, route } = find(channel);
+        if (!p.tokenHash || !canReadHistory || kind === "whatsapp")
+          throw missing();
+        referenced.add(channel);
+        return this.history.reference(
+          { grant: p.tokenHash, channel, customer, route },
+          thread,
+        );
+      },
+      verifyHistory: () => {
+        if (!referenced.size) return;
+        const fresh = this.agentInbox(p);
+        if (!fresh.canReadHistory || fresh.customer !== customer)
+          throw missing();
+        for (const channel of referenced) fresh.find(channel);
+      },
       reply: async (
         channel: string,
         thread: string,
@@ -556,15 +610,19 @@ export class Meta {
                 : "unconfirmed",
       }));
   }
-  private all<T>(kind: string) {
-    return this.store.db
-      .prepare("SELECT account,id FROM slots WHERE kind=?")
-      .all(kind)
-      .map((r) => {
-        const customer = String(r.account),
-          key = String(r.id);
-        return { customer, key, value: this.store.get<T>(kind, customer, key) };
-      });
+  private all<T>(kind: string, id?: string) {
+    const db = this.store.db;
+    const rows =
+      id === undefined
+        ? db.prepare("SELECT account,id FROM slots WHERE kind=?").all(kind)
+        : db
+            .prepare("SELECT account,id FROM slots WHERE kind=? AND id=?")
+            .all(kind, id);
+    return rows.map((r) => {
+      const customer = String(r.account),
+        key = String(r.id);
+      return { customer, key, value: this.store.get<T>(kind, customer, key) };
+    });
   }
   private async locked<T>(name: string, fn: () => Promise<T>) {
     if (this.busy.has(name))
@@ -619,7 +677,10 @@ export class Meta {
           this.validate(fresh) !== customer
         )
           throw missing();
-        const taken = this.all<Asset>("meta-channel").some(
+        const taken = this.all<Asset>(
+          "meta-channel",
+          standalonePage(a) ? selected : undefined,
+        ).some(
           (c) =>
             c.value && group(c.value) === group(a) && c.customer !== customer,
         );
@@ -693,9 +754,11 @@ export class Meta {
   private async disconnect(customer: string, id: string) {
     const a = this.asset(customer, id);
     return this.locked(group(a), async () => {
-      const shared = this.channels(customer).some(
-        (row) => group(row) === group(a) && assetKey(row) !== id,
-      );
+      const shared =
+        !standalonePage(a) &&
+        this.channels(customer).some(
+          (row) => group(row) === group(a) && assetKey(row) !== id,
+        );
       let confirmed = false;
       if (!shared && this.graph) {
         try {

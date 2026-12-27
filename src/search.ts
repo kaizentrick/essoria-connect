@@ -103,17 +103,26 @@ const stale = () =>
   );
 function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   if (!ids.length) return [];
-  const before = a.before ?? Number.MAX_SAFE_INTEGER;
+  // Keep full-text searches driven by matching rowids, even for one account.
+  const multi = !a.query && ids.length > 1;
+  const account = a.query
+    ? "IN(SELECT value FROM json_each(?))"
+    : multi
+      ? "=src.value"
+      : "=?";
   const args: (string | number)[] = [
-    JSON.stringify(ids),
-    Math.ceil(before / 1000),
+    a.query || multi ? JSON.stringify(ids) : ids[0]!,
   ];
-  let sql =
-    "SELECT m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type FROM messages m WHERE m.account IN(SELECT value FROM json_each(?)) AND m.ts<? AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')";
+  const fields =
+    "m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type";
+  let sql = `SELECT ${multi ? "m.rowid" : fields} FROM messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
   if (pos) {
+    // Let SQLite seek to the tighter cursor bound before the original cutoff.
     sql += " AND (m.ts,m.rowid)<(?,?)";
     args.push(pos.at / 1000, pos.row);
   }
+  sql += " AND m.ts<?";
+  args.push(Math.ceil((a.before ?? Number.MAX_SAFE_INTEGER) / 1000));
   if (a.chat) {
     sql += " AND m.chat=?";
     args.push(store.canonical(ids[0]!, a.chat));
@@ -132,16 +141,60 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   if (a.query) {
     const terms = fold(a.query).match(/[\p{L}\p{N}]+/gu);
     if (store.fullText && terms) {
-      sql +=
-        " AND m.rowid IN (SELECT rowid FROM qr_text WHERE qr_text MATCH ?)";
-      args.push(terms.map((t) => '"' + t + '"*').join(" AND "));
+      const match = terms.map((t) => '"' + t + '"*').join(" AND ");
+      // Hold the FTS read open while checking the same SQLite snapshot.
+      const sample = 256;
+      const hits = store.db.prepare(
+        `SELECT json_group_array(rid) AS ids,min(rid) AS first,count(*) AS n
+         FROM (SELECT rowid AS rid FROM qr_text WHERE qr_text MATCH ?
+               ORDER BY rowid DESC LIMIT ?)`,
+      );
+      for (const head of hits.iterate(match, sample)) {
+        if (!head.n) return [];
+        const rows = store.db
+          .prepare(
+            `${sql} AND m.rowid IN (SELECT value FROM json_each(?))
+             ORDER BY m.ts DESC,m.rowid DESC LIMIT ?`,
+          )
+          .all(...args, head.ids as string, a.limit + 1) as QRow[];
+        if (Number(head.n) < sample) return rows;
+        // Late imports can reorder time. An omitted match can only beat
+        // the lookahead with a strictly newer timestamp, since its rowid
+        // is lower. Fall back to the full index whenever that's possible.
+        if (
+          rows.length > a.limit &&
+          !store.db
+            .prepare(
+              "SELECT 1 FROM messages WHERE account IN(SELECT value FROM json_each(?)) AND ts>? AND rowid<? LIMIT 1",
+            )
+            .get(JSON.stringify(ids), rows[a.limit]!.ts, head.first as number)
+        )
+          return rows;
+      }
+      // Drive the fallback from FTS without materializing all matching rowids.
+      return store.db
+        .prepare(
+          `SELECT hit.* FROM qr_text CROSS JOIN (${sql}) AS hit ON hit.rid=qr_text.rowid
+           WHERE qr_text MATCH ? ORDER BY hit.ts DESC,hit.rid DESC LIMIT ?`,
+        )
+        .all(...args, match, a.limit + 1) as QRow[];
     } else {
       sql += " AND essoria_match(?,m.text)";
       args.push(fold(a.query));
     }
   }
-  sql += " ORDER BY m.ts DESC,m.rowid DESC LIMIT ?";
+  const order = " ORDER BY m.ts DESC,m.rowid DESC";
+  const page = order + " LIMIT ?";
+  sql += page;
   args.push(a.limit + 1);
+  if (multi) {
+    // Merge one page of rowids per authorized account before loading message text.
+    sql = `SELECT ${fields} FROM messages m WHERE m.rowid IN (
+      SELECT m.rowid FROM json_each(?) src CROSS JOIN messages m
+      WHERE m.rowid IN (${sql})${page}
+    )${order}`;
+    args.push(a.limit + 1);
+  }
   return store.db.prepare(sql).all(...args) as QRow[];
 }
 
@@ -163,16 +216,24 @@ export function searchSpec(
         { meta, track } = services();
       const qr =
         p.permissions.includes("read") &&
-        (!p.customerId || !!p.accountIds?.length);
-      const accounts = qr
-        ? store
-            .accounts(p.accountIds ?? (p.accountId ? [p.accountId] : undefined))
-            .filter(
-              (n) =>
-                (!a.source || n.id === a.source) &&
-                (!a.kind || a.kind === "qr"),
-            )
-        : [];
+        (!p.customerId || !!p.accountIds?.length) &&
+        (!a.kind || a.kind === "qr");
+      const allowed = p.accountIds ?? (p.accountId ? [p.accountId] : undefined);
+      const last = a.cursor ? pages.get(a.cursor) : undefined;
+      const directory =
+        qr &&
+        p.role === "owner" &&
+        !allowed &&
+        !a.source &&
+        a.target === "accounts" &&
+        !a.query
+          ? store.accountPage(a.limit + 1, last?.qr ?? 0)
+          : undefined;
+      const accounts =
+        directory?.accounts ??
+        (qr && (!a.source || !allowed || allowed.includes(a.source))
+          ? store.accounts(a.source ? [a.source] : allowed)
+          : []);
       const ctx =
         meta &&
         p.customerId &&
@@ -209,12 +270,11 @@ export function searchSpec(
           p.tokenHash,
           p.profileId,
           p.permissions,
-          ids,
+          directory?.scope ?? ids,
           channels.map((c) => c.id),
           { ...a, cursor: undefined },
         ]),
       );
-      const last = a.cursor ? pages.get(a.cursor) : undefined;
       if (a.cursor && (!last || last.owner !== owner || last.expires <= start))
         throw stale();
       const next: Page = {
@@ -281,9 +341,10 @@ export function searchSpec(
                 history: ctx?.canReadHistory && c.historyAvailable,
               })),
           ];
-          items.push(...found.slice(next.qr, next.qr + limit));
+          const offset = directory ? 0 : next.qr;
+          items.push(...found.slice(offset, offset + limit));
           next.qr += items.length;
-          more = found.length > next.qr;
+          more = found.length > offset + items.length;
           break;
         }
         case "contacts": {
@@ -344,11 +405,7 @@ export function searchSpec(
                 at: m.at,
                 unread: m.unread || undefined,
                 ...(m.history && {
-                  historyThread: meta!.history.agentReference(
-                    p,
-                    c.id,
-                    String(m.thread),
-                  ),
+                  historyThread: ctx!.historyReference(c.id, String(m.thread)),
                 }),
                 canReply:
                   !!ctx?.canReply &&
@@ -357,6 +414,7 @@ export function searchSpec(
               });
             }
           }
+          ctx?.verifyHistory();
           next.qr += i;
           next.meta += j;
           more = i < qrRows.length || j < entries.length || !!page?.more;

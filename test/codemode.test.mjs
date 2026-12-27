@@ -8,7 +8,25 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
 import { initialize, loadConfig } from "../dist/config.js";
-import { fakeDriver } from "./helpers.mjs";
+import { fakeDriver, fixture } from "./helpers.mjs";
+test("repeated discovery keeps Code Mode and standard input schemas independent", (t) => {
+  const { tools } = fixture(t);
+  const { schema } = tools.specs.find(
+    (s) => s.name === "whatsapp_account_status",
+  );
+  const code = tools.inputSchema(schema, "draft-2020-12");
+  assert.match(code.$schema, /2020-12/);
+  code.properties.account.minLength = 99;
+  const standard = tools.inputSchema(schema, "draft-7");
+  assert.equal(standard.$schema, undefined);
+  assert.equal(standard.properties.account.minLength, 1);
+  standard.properties.account.minLength = 42;
+  for (const draft of ["draft-7", "draft-2020-12"])
+    assert.equal(
+      tools.inputSchema(schema, draft).properties.account.minLength,
+      1,
+    );
+});
 test("WASM isolation blocks Node/network globals, CPU loops, excessive calls and large output", async () => {
   const ex = new WasmExecutor(100, 1000, 2);
   assert.deepEqual(

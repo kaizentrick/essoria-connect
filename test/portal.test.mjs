@@ -5,8 +5,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Service } from "../dist/service.js";
+import { Store } from "../dist/store.js";
 import { initialize, loadConfig } from "../dist/config.js";
-import { fakeDriver } from "./helpers.mjs";
+import { fakeDriver, fixture } from "./helpers.mjs";
+import { AgentEvents } from "../dist/events.js";
 import { topic } from "../public/product.js";
 export async function portalFixture(t, { signupOpen = true, ...limits } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
@@ -139,6 +141,49 @@ test("retired recovery endpoint rejects requests and deletion removes own local 
   assert.throws(() => f.service.store.account(me.account.id), /not found/);
   assert.equal((await f.get("/api/app/me", cookie)).status, 401);
   assert.equal((await f.get("/api/app/me", b.cookie)).status, 200);
+});
+test("single-number tools and preferences recheck membership without reading unrelated numbers", async (t) => {
+  const f = await portalFixture(t);
+  const { cookie } = await f.register("membership@example.test", undefined, 3);
+  const { store } = f.service;
+  const add = async (label) =>
+    (await (await f.post("/api/app/numbers", { label }, cookie)).json()).id;
+  const unrelated = await add("Unrelated");
+  const account = await add("Selected");
+  const reads = t.mock.method(store, "account");
+  const check = async (status, selected = account) => {
+    for (const [path, data] of [
+      ["tools", { name: "whatsapp_account_status" }],
+      ["numbers/rename", { label: "Updated" }],
+      ["numbers/read-receipts", { enabled: true }],
+    ]) {
+      const r = await f.post(
+        "/api/app/" + path,
+        { account: selected, ...data },
+        cookie,
+      );
+      assert.equal(r.status, status);
+    }
+  };
+  await check(200);
+  assert.ok(!reads.mock.calls.some((call) => call.arguments[0] === unrelated));
+  const other = await f.register("another-membership@example.test");
+  const { account: primary } = await (
+    await f.get("/api/app/me", cookie)
+  ).json();
+  const foreign = await (await f.get("/api/app/me", other.cookie)).json();
+  store.db
+    .prepare("UPDATE company_numbers SET customer=? WHERE account=?")
+    .run(foreign.user.id, account);
+  for (const id of [unrelated, primary.id]) {
+    store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(id, account);
+    await check(400);
+  }
+  // A stale primary ID can still match a different customer's account name.
+  store.db.prepare("DELETE FROM accounts WHERE id=?").run(primary.id);
+  assert.equal(store.account(primary.id).id, account);
+  await check(400);
+  await check(400, primary.id);
 });
 test("removing an instance preserves the company, usage and grants on surviving numbers", async (t) => {
   const f = await portalFixture(t);
@@ -1166,6 +1211,83 @@ test("completed reconnection replaces earlier grants within the company, includi
   );
   assert.equal(f.service.access.resolve(narrow), null);
   assert(f.service.access.resolve(y));
+});
+
+test("event expiry works when a full database defers indexing until reopen", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "essoria-events-"));
+  const open = () => new Store(join(dir, "events.sqlite"), Buffer.alloc(32));
+  let store = open();
+  t.after(() => {
+    if (store.db.isOpen) store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  new AgentEvents(store);
+  const { db } = store;
+  const account = store.createAccount("events").id;
+  db.exec("DROP INDEX deliveries_sub");
+  db.prepare(
+    "INSERT INTO agent_subscriptions VALUES('pending','owner',?,?,0),('expired','owner',?,1,0)",
+  ).run(account, Date.now() + 60000, account);
+  db.exec(
+    "INSERT INTO agent_deliveries VALUES('old','expired','chat','old',1,1,1)",
+  );
+  db.prepare(
+    `WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+    INSERT INTO agent_deliveries SELECT i,'pending','chat',i,1,?,1 FROM seq`,
+  ).run(Date.now() + 60000);
+  const pages = db.prepare("PRAGMA page_count").get().page_count;
+  db.exec("PRAGMA max_page_count=" + pages);
+  const indexed = () =>
+    store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='deliveries_sub'",
+      )
+      .get();
+  const count = () =>
+    store.db.prepare("SELECT count(*) n FROM agent_deliveries").get().n;
+  const warning = t.mock.method(console, "warn", () => {});
+  store.transaction(() => new AgentEvents(store));
+  assert.equal(warning.mock.callCount(), 0);
+  const worker = new AgentEvents(store);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.ok(!indexed());
+  await worker.drain();
+  assert.equal(count(), 1000);
+  store.close();
+
+  store = open();
+  new AgentEvents(store);
+  assert.ok(indexed());
+  assert.equal(count(), 1000);
+});
+
+test("event expiry and revocation discard only the affected queued deliveries", async (t) => {
+  const { store, access } = fixture(t);
+  const events = new AgentEvents(store);
+  const queue = (name, expires) => {
+    const account = store.createAccount(name).id;
+    const owner = access.issue(account, ["read"]).id;
+    store.db
+      .prepare(
+        "INSERT INTO agent_subscriptions(id,owner,account,expires) VALUES(?,?,?,?)",
+      )
+      .run(name, owner, account, expires);
+    store.db
+      .prepare("INSERT INTO agent_deliveries VALUES(?,?,?,?,?,?,1)")
+      .run(name, name, "chat", "message", 1, Date.now() + 60000);
+    return owner;
+  };
+  queue("expired", 1);
+  const live = queue("active", Date.now() + 60000);
+  const pending = () =>
+    store.db
+      .prepare("SELECT sub FROM agent_deliveries")
+      .all()
+      .map((r) => r.sub);
+  await events.drain();
+  assert.deepEqual(pending(), ["active"]);
+  access.revoke(live);
+  assert.deepEqual(pending(), []);
 });
 
 test("MCP events verify callbacks, preserve filters and ownership, sign delivery and stop on revoke", async (t) => {

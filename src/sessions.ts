@@ -38,12 +38,14 @@ type Runtime = {
   creds: any;
   closed: boolean;
   generation: number;
-  qr?: {
+  qrTimer?: NodeJS.Timeout;
+  qr?: Readonly<{
+    account: string;
     value: string;
     generation: number;
     createdAt: number;
     expiresAt: number;
-  };
+  }>;
   queue: Promise<void>;
   retry?: NodeJS.Timeout;
   attempts: number;
@@ -52,6 +54,11 @@ type Runtime = {
   drained?: boolean;
   loggingOut?: boolean;
 };
+function clearQr(rt: Runtime) {
+  clearTimeout(rt.qrTimer);
+  rt.qrTimer = undefined;
+  rt.qr = undefined;
+}
 // Only the protocol category leaves this function. The original node may
 // include message IDs, recipients, or other private provider data.
 function disconnectReason(error: any): Reason {
@@ -168,7 +175,13 @@ export class Sessions {
     message: StoredMessage,
     newChat: boolean,
   ) => void;
-  canRun?: (id: string) => boolean;
+  canRun?: (
+    id: string,
+    sweep?: {
+      version?: string;
+      seats: Map<string, string[]>;
+    },
+  ) => boolean;
   beforePairing?: (id: string) => void;
   async resume(): Promise<void> {
     await this.reconcileAccess(true, true);
@@ -176,6 +189,13 @@ export class Sessions {
   // Pause idle sockets without logging the phone out. Remember only already
   // linked sessions that opted into autostart. A manual pause always wins.
   async reconcileAccess(allowResume: boolean, startup = false): Promise<void> {
+    // Reuse only the seat order during this synchronous pass. An awaited
+    // pause or start can change ownership, even when the plan is unchanged.
+    const seats = new Map<string, string[]>();
+    const sweep = { seats };
+    const state = this.store.db.prepare(
+      "SELECT state FROM accounts WHERE id=? AND autostart=1",
+    );
     for (const account of this.store.db
       .prepare("SELECT id FROM accounts WHERE autostart=1 ORDER BY name")
       .all()) {
@@ -187,9 +207,7 @@ export class Sessions {
         this.sendQueues.has(id)
       )
         continue;
-      const row = this.store.db
-        .prepare("SELECT state FROM accounts WHERE id=? AND autostart=1")
-        .get(id);
+      const row = state.get(id);
       if (!row) continue;
       const rt = this.active.get(id);
       // An abandoned QR must not reconnect forever. Never time out a linked
@@ -202,13 +220,17 @@ export class Sessions {
         row.state !== "open" &&
         !this.hasLinkedSession(id)
       ) {
+        seats.clear();
         await this.pause(id, false);
         continue;
       }
-      if (this.canRun && !this.canRun(id)) {
-        if (row.state !== "paused")
+      if (this.canRun && !this.canRun(id, sweep)) {
+        if (row.state !== "paused") {
+          seats.clear();
           await this.pause(id, this.hasLinkedSession(id));
+        }
       } else if (allowResume && (startup || row.state === "paused")) {
+        seats.clear();
         await this.start(id).catch(() => {});
       }
     }
@@ -318,6 +340,7 @@ export class Sessions {
       this.providerError(account.id, rt, error);
       if (this.active.get(account.id) === rt) {
         rt.closed = true;
+        clearQr(rt);
         if (rt.creds.me?.id) this.notify(account.id, "interrupted", "network");
         this.retry(account.id, rt);
       }
@@ -400,17 +423,21 @@ export class Sessions {
     }
     const connection = events["connection.update"];
     if (connection?.qr) {
-      const at = Date.now();
-      rt.qr = {
+      clearQr(rt);
+      const at = Date.now(),
+        ttl = 43000;
+      rt.qr = Object.freeze({
+        account: id,
         value: connection.qr,
         generation: ++rt.generation,
         createdAt: at,
-        expiresAt: at + 43000,
-      };
+        expiresAt: at + ttl,
+      });
+      rt.qrTimer = setTimeout(clearQr, ttl, rt).unref();
       this.store.updateAccount(id, { state: "qr" });
     }
     if (connection?.connection === "open") {
-      rt.qr = undefined;
+      clearQr(rt);
       rt.opened = Date.now();
       const user = rt.socket?.user();
       const account = this.store.account(id);
@@ -625,7 +652,7 @@ export class Sessions {
       this.store.remove("group", id, events["group-participants.update"].id);
     if (connection?.connection === "close") {
       rt.closed = true;
-      rt.qr = undefined;
+      clearQr(rt);
       const code = connection.lastDisconnect?.error?.output?.statusCode;
       const linked = !!(rt.creds?.me?.id || rt.opened);
       const report = (reason: Reason, relink = false) => {
@@ -767,21 +794,34 @@ export class Sessions {
       });
     } else this.store.saveMessage(account, stored);
   }
+  private lastBatch(id: string) {
+    return this.store.get<{ at: number }>("history", id, "latest")?.at ?? null;
+  }
+  historyStatus(
+    a: Account,
+    summary?: { messages: number; lastBatch: number | null },
+  ) {
+    if (a.syncStatus !== "syncing") return a.syncStatus;
+    const hasMessages = summary
+      ? summary.messages > 0
+      : this.store.db
+          .prepare("SELECT 1 FROM messages WHERE account=? LIMIT 1")
+          .get(a.id);
+    if (!hasMessages) {
+      const last = summary ? summary.lastBatch : this.lastBatch(a.id);
+      const since = last ?? this.active.get(a.id)?.opened ?? 0;
+      if (Date.now() - since <= 120000) return "syncing";
+    }
+    return a.syncProgress === 100 ? "latest_batch_received" : "partial";
+  }
   historySummary(id: string) {
-    const summary = this.store.historyCounts(id);
-    const last = this.store.get<{ at: number }>("history", id, "latest");
-    const a = this.store.account(id);
-    const since = last?.at ?? this.active.get(id)?.opened ?? 0;
+    const summary = {
+      ...this.store.historyCounts(id),
+      lastBatch: this.lastBatch(id),
+    };
     return {
       ...summary,
-      lastBatch: last?.at ?? null,
-      status:
-        a.syncStatus === "syncing" &&
-        (summary.messages > 0 || Date.now() - since > 120000)
-          ? a.syncProgress === 100
-            ? "latest_batch_received"
-            : "partial"
-          : a.syncStatus,
+      status: this.historyStatus(this.store.account(id), summary),
     };
   }
   async requestHistory(id: string, jid: string, count: number) {
@@ -849,7 +889,7 @@ export class Sessions {
   qr(nameOrId: string) {
     const a = this.store.account(nameOrId),
       qr = this.active.get(a.id)?.qr;
-    return qr && qr.expiresAt > Date.now() ? { account: a.id, ...qr } : null;
+    return qr && qr.expiresAt > Date.now() ? qr : null;
   }
   private socket(id: string): SocketPort {
     const a = this.store.account(id),
@@ -866,6 +906,7 @@ export class Sessions {
     const a = this.store.account(id),
       rt = this.active.get(a.id);
     this.active.delete(a.id);
+    if (rt) clearQr(rt);
     if (rt?.retry) clearTimeout(rt.retry);
     this.store.updateAccount(a.id, { autoStart, state: "paused" });
     this.notify(a.id, "paused", autoStart ? "inactive" : "manual");
@@ -914,6 +955,7 @@ export class Sessions {
     try {
       this.store.updateAccount(id, { state: "paused", autoStart: false });
       this.active.delete(id);
+      if (rt) clearQr(rt);
       if (rt?.retry) clearTimeout(rt.retry);
       // Drain operations already writing this number before purging its local data.
       await Promise.allSettled([
@@ -1085,7 +1127,7 @@ export class Sessions {
         if (this.socket(a.id) !== socket) throw qrOffline(a.id, "reconnecting");
         this.checkRemoval(a.id);
         verify?.();
-        const stopTyping = await socket.typing?.(jid);
+        const stopTyping = await socket.typing?.(jid, source);
         try {
           // A QR session or grant can change while WhatsApp shows "typing".
           if (this.socket(a.id) !== socket)
@@ -1309,12 +1351,16 @@ export class Sessions {
   }
   async shutdown(): Promise<void> {
     this.stopped = true;
+    // Detach every generation before the first close can emit events.
+    const closing: Runtime[] = [];
     for (const [id, rt] of this.active) {
       if (rt.retry) clearTimeout(rt.retry);
+      clearQr(rt);
       this.active.delete(id);
-      await rt.socket?.close().catch(() => {});
-      await rt.queue.catch(() => {});
+      closing.push(rt);
     }
+    await Promise.allSettled(closing.map(async (rt) => rt.socket?.close()));
+    await Promise.allSettled(closing.map((rt) => rt.queue));
     await Promise.allSettled(this.starting.values());
     await Promise.allSettled(this.sending.values());
   }

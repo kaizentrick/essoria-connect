@@ -177,6 +177,34 @@ test("web QR requires a current company session, active seat and authentic refer
   assert.equal(f.socket.sends.length + f.second.sends.length, 0);
 });
 
+test("web QR skips unrelated accounts and rechecks paid seat order after typing", async (t) => {
+  const f = await inbox(t);
+  const { store, extra, second } = f,
+    db = store.db,
+    third = store.createAccount("third").id,
+    collision = store.createAccount(extra).id;
+  db.prepare("INSERT INTO company_numbers VALUES ('first',?)").run(third);
+  db.prepare(
+    "UPDATE customers SET owner_access=0,billing_state='active',paid_from=1,paid_until=?,billing_quantity=2 WHERE id='first'",
+  ).run(Date.now() + 60_000);
+  const lookup = t.mock.method(store, "account");
+  const [item] = (await f.list({ route: extra })).items;
+  assert.equal(item.text, "extra");
+  assert.ok(!lookup.mock.calls.some((c) => c.arguments[0] === third));
+  assert.equal((await f.get("threads", { route: collision })).status, 404);
+  assert.equal((await f.get("threads", { route: third })).status, 403);
+  second.socket.typing = async () => {
+    db.prepare("DELETE FROM company_numbers WHERE account=?").run(extra);
+    db.prepare("INSERT INTO company_numbers VALUES ('first',?)").run(extra);
+    return async () => {};
+  };
+  const reply = { ...f.reply(), route: extra, thread: item.thread };
+  assert.equal((await f.post(reply)).status, 403);
+  assert.equal(second.sends.length, 0);
+  assert.equal(f.portal.usage(extra), 0);
+  assert.equal((await f.get("threads", { route: third })).status, 200);
+});
+
 test("web QR pages visible conversations and messages, searches aliases, hides provider identifiers, and never marks them read", async (t) => {
   const f = await inbox(t);
   const { store, sessions, route } = f;
@@ -299,6 +327,11 @@ test("web QR binds retries across tabs, chats, company numbers and restarts, inc
   const lost = f.reply("Resultado incierto");
   assert.deepEqual(await (await f.post(lost)).json(), { status: "uncertain" });
   assert.deepEqual(await (await f.post(lost)).json(), { status: "uncertain" });
+  assert.equal(
+    (await f.post({ ...lost, route: f.extra, thread: another.thread })).status,
+    409,
+  );
+  assert.equal(f.second.sends.length, 0);
   assert.equal(f.socket.sends.length, 2);
   assert.equal(f.portal.usage(f.route), 2);
   assert.deepEqual(
@@ -373,11 +406,17 @@ test("web QR verifies resolved recipients, rejects stale references, and recheck
   assert.equal((await f.post(f.reply())).status, 404);
   const current = (await f.list()).items[0].thread;
   assert.notEqual(current, f.thread);
-  f.socket.socket.typing = async () => {
+  let paused = false;
+  f.socket.socket.typing = async (jid, source) => {
+    assert.equal(jid, peer);
+    assert.equal(source, "web");
     f.store.db.exec("DELETE FROM web_sessions");
-    return async () => {};
+    return async () => {
+      paused = true;
+    };
   };
   assert.equal((await f.post({ ...f.reply(), thread: current })).status, 401);
+  assert.equal(paused, true);
   assert.equal(f.socket.sends.length, 0);
   assert.equal(f.portal.usage(f.route), 0);
 });

@@ -303,6 +303,49 @@ test("delayed old subscription events cannot replace a newer subscription; persi
   );
   assert.equal(f.user().billing_state, "refunded");
 });
+test("overlapping holds keep access paused through index deferral and recovery", async (t) => {
+  const f = billingFixture(t),
+    db = f.store.db,
+    restart = () =>
+      new Portal(
+        f.store,
+        f.access,
+        f.portal.sessions,
+        f.tools,
+        f.config,
+        f.options,
+      );
+  await f.billing.process(f.event("initial", "invoice.paid"));
+  db.exec(`INSERT INTO customers(id) VALUES('other');
+    INSERT INTO billing_holds VALUES
+      ('foreign','other','sub_current','disputed',1),
+      ('old','u_test','sub_old','refunded',2),
+      ('z','u_test','sub_current','disputed',3),
+      ('a','u_test','sub_current','fraud_warning',4);
+    DROP INDEX billing_holds_lookup; VACUUM`);
+  const pages = db.prepare("PRAGMA page_count").get().page_count,
+    index = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE name='billing_holds_lookup'",
+    ),
+    warning = t.mock.method(console, "warn", () => {});
+  db.exec(`PRAGMA max_page_count=${pages}`);
+  f.store.transaction(restart);
+  assert.equal(warning.mock.callCount(), 0);
+  assert.equal(restart().entitled(f.user()), false);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.ok(!index.get());
+  db.exec(`PRAGMA max_page_count=${pages + 100}`);
+  assert.equal(restart().entitled(f.user()), false);
+  assert.ok(index.get());
+  await f.billing.process(f.event("overlap", "invoice.paid"));
+  assert.equal(f.user().billing_state, "disputed");
+  db.exec("DELETE FROM billing_holds WHERE id='z'");
+  await f.billing.process(f.event("remaining", "invoice.paid"));
+  assert.equal(f.user().billing_state, "fraud_warning");
+  db.exec("DELETE FROM billing_holds WHERE id='a'");
+  await f.billing.process(f.event("resolved", "invoice.paid"));
+  assert.equal(f.portal.entitled(f.user()), true);
+});
 test("actionable fraud warnings pause access, including a remaining trial, and later invoices cannot clear the hold", async (t) => {
   const f = billingFixture(t);
   f.store.db

@@ -133,7 +133,7 @@ export function metaTools(meta: Meta): Spec[] {
           unreadOnly,
           ctx.canReadHistory,
         );
-        return {
+        const result = {
           ...cursor(more, offset, limit),
           items: items.map(({ route, ...item }) => {
             const { id, kind, name, connection } = routes.get(route)!;
@@ -143,11 +143,7 @@ export function metaTools(meta: Meta): Spec[] {
               kind,
               channelName: name,
               ...(item.history && {
-                historyThread: meta.history.agentReference(
-                  p,
-                  id,
-                  String(item.thread),
-                ),
+                historyThread: ctx.historyReference(id, String(item.thread)),
               }),
               canReply:
                 ctx.canReply &&
@@ -157,6 +153,8 @@ export function metaTools(meta: Meta): Spec[] {
             };
           }),
         };
+        ctx.verifyHistory();
+        return result;
       },
     },
     {

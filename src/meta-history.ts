@@ -132,7 +132,10 @@ export class MetaHistory {
     this.timer = undefined;
     this.refs.clear();
   }
-  private add({ grant, channel }: Context, ref: Ref) {
+  private add(
+    { grant, channel }: Pick<Context, "grant" | "channel">,
+    ref: Ref,
+  ) {
     if (!this.timer)
       this.timer = setInterval(() => this.purge(), 60000).unref();
     if (this.refs.size >= 4096)
@@ -157,7 +160,10 @@ export class MetaHistory {
       throw stale();
     return entry.ref;
   }
-  reference(ctx: Context, thread: string) {
+  reference(
+    ctx: Pick<Context, "customer" | "route" | "channel" | "grant">,
+    thread: string,
+  ) {
     const entry = this.inbox.directory(ctx.customer, ctx.route, thread);
     if (!entry) throw stale();
     return this.add(ctx, {
@@ -165,9 +171,6 @@ export class MetaHistory {
       conversation: entry.conversation,
       peer: entry.peer,
     });
-  }
-  agentReference(p: Principal, channel: string, thread: string) {
-    return this.reference(this.resolve(p, channel), thread);
   }
   matches(ctx: Context, historyThread: string, thread: string) {
     const parent = this.get(ctx, historyThread);

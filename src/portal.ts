@@ -7,6 +7,7 @@ import type { MetaConfig } from "./meta-graph.js";
 import { AgentEvents } from "./events.js";
 import { Wake, wakeSettings } from "./wake.js";
 import { createHmac, randomUUID } from "node:crypto";
+import type { StatementSync } from "node:sqlite";
 import { Accounts, checkPassword } from "./accounts.js";
 import { opaque, type IdentityOptions } from "./identity.js";
 import express, { type Request, type Response } from "express";
@@ -144,9 +145,21 @@ export class Portal {
     }
     this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
-    sessions.canRun = (id) => {
+    const seatVersion = store.db.prepare(
+      "SELECT data_version || ':' || total_changes() AS version FROM pragma_data_version",
+    );
+    sessions.canRun = (id, sweep) => {
       const u = this.customerForAccount(id);
-      return !u || this.authorizedFor(u, [id]);
+      if (!u) return true;
+      if (!sweep || !u.id || store.db.isTransaction)
+        return this.authorizedFor(u, [id]);
+      // Check other connections and local writes, including synchronous hooks.
+      const version = String(seatVersion.get()!.version);
+      if (sweep.version !== version) {
+        sweep.seats.clear();
+        sweep.version = version;
+      }
+      return this.authorizedFor(u, [id], sweep.seats);
     };
     sessions.onIncoming = (a, m, n) => {
       const u = this.customerForAccount(a);
@@ -176,6 +189,21 @@ export class Portal {
           store.db.exec("ALTER TABLE customers DROP COLUMN recovery");
         store.put("meta", "", "customer-oauth-only-v1", true);
       });
+    // A failed index build (SQLITE_FULL) can roll back the caller's transaction.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS billing_holds_lookup ON billing_holds(user_id,subscription)",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for billing hold index, retrying on next open",
+        );
+      }
+    }
     this.billing = new Billing(this, options);
     const route = (
       method: "get" | "post",
@@ -275,6 +303,21 @@ export class Portal {
         );
     };
     this.meta = new Meta(this, options.meta, route);
+    // SQLITE_FULL during indexing can roll back a caller's entire transaction.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS usage_month ON send_usage(account,month)",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for usage index, retrying on next open",
+        );
+      }
+    }
     tools.meta = this.meta;
     tools.specs.push(...metaTools(this.meta));
     route("get", "/api/app/config", (_req, res) =>
@@ -329,7 +372,7 @@ export class Portal {
         .object({ account: z.string(), enabled: z.boolean() })
         .strict()
         .parse(req.body);
-      if (!this.numbers(u).some((a) => a.id === account))
+      if (!this.ownsNumber(u, account))
         throw new Error("Número no disponible.");
       store.put("preferences", account, "read-receipts", enabled);
       res.json({ enabled });
@@ -385,7 +428,7 @@ export class Portal {
         .object({ account: z.uuid(), label: z.string().trim().min(1).max(64) })
         .strict()
         .parse(req.body);
-      if (!this.numbers(u).some((a) => a.id === account))
+      if (!this.ownsNumber(u, account))
         throw new Error("Número no disponible.");
       store.updateAccount(account, { label });
       res.json({ label });
@@ -492,7 +535,7 @@ export class Portal {
           .strict()
           .parse(req.body);
       const selected = v.account ?? u.account;
-      if (!this.numbers(u).some((a) => a.id === selected))
+      if (!this.ownsNumber(u, selected))
         throw new Error("Número no disponible");
       res.json(
         await tools.execute(
@@ -687,6 +730,20 @@ export class Portal {
       );
     return u;
   }
+  private ownsNumber(u: any, id: string) {
+    if (
+      !id ||
+      (u.account !== id &&
+        !this.store.db
+          .prepare(
+            "SELECT 1 FROM company_numbers WHERE account=? AND customer=?",
+          )
+          .get(id, u.id))
+    )
+      return false;
+    // Store.account accepts names too. Never follow a name to a different ID.
+    return this.store.account(id).id === id;
+  }
   numbers(u: any) {
     return [
       ...(u.account ? [this.store.account(u.account)] : []),
@@ -841,9 +898,11 @@ export class Portal {
     );
   }
   private agentGroups(u: any) {
-    const tokens = this.numbers(u)
-      .flatMap((a) => this.access.tokens(a.id))
-      .concat(this.access.channelTokens(u.id))
+    const tokens = this.access
+      .tokens(
+        this.numbers(u).map((a) => a.id),
+        u.id,
+      )
       .sort(
         (a, b) =>
           (b.expiresAt || Infinity) - (a.expiresAt || Infinity) ||
@@ -1084,12 +1143,12 @@ export class Portal {
         { status: 429 },
       );
   }
+  private ownerLookup?: StatementSync;
   private customerForAccount(account: string): any {
-    return this.store.db
-      .prepare(
-        "SELECT * FROM customers WHERE account=? OR id IN (SELECT customer FROM company_numbers WHERE account=?)",
-      )
-      .get(account, account);
+    this.ownerLookup ??= this.store.db.prepare(
+      "SELECT * FROM customers WHERE account=? OR id IN (SELECT customer FROM company_numbers WHERE account=?)",
+    );
+    return this.ownerLookup.get(account, account);
   }
   guard(name: string, p: Principal): void {
     // Meta rechecks the customer, binding, enrollment and quota independently.
@@ -1116,16 +1175,13 @@ export class Portal {
       ["active", "past_due", "awaiting_payment"].includes(u.billing_state)
     );
   }
+  private holdLookup?: StatementSync;
   entitled(u: any): boolean {
     if (u.owner_access === 1) return true;
-    if (
-      this.store.db
-        .prepare(
-          "SELECT id FROM billing_holds WHERE user_id=? AND subscription=? LIMIT 1",
-        )
-        .get(u.id, u.stripe_subscription ?? "")
-    )
-      return false;
+    this.holdLookup ??= this.store.db.prepare(
+      "SELECT id FROM billing_holds WHERE user_id=? AND subscription=? LIMIT 1",
+    );
+    if (this.holdLookup.get(u.id, u.stripe_subscription ?? "")) return false;
     return (
       this.isPaid(u) ||
       u.trial_until > Date.now() ||
@@ -1137,15 +1193,36 @@ export class Portal {
     if (!this.entitled(u)) return 0;
     return this.isPaid(u) ? u.billing_quantity : plan.trialNumbers;
   }
-  private authorizedFor(u: any, ids: string[]): boolean {
+  private seatIds?: StatementSync;
+  numberIds(u: any) {
+    // Keep numbers() order and defer missing or ambiguous rows to Store.account.
+    this.seatIds ??= this.store.db.prepare(`
+      SELECT n.account,CASE WHEN x.name IS NULL THEN a.id END AS id
+      FROM company_numbers n
+      LEFT JOIN accounts a ON a.id=n.account
+      LEFT JOIN accounts x ON x.name=n.account
+      WHERE n.customer=? ORDER BY n.rowid`);
+    const seats = u.account ? [this.store.account(u.account).id] : [];
+    for (const row of this.seatIds.all(u.id))
+      seats.push(String(row.id ?? this.store.account(String(row.account)).id));
+    return seats;
+  }
+  private authorizedFor(
+    u: any,
+    ids: string[],
+    orders?: Map<string, string[]>,
+  ): boolean {
     const cap = this.numberLimit(u);
     if (cap === null) return true;
     if (!cap) return false;
-    const permitted = new Set(
-      this.numbers(u)
-        .slice(0, cap)
-        .map((a) => a.id),
-    );
+    let seats = orders?.get(u.id);
+    if (!seats) {
+      seats = this.numberIds(u);
+      orders?.set(u.id, seats);
+    }
+    const eligible = seats.slice(0, cap);
+    if (ids.length === 1) return eligible.includes(ids[0]!);
+    const permitted = new Set(eligible);
     return ids.every((id) => permitted.has(id));
   }
   requestLimit(u: any): number | null {
@@ -1178,15 +1255,27 @@ export class Portal {
   }
   companyUsage(u: any): number {
     if (u.owner_access !== 1) return this.cycleUsage(u);
-    const archived = this.store.db
+    const month = new Date().toISOString().slice(0, 7);
+    const counts = this.store.db
       .prepare(
-        "SELECT requests FROM removed_number_usage WHERE customer=? AND month=?",
+        `WITH numbers(id) AS (
+          SELECT :primary WHERE :primary IS NOT NULL
+          UNION ALL SELECT account FROM company_numbers WHERE customer=:customer
+        )
+        SELECT (SELECT requests FROM removed_number_usage WHERE customer=:customer AND month=:month) AS archived,
+          SUM((SELECT COUNT(*) FROM send_usage WHERE account=n.id AND month=:month)) AS active,
+          MAX(a.id IS NULL OR x.name IS NOT NULL) AS ambiguous
+        FROM numbers n LEFT JOIN accounts a ON a.id=n.id LEFT JOIN accounts x ON x.name=n.id`,
       )
-      .get(u.id, new Date().toISOString().slice(0, 7));
-    return this.numbers(u).reduce(
-      (sum, a) => sum + this.usage(a.id),
-      Number(archived?.requests ?? 0),
-    );
+      .get({ primary: u.account || null, customer: u.id, month })!;
+    const archived = Number(counts.archived ?? 0);
+    // Preserve Store.account's ID-or-name lookup and errors for unusual references.
+    if (counts.ambiguous)
+      return this.numbers(u).reduce(
+        (sum, a) => sum + this.usage(a.id),
+        archived,
+      );
+    return archived + Number(counts.active ?? 0);
   }
   checkSend(account: string, requestId: string): void {
     const u = this.customerForAccount(account);

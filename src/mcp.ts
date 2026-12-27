@@ -84,6 +84,10 @@ export function toolMetadata(s: Spec) {
 }
 export class Tools {
   readonly specs: Spec[];
+  private readonly schemas = {
+    "draft-7": new WeakMap<z.ZodType, string>(),
+    "draft-2020-12": new WeakMap<z.ZodType, string>(),
+  };
   track?: Track;
   verifyQr?: (
     principal: Principal,
@@ -167,6 +171,8 @@ export class Tools {
       run,
       ownerOnly,
     });
+    // Only the immutable object for this socket and generation owns its PNG.
+    const pairingImages = new WeakMap<object, string | Promise<string>>();
     this.specs = [
       searchSpec(store, () => ({ meta: this.meta, track: this.track })),
       spec(
@@ -179,7 +185,7 @@ export class Tools {
             .accounts(p.accountIds ?? (p.accountId ? [p.accountId] : undefined))
             .map((a) => ({
               ...a,
-              syncStatus: this.sessions.historySummary(a.id).status,
+              syncStatus: this.sessions.historyStatus(a),
             })),
         }),
       ),
@@ -222,20 +228,35 @@ export class Tools {
         async (a, p) => {
           const ac = scope(a, p),
             qr = this.sessions.qr(ac.id);
-          if (!qr)
-            return {
-              account: ac.id,
-              state: ac.state,
-              linked: this.sessions.hasLinkedSession(ac.id),
-              qr: null,
-            };
-          const url = await QRCode.toDataURL(qr.value, {
-            errorCorrectionLevel: "L",
-            margin: 4,
-            width: 360,
+          const unavailable = (state: string) => ({
+            account: ac.id,
+            state,
+            linked: this.sessions.hasLinkedSession(ac.id),
+            qr: null,
           });
+          if (!qr) return unavailable(ac.state);
+          let image = pairingImages.get(qr);
+          if (!image) {
+            image = QRCode.toDataURL(qr.value, {
+              errorCorrectionLevel: "L",
+              margin: 4,
+              width: 360,
+            })
+              .then((url) => url.split(",")[1]!)
+              .catch((error) => {
+                pairingImages.delete(qr);
+                throw error;
+              });
+            pairingImages.set(qr, image);
+          }
+          if (typeof image !== "string") {
+            image = await image;
+            if (this.sessions.qr(ac.id) !== qr)
+              return unavailable(this.store.account(ac.id).state);
+            pairingImages.set(qr, image);
+          }
           return {
-            __image: url.split(",")[1],
+            __image: image,
             account: ac.id,
             generation: qr.generation,
             createdAt: qr.createdAt,
@@ -593,11 +614,24 @@ export class Tools {
             .map((a) => ({
               id: a.id,
               state: a.state,
-              syncStatus: this.sessions.historySummary(a.id).status,
+              syncStatus: this.sessions.historyStatus(a),
             })),
         }),
       ),
     ];
+  }
+  inputSchema(
+    schema: z.ZodType,
+    target: "draft-7" | "draft-2020-12",
+  ): Tool["inputSchema"] {
+    // Only the Zod definitions are static. Give each discovery its own copy.
+    const cache = this.schemas[target],
+      json = cache.get(schema);
+    if (json) return JSON.parse(json);
+    const value = z.toJSONSchema(schema, { target, unrepresentable: "any" });
+    if (target === "draft-7") delete value.$schema;
+    cache.set(schema, JSON.stringify(value));
+    return value as Tool["inputSchema"];
   }
   visible(p: Principal): Spec[] {
     const metaOnly =
@@ -756,15 +790,10 @@ export class Tools {
     }
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: this.visible(principal).map((s) => {
-        const schema = z.toJSONSchema(s.schema, {
-          target: "draft-7",
-          unrepresentable: "any",
-        });
-        delete schema.$schema;
         return {
           name: s.name,
           description: s.description,
-          inputSchema: schema as Tool["inputSchema"],
+          inputSchema: this.inputSchema(s.schema, "draft-7"),
           ...toolMetadata(s),
           ...(s.name === "whatsapp_profile_get"
             ? {

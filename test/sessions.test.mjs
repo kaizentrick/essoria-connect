@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import timers, { setTimeout as delay } from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { DisconnectReason } from "../dist/driver.js";
 import { fixture, connected, message } from "./helpers.mjs";
 test("concurrent starts share one socket, persist Signal keys, expire QR, and ignore a previous generation", async (t) => {
@@ -47,6 +48,39 @@ test("concurrent starts share one socket, persist Signal keys, expire QR, and ig
       .signal,
     Buffer.from("binary"),
   );
+});
+test("shutdown closes independent sockets together and waits through failures", async (t) => {
+  const f = fixture(t),
+    a = await connected(f, "one"),
+    b = await connected(f, "two"),
+    c = await connected(f, "three");
+  const gate = Promise.withResolvers();
+  const closed = [];
+  a.socket.socket.close = async () => {
+    closed.push("one");
+    await gate.promise;
+  };
+  b.socket.socket.close = () => {
+    closed.push("two");
+    throw new Error("already closed");
+  };
+  c.socket.socket.close = async () => {
+    closed.push("three");
+    throw new Error("connection lost");
+  };
+  let finished = false;
+  const stopped = f.sessions.shutdown().then(() => (finished = true));
+  try {
+    await c.socket.emit({
+      "messages.upsert": { type: "notify", messages: [message("late")] },
+    });
+    assert.equal(f.store.historyCounts(c.account.id).messages, 0);
+    assert.deepEqual(closed.sort(), ["one", "three", "two"]);
+    assert.equal(finished, false);
+  } finally {
+    gate.resolve();
+    await stopped;
+  }
 });
 test("restartRequired reconnects once; replaced connections stop; logged-out credentials are erased", async (t) => {
   const f = fixture(t),
@@ -380,6 +414,47 @@ test("a paused import cannot write into a resumed generation", async (t) => {
     "latest_batch_received",
   );
 });
+test("discovery resolves sync status without counting history, even during a disconnect", async (t) => {
+  const f = fixture(t),
+    {
+      account: { id },
+      socket,
+    } = await connected(f),
+    other = f.store.createAccount("B");
+  f.sessions.ingest(other.id, message("other"));
+  const counts = t.mock.method(f.store, "historyCounts");
+  const principal = { ...f.access.owner(), role: "account", accountId: id };
+  const check = async (expected) => {
+    for (const tool of ["whatsapp_account_list", "whatsapp_health_get"]) {
+      const result = await f.tools.execute(tool, {}, principal);
+      const accounts = JSON.parse(result.content[0].text).accounts;
+      assert.deepEqual(
+        accounts.map((a) => [a.id, a.syncStatus]),
+        [[id, expected]],
+      );
+    }
+  };
+  await check("syncing");
+  f.store.put("history", id, "latest", { at: Date.now() - 121000 });
+  await check("partial");
+  f.store.put("history", id, "latest", { at: Date.now() });
+  await check("syncing");
+  f.sessions.ingest(id, message("one"));
+  await check("partial");
+  f.store.updateAccount(id, { syncProgress: 100 });
+  await check("latest_batch_received");
+  await socket.emit({ "connection.update": { connection: "close" } });
+  await check("latest_batch_received");
+  assert.equal(counts.mock.callCount(), 0);
+  const result = await f.tools.execute(
+    "whatsapp_account_status",
+    { account: id },
+    principal,
+  );
+  const history = JSON.parse(result.content[0].text).history;
+  assert.equal(history.status, "latest_batch_received");
+  assert.equal(history.messages, 1);
+});
 test("discovery queries only the authorized subset, including an empty or duplicate list", async (t) => {
   const f = fixture(t),
     a = f.store.createAccount("Zulu"),
@@ -414,7 +489,7 @@ test("discovery queries only the authorized subset, including an empty or duplic
   }
 });
 
-test("Baileys acknowledges live and queued status frames once without reading stories or connecting to WhatsApp", async (t) => {
+test("Baileys acknowledges live and queued status frames once and delays only agent typing without connecting to WhatsApp", async (t) => {
   const { baileysDriver, initAuthCreds } = await import("../dist/driver.js");
   const { WebSocketClient } = await import(
     new URL(
@@ -445,7 +520,7 @@ test("Baileys acknowledges live and queued status frames once without reading st
   });
   const socket = await baileysDriver({
     auth: {
-      creds: initAuthCreds(),
+      creds: { ...initAuthCreds(), me: { id: "15550000001@s.whatsapp.net" } },
       keys: { get: async () => ({}), set: async () => {} },
     },
     onEvents: async (events) => {
@@ -481,6 +556,29 @@ test("Baileys acknowledges live and queued status frames once without reading st
   assert.equal(writes.length, 2);
   assert.ok(writes.every((n) => n > 0));
   assert.equal(messages.length, 0);
+
+  // Exercise the real presence writes without sleeping or timing the event loop.
+  const timer = t.mock.method(timers, "setTimeout", async () => {});
+  syncBuiltinESMExports();
+  try {
+    for (const source of ["web", "agent", undefined]) {
+      const sent = writes.length;
+      const pause = await socket.typing("15550000004@s.whatsapp.net", source);
+      assert.equal(writes.length, sent + 1);
+      await pause();
+      assert.equal(writes.length, sent + 2);
+      const waits = timer.mock.calls;
+      assert.equal(waits.length, source === "web" ? 0 : 1);
+      if (waits.length) {
+        const [ms] = waits[0].arguments;
+        assert.ok(ms >= 900 && ms <= 2300);
+      }
+      timer.mock.resetCalls();
+    }
+  } finally {
+    timer.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("queued notifications, history and status stories remain distinct on reconnect", async (t) => {
@@ -743,6 +841,57 @@ test("compact search scopes, pages equal timestamps, normalizes accents and numb
       "INSERT INTO qr_text(qr_text,rank) VALUES('integrity-check',1)",
     );
 });
+test("QR search pages tied chats and media without mixing accounts", async (t) => {
+  const f = fixture(t),
+    a = f.store.createAccount("A").id,
+    b = f.store.createAccount("B").id,
+    other = f.store.createAccount("private").id,
+    p = f.access.identify(f.access.issue(a, ["read"], 1, "Test", [a, b]).token),
+    first = "15550000002@s.whatsapp.net",
+    last = "15550000003@s.whatsapp.net";
+  for (const [source, id, chat] of [
+    [a, "z", last],
+    [b, "other", last],
+    [a, "a", first],
+    [other, "private", first],
+  ])
+    f.sessions.ingest(source, {
+      ...message(id, chat),
+      message: { imageMessage: { mimetype: "image/jpeg" } },
+    });
+  f.sessions.ingest(a, message("skip", first));
+  const read = async (args) => {
+    const r = await f.tools.execute("essoria_search", args, p);
+    assert.ok(!r.isError, r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  const images = { target: "messages", media: "image" };
+  const both = { ...images, limit: 2, fromMe: false };
+  const start = await read(both);
+  assert.deepEqual(
+    start.items.map((m) => m.id),
+    ["a", "other"],
+  );
+  const tail = await read({ ...both, cursor: start.nextCursor });
+  assert.deepEqual(
+    tail.items.map((m) => m.id),
+    ["z"],
+  );
+  assert.equal(tail.nextCursor, undefined);
+  for (const [filter, key, expected] of [
+    [images, "id", ["a", "z"]],
+    [{ target: "chats" }, "chat", [first, last]],
+  ]) {
+    const args = { ...filter, source: a, limit: 1 };
+    const page = await read(args);
+    const end = await read({ ...args, cursor: page.nextCursor });
+    assert.deepEqual(
+      [...page.items, ...end.items].map((m) => m[key]),
+      expected,
+    );
+    assert.equal(end.nextCursor, undefined);
+  }
+});
 test("QR media by reference sends video once without placing bytes in lists or reading protected attachments", async (t) => {
   const f = fixture(t),
     { account, socket } = await connected(f),
@@ -804,7 +953,8 @@ test("the typing delay keeps consent revocable up to submission and always clear
     presence = [];
   let allowed = true;
   f.tools.verifyQr = () => allowed;
-  socket.socket.typing = async (jid) => {
+  socket.socket.typing = async (jid, source) => {
+    assert.equal(source, "agent");
     presence.push(["composing", jid]);
     allowed = false;
     return async () => {
