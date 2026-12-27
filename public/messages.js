@@ -869,9 +869,8 @@ export async function messages({
 
   function templates() {
     const accounts = whatsapps();
-    const picked =
-      accounts.find((a) => a.key === (templateKey || selected()?.asset)) ??
-      accounts[0];
+    const key = templateKey || selected()?.asset;
+    const picked = accounts.find((a) => a.key === key) ?? accounts[0];
     templateKey = picked.key;
     $("mc-view").innerHTML = `<section class="mc-group">
       <div class="mc-between"><div class="mc-selector"><label for="mc-wa">Número de WhatsApp</label>
