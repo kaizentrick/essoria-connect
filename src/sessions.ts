@@ -175,7 +175,13 @@ export class Sessions {
     message: StoredMessage,
     newChat: boolean,
   ) => void;
-  canRun?: (id: string) => boolean;
+  canRun?: (
+    id: string,
+    sweep?: {
+      version?: string;
+      seats: Map<string, string[]>;
+    },
+  ) => boolean;
   beforePairing?: (id: string) => void;
   async resume(): Promise<void> {
     await this.reconcileAccess(true, true);
@@ -183,6 +189,13 @@ export class Sessions {
   // Pause idle sockets without logging the phone out. Remember only already
   // linked sessions that opted into autostart. A manual pause always wins.
   async reconcileAccess(allowResume: boolean, startup = false): Promise<void> {
+    // Reuse only the seat order during this synchronous pass. An awaited
+    // pause or start can change ownership, even when the plan is unchanged.
+    const seats = new Map<string, string[]>();
+    const sweep = { seats };
+    const state = this.store.db.prepare(
+      "SELECT state FROM accounts WHERE id=? AND autostart=1",
+    );
     for (const account of this.store.db
       .prepare("SELECT id FROM accounts WHERE autostart=1 ORDER BY name")
       .all()) {
@@ -194,9 +207,7 @@ export class Sessions {
         this.sendQueues.has(id)
       )
         continue;
-      const row = this.store.db
-        .prepare("SELECT state FROM accounts WHERE id=? AND autostart=1")
-        .get(id);
+      const row = state.get(id);
       if (!row) continue;
       const rt = this.active.get(id);
       // An abandoned QR must not reconnect forever. Never time out a linked
@@ -209,13 +220,17 @@ export class Sessions {
         row.state !== "open" &&
         !this.hasLinkedSession(id)
       ) {
+        seats.clear();
         await this.pause(id, false);
         continue;
       }
-      if (this.canRun && !this.canRun(id)) {
-        if (row.state !== "paused")
+      if (this.canRun && !this.canRun(id, sweep)) {
+        if (row.state !== "paused") {
+          seats.clear();
           await this.pause(id, this.hasLinkedSession(id));
+        }
       } else if (allowResume && (startup || row.state === "paused")) {
+        seats.clear();
         await this.start(id).catch(() => {});
       }
     }

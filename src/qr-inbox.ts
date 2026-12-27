@@ -106,8 +106,7 @@ export function qrInbox(portal: Portal, route: Route) {
       .update(JSON.stringify(["qr-inbox-v1", ...values]))
       .digest("base64url");
   function access(user: ReturnType<Portal["user"]>, route: string) {
-    const numbers = portal.numbers(user);
-    const index = numbers.findIndex((a) => a.id === route);
+    const index = portal.numberIds(user).indexOf(route);
     if (index < 0) throw missing();
     const limit = portal.numberLimit(user);
     if (limit !== null && index >= limit)
@@ -115,7 +114,8 @@ export function qrInbox(portal: Portal, route: Route) {
         403,
         "Revisa el acceso y la cantidad de números de tu plan en Mi cuenta.",
       );
-    const account = numbers[index]!;
+    const [account] = store.accounts([route]);
+    if (!account) throw missing();
     // The row only locates a candidate. Verify its identity, owner, number and
     // pairing generation before use, including after deletion or row reuse.
     const key = (rid: number, ...identity: unknown[]) =>
