@@ -198,6 +198,7 @@ export class Store {
       Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString(),
     );
   }
+  private slotWrite?: StatementSync;
   put(
     kind: string,
     account: string,
@@ -205,8 +206,10 @@ export class Store {
     value: unknown,
     expires = 0,
   ): void {
-    this.db
-      .prepare("INSERT OR REPLACE INTO slots VALUES(?,?,?,?,?,?)")
+    (this.slotWrite ??= this.db.prepare(
+      "INSERT OR REPLACE INTO slots VALUES(?,?,?,?,?,?)",
+    ))
+      // Reuse the statement to offset the index cost, sealing each value afresh.
       .run(
         kind,
         account,

@@ -155,6 +155,21 @@ export class MetaInbox {
       CREATE UNIQUE INDEX IF NOT EXISTS meta_unique_route ON slots(id) WHERE kind='meta-route';
       CREATE UNIQUE INDEX IF NOT EXISTS meta_unique_asset ON slots(id) WHERE kind='meta-channel';
       UPDATE meta_messages SET status='uncertain' WHERE status='sending';`);
+    // SQLITE_FULL may roll back an entire transaction, including unrelated writes.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS slot_expiry ON slots(kind,expires) WHERE expires>0",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for expiry index, retrying on next open",
+        );
+      }
+    }
     this.purge();
   }
   purge() {
