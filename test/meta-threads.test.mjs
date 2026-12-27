@@ -114,3 +114,41 @@ test("Meta pages keep each channel's thread identity across ties and offsets", (
   store.remove("meta-route", "", "a");
   assert.throws(() => inbox.threads("c", routes, 0));
 });
+
+test("long Meta threads retain hidden history, unread and page boundaries", (t) => {
+  const { store } = fixture(t),
+    { db } = store;
+  db.exec(
+    "CREATE TABLE customers(id TEXT PRIMARY KEY); INSERT INTO customers VALUES('c'),('other')",
+  );
+  const inbox = new MetaInbox(store);
+  store.put("meta-route", "", "r", { customer: "c" });
+  const now = Date.now();
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS meta_unseen ON meta_messages(thread,stamp) WHERE seen<>1;
+    INSERT INTO meta_messages VALUES
+      ('private','other','r','a',${now + 1},0,NULL,'received',0),
+      ('first','c','r','a',${now - 2},0,NULL,'received',0),
+      ('import','c','r','a',${now - 1},0,NULL,'received',0),
+      ('last','c','r','a',${now},1,NULL,'accepted',1);
+    INSERT INTO meta_imports VALUES('import');
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<630)
+    INSERT INTO meta_messages SELECT 'm'||i,'c','r','b'||(i%63),${now}-3,0,NULL,'received',1 FROM seq;
+    INSERT INTO meta_catalog VALUES('r','directory','c',${now + 1},0,${now + 60000});
+  `);
+  const page = inbox.threads("c", "r", 0, 64);
+  assert.equal(page.more, false);
+  assert.equal(page.items.length, 64);
+  assert.equal(page.items[0].id, "last");
+  assert.equal(page.items[0].unread, 1);
+  assert.equal(page.items[0].until, now - 2 + 86400000 - 60000);
+  assert.deepEqual(inbox.threads("c", "r", 0, 1, true).items, [page.items[0]]);
+  const history = inbox.threads("c", "r", 0, 64, false, true);
+  assert.equal(history.items[0].historyOnly, true);
+  assert.equal(history.items[1].unread, 2);
+  assert.equal(history.more, true);
+  db.exec(
+    `INSERT INTO meta_messages VALUES ('extra','c','r','z',${now - 4},0,NULL,'received',0)`,
+  );
+  assert.equal(inbox.threads("c", "r", 64, 1).items[0].id, "extra");
+});

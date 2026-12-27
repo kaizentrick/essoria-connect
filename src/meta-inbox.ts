@@ -703,17 +703,12 @@ export class MetaInbox {
     let page: string | undefined;
     const needed = offset + limit + 1;
     const prefixLimit = 512;
-    if (unreadOnly) {
-      // Every unread thread has an unseen row. Summarize whole threads only
-      // when the bounded scan found all candidates, including hidden imports.
-      const unread = this.store.db
-        .prepare(
-          `SELECT json_group_array(DISTINCT json_array(route,thread)) AS pairs, count(*) AS n
-           FROM (SELECT route,thread ${messages(channel)} AND seen<>1 LIMIT ?)`,
-        )
-        .get(...messageArgs(scope), prefixLimit)!;
-      if (Number(unread.n) < prefixLimit) page = String(unread.pairs);
-    } else if (routes.length && routes.length <= 16 && needed < prefixLimit) {
+    if (
+      !unreadOnly &&
+      routes.length &&
+      routes.length <= 16 &&
+      needed < prefixLimit
+    ) {
       // Bound the compound query. Deep pages and wide scopes use the full summary.
       const sources = [...new Set(routes)];
       const fields = single ? "thread" : "route,thread";
@@ -748,16 +743,64 @@ export class MetaInbox {
           keys.slice(offset).map((row) => [row.route ?? routes[0], row.thread]),
         );
     }
+    // Jump between thread keys to handle channels with few but very long conversations.
+    // If imports hide the newest row, a backwards seek may scan the entire thread.
+    const dense =
+      !page && routes.length === 1
+        ? this.store.db
+            .prepare(
+              `WITH RECURSIVE keys(t) AS (
+                 SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=:key
+                 UNION ALL
+                 SELECT (SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=:key AND thread>t)
+                 FROM keys WHERE t IS NOT NULL LIMIT 65
+               )
+               SELECT json_group_array(json_array(:key,t)) AS pairs,
+                 EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='meta_unseen') AS indexed
+               FROM keys WHERE t IS NOT NULL HAVING COUNT(*) BETWEEN 1 AND 64
+                 AND (:unread=0 OR indexed)
+                 AND (:history OR (SELECT id FROM meta_messages WHERE customer=:customer AND route=:key
+                                   ORDER BY stamp DESC LIMIT 1) NOT IN (SELECT id FROM meta_imports))`,
+            )
+            .get({
+              customer,
+              key: routes[0]!,
+              history: +history,
+              unread: +unreadOnly,
+            })
+        : undefined;
+    if (unreadOnly && dense) page = String(dense.pairs);
+    else if (unreadOnly) {
+      // Every unread thread has an unseen row. Summarize whole threads only
+      // when the bounded scan found all candidates, including hidden imports.
+      const unread = this.store.db
+        .prepare(
+          `SELECT json_group_array(DISTINCT json_array(route,thread)) AS pairs, count(*) AS n
+           FROM (SELECT route,thread ${messages(channel)} AND seen<>1 LIMIT ?)`,
+        )
+        .get(...messageArgs(scope), prefixLimit)!;
+      if (Number(unread.n) < prefixLimit) page = String(unread.pairs);
+    }
     const join = page ? "page CROSS JOIN " : "";
     const filter = page ? "AND route=page.r AND thread=page.t" : "";
+    const same = `WHERE customer=m.customer AND route=m.route AND thread=m.thread AND stamp>? AND ${visible}`;
+    const recent = dense
+      ? `SELECT m.id,m.route,m.thread,m.stamp,m.outgoing,m.status,1 AS rank,
+          (SELECT COALESCE(SUM(1-seen),0) FROM meta_messages ${dense.indexed ? "INDEXED BY meta_unseen" : ""}
+           ${same} AND seen<>1) AS unread,
+          (SELECT MAX(stamp) FROM meta_messages ${same} AND outgoing=0) AS last_in
+        FROM page CROSS JOIN meta_messages m ON m.rowid=(
+          SELECT rowid FROM meta_messages WHERE customer=? AND ${channel} AND thread=page.t AND stamp>? AND ${visible}
+          ORDER BY stamp DESC,rowid DESC LIMIT 1)`
+      : `SELECT id,route,thread,stamp,outgoing,status,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
+        MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
+        ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,m.rowid DESC) AS rank
+        ${messages(channel, join)} AND ${visible} ${filter}`;
     const rows = this.store.db
       .prepare(
         `
-    WITH page AS (SELECT value->>0 AS r,value->>1 AS t FROM json_each(?)), recent AS (
-      SELECT id,route,thread,stamp,outgoing,status,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
-        MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
-        ROW_NUMBER() OVER(PARTITION BY route,thread ORDER BY stamp DESC,m.rowid DESC) AS rank
-        ${messages(channel, join)} AND ${visible} ${filter}
+    WITH page AS (SELECT value->>0 AS r,value->>1 AS t FROM json_each(?)), recent AS ${dense ? "MATERIALIZED" : ""} (
+      ${recent}
     ), directory AS (
       SELECT d.* ${directory(channel, join)} ${filter}
     ), summary AS (
@@ -771,7 +814,8 @@ export class MetaInbox {
     SELECT * FROM summary WHERE (?=0 OR unread>0) ORDER BY stamp DESC,route,thread LIMIT ? OFFSET ?`,
       )
       .all(
-        page ?? "[]",
+        page ?? String(dense?.pairs ?? "[]"),
+        ...(dense ? [now - expiry, +history, now - expiry, +history] : []),
         ...messageArgs(scope),
         +history,
         ...directoryArgs(scope),
