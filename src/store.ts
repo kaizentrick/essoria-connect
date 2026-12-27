@@ -555,6 +555,27 @@ export class Store {
       ({ account, ...row }) => row,
     );
   }
+  // Seek past an entire conversation in message_chat, even when its history
+  // is large. Only the probe stops after a page. The actual read stays complete
+  // if another writer adds threads between the two statements.
+  private static readonly inboxKeys = `WITH RECURSIVE keys(account,chat) AS (
+    SELECT account,MIN(chat) FROM messages WHERE account=?
+    UNION ALL
+    SELECT account,(SELECT MIN(m.chat) FROM messages m
+      WHERE m.account=keys.account AND m.chat>keys.chat)
+    FROM keys WHERE chat IS NOT NULL
+  )`;
+  private inboxProbe?: StatementSync;
+  private sparseInbox(account: string) {
+    // With less than a full page plus its lookahead, the ordered scan has
+    // to visit every chat. Keep both index probes bounded.
+    this.inboxProbe ??= this.db.prepare(`
+      ${Store.inboxKeys}
+      SELECT 1 WHERE
+        EXISTS (SELECT 1 FROM chats WHERE account=? LIMIT 1 OFFSET 512)
+        AND NOT EXISTS (SELECT 1 FROM keys WHERE chat IS NOT NULL LIMIT 1 OFFSET 50)`);
+    return this.inboxProbe.get(account, account);
+  }
   searchChats(
     accounts: string[],
     limit: number,
@@ -563,6 +584,10 @@ export class Store {
     unreadOnly = false,
     inbox = false,
   ) {
+    // During partial sync start from message-bearing chats, keeping real
+    // row IDs. The probe only picks the plan. The query rechecks all rows.
+    const sparse =
+      inbox && accounts.length === 1 && this.sparseInbox(accounts[0]!);
     const q = fold(query),
       // Merge at most offset + limit rows per account before resolving names.
       browse =
@@ -581,6 +606,14 @@ export class Store {
     return this.db
       .prepare(
         `
+      ${
+        sparse
+          ? `${Store.inboxKeys}, chats AS MATERIALIZED (
+        SELECT t.rowid AS rowid,t.*
+        FROM keys m CROSS JOIN main.chats t ON t.account=m.account AND t.jid=m.chat
+      )`
+          : ""
+      }
       SELECT account,jid,display AS name,kind,ts,unread${inbox ? ",rid" : ""} FROM (
         ${merge ? "WITH matches AS NOT MATERIALIZED (SELECT * FROM (" : ""}
         SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox || merge ? "c.rowid AS rid," : ""}
@@ -620,6 +653,7 @@ export class Store {
     `,
       )
       .all(
+        ...(sparse ? accounts : []),
         single ? accounts[0]! : ids,
         ...(browse ? [offset + limit, limit, offset] : [Number(unreadOnly)]),
         q,
