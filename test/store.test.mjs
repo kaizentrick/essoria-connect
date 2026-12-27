@@ -363,6 +363,44 @@ test("history counts track account changes, rolled-back merges and external comm
   });
 });
 
+test("live replay refreshes content without notifying again or rebuilding history totals", (t) => {
+  const { store, sessions } = fixture(t),
+    a = store.createAccount("A").id,
+    phone = "15550000002@s.whatsapp.net",
+    chat = "77@lid",
+    changes = store.db.prepare("SELECT total_changes() AS n");
+  store.alias(a, phone, chat);
+  sessions.onIncoming = t.mock.fn();
+  sessions.ingest(a, message("m", phone), true);
+  const before = store.historyCounts(a);
+  sessions.ingest(
+    a,
+    {
+      ...message("m", chat),
+      messageTimestamp: 2000,
+      message: { imageMessage: { caption: "Updated" } },
+    },
+    true,
+  );
+  const written = changes.get().n;
+  assert.deepEqual(store.historyCounts(a), before);
+  assert.equal(changes.get().n, written);
+  assert.equal(sessions.onIncoming.mock.callCount(), 1);
+  const [updated] = store.messages(a, { chat, limit: 1, offset: 0 });
+  assert.equal(updated.type, "imageMessage");
+  assert.equal(updated.text, "Updated");
+  assert.equal(
+    store.db.prepare("SELECT ts FROM chats WHERE jid=?").get(chat).ts,
+    2000,
+  );
+  if (store.fullText)
+    assert.ok(
+      store.db
+        .prepare("SELECT 1 FROM qr_text WHERE qr_text MATCH 'Updated'")
+        .get(),
+    );
+});
+
 test("live history counts follow late arrivals, replay and explicit replacements", (t) => {
   const { store, sessions } = fixture(t),
     a = store.createAccount("A").id,

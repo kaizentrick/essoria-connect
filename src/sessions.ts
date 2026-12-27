@@ -770,7 +770,7 @@ export class Sessions {
         const prior = this.store.db
           .prepare("SELECT 1 FROM messages WHERE account=? AND chat=? LIMIT 1")
           .get(account, chat);
-        this.store.saveMessage(account, stored);
+        this.store.saveMessage(account, stored, !!seen);
         if (!seen) {
           this.onIncoming?.(account, stored, !prior);
           const { once, mediaType } = qrMediaDetails(stored);
