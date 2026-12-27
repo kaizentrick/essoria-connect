@@ -48,6 +48,39 @@ test("concurrent starts share one socket, persist Signal keys, expire QR, and ig
     Buffer.from("binary"),
   );
 });
+test("shutdown closes independent sockets together and waits through failures", async (t) => {
+  const f = fixture(t),
+    a = await connected(f, "one"),
+    b = await connected(f, "two"),
+    c = await connected(f, "three");
+  const gate = Promise.withResolvers();
+  const closed = [];
+  a.socket.socket.close = async () => {
+    closed.push("one");
+    await gate.promise;
+  };
+  b.socket.socket.close = () => {
+    closed.push("two");
+    throw new Error("already closed");
+  };
+  c.socket.socket.close = async () => {
+    closed.push("three");
+    throw new Error("connection lost");
+  };
+  let finished = false;
+  const stopped = f.sessions.shutdown().then(() => (finished = true));
+  try {
+    await c.socket.emit({
+      "messages.upsert": { type: "notify", messages: [message("late")] },
+    });
+    assert.equal(f.store.historyCounts(c.account.id).messages, 0);
+    assert.deepEqual(closed.sort(), ["one", "three", "two"]);
+    assert.equal(finished, false);
+  } finally {
+    gate.resolve();
+    await stopped;
+  }
+});
 test("restartRequired reconnects once; replaced connections stop; logged-out credentials are erased", async (t) => {
   const f = fixture(t),
     { account, socket } = await connected(f);

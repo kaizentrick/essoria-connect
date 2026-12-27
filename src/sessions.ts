@@ -1309,12 +1309,15 @@ export class Sessions {
   }
   async shutdown(): Promise<void> {
     this.stopped = true;
+    // Detach every generation before the first close can emit events.
+    const closing: Runtime[] = [];
     for (const [id, rt] of this.active) {
       if (rt.retry) clearTimeout(rt.retry);
       this.active.delete(id);
-      await rt.socket?.close().catch(() => {});
-      await rt.queue.catch(() => {});
+      closing.push(rt);
     }
+    await Promise.allSettled(closing.map(async (rt) => rt.socket?.close()));
+    await Promise.allSettled(closing.map((rt) => rt.queue));
     await Promise.allSettled(this.starting.values());
     await Promise.allSettled(this.sending.values());
   }
