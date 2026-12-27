@@ -62,12 +62,14 @@ export class Support {
     if (!parsed.success)
       return void res.status(400).json({ error: "Filtro no válido." });
     const { db } = this.store;
+    // The foreign key binds each non-null progress ID to one ticket. Others start open.
     const counts = db
       .prepare(
         `SELECT
-      COUNT(*) FILTER (WHERE p.status IS NULL OR p.status='open') AS open,
+      (SELECT COUNT(*) FROM support_requests) - COUNT(*) AS open,
       COUNT(*) FILTER (WHERE p.status='in_progress') AS in_progress,
-      COUNT(*) FILTER (WHERE p.status='resolved') AS resolved ${tickets}`,
+      COUNT(*) FILTER (WHERE p.status='resolved') AS resolved
+      FROM support_progress p WHERE p.id IS NOT NULL AND p.status<>'open'`,
       )
       .get();
     if ("summary" in parsed.data) return void res.json({ counts });
