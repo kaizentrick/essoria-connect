@@ -69,6 +69,8 @@ const summary = (e: unknown) => {
   return "sesion";
 };
 const group = (a: Asset) => hash(a.kind + ":" + a.parent);
+// A Page is its own subscription group. WhatsApp numbers can share a parent.
+const standalonePage = (a: Asset) => a.kind === "pages" && a.parent === a.id;
 const day = 86400000;
 export class Meta {
   reserveMedia?: (req: Request, res: Response) => boolean;
@@ -623,11 +625,9 @@ export class Meta {
           this.validate(fresh) !== customer
         )
           throw missing();
-        // A Page is its own subscription group. WhatsApp numbers can share a parent.
-        const page = a.kind === "pages" && a.parent === a.id;
         const taken = this.all<Asset>(
           "meta-channel",
-          page ? selected : undefined,
+          standalonePage(a) ? selected : undefined,
         ).some(
           (c) =>
             c.value && group(c.value) === group(a) && c.customer !== customer,
@@ -702,9 +702,11 @@ export class Meta {
   private async disconnect(customer: string, id: string) {
     const a = this.asset(customer, id);
     return this.locked(group(a), async () => {
-      const shared = this.channels(customer).some(
-        (row) => group(row) === group(a) && assetKey(row) !== id,
-      );
+      const shared =
+        !standalonePage(a) &&
+        this.channels(customer).some(
+          (row) => group(row) === group(a) && assetKey(row) !== id,
+        );
       let confirmed = false;
       if (!shared && this.graph) {
         try {

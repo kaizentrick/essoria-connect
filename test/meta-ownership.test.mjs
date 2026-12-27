@@ -75,3 +75,35 @@ test("a Page grant with a different parent still checks the whole subscription g
   assert.match(await response.text(), /otro espacio/);
   assert.ok(!f.calls.some((c) => c.path.endsWith("/subscribed_apps")));
 });
+
+test("disconnect skips unrelated channels for Pages and keeps shared WhatsApp subscriptions", async (t) => {
+  const f = await fixture(t);
+  f.service.portal.meta.sync.stop();
+  const page = await f.connect();
+  const phone = await f.connect("existing");
+  const { store } = f.service;
+  const { account } = store.db
+    .prepare("SELECT account FROM slots WHERE kind='meta-channel' AND id=?")
+    .get(phone.key);
+  const sibling = {
+    ...store.get("meta-channel", account, phone.key),
+    id: "44444",
+  };
+  store.put("meta-channel", account, assetKey(sibling), sibling);
+  const disconnect = async (key) =>
+    (await (await f.api("disconnect", { key, confirm: true })).json()).remote;
+  const reads = t.mock.method(store, "get");
+  assert.equal(await disconnect(page.key), "removed");
+  assert.ok(
+    !reads.mock.calls.some(
+      ({ arguments: [kind, , id] }) =>
+        kind === "meta-channel" && id !== page.key,
+    ),
+  );
+  assert.equal(await disconnect(phone.key), "shared");
+  assert.equal(f.calls.filter((c) => c.method === "DELETE").length, 1);
+  assert.deepEqual(
+    store.get("meta-channel", account, assetKey(sibling)),
+    sibling,
+  );
+});
