@@ -149,6 +149,21 @@ export class Meta {
     );
     this.callbacks();
     this.api(route);
+    // An index build that runs out of space can roll back a caller's transaction.
+    if (config && !this.store.db.isTransaction) {
+      try {
+        this.store.db.exec(
+          "CREATE INDEX IF NOT EXISTS meta_unseen ON meta_messages(thread,stamp) WHERE seen<>1",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for unread index, retrying on next open",
+        );
+      }
+    }
   }
   private get store() {
     return this.portal.store;

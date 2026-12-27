@@ -1053,9 +1053,16 @@ export class MetaInbox {
   }
   seen(customer: string, route: string, thread: string, until: number) {
     this.requireRoute(customer, route);
+    // SQLite otherwise prefers the full timeline, even when almost every row is read.
+    const indexed = this.store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='meta_unseen'",
+      )
+      .get();
     this.store.db
       .prepare(
-        "UPDATE meta_messages SET seen=1 WHERE customer=? AND route=? AND thread=? AND stamp<=?",
+        `UPDATE meta_messages ${indexed ? "INDEXED BY meta_unseen" : ""} SET seen=1
+         WHERE customer=? AND route=? AND thread=? AND stamp<=? AND seen<>1`,
       )
       .run(customer, route, thread, Math.min(Date.now(), until));
   }
