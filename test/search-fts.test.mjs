@@ -22,11 +22,11 @@ test("prefix search handles late history, equal timestamps and private matches",
       raw: {},
     });
   }
-  async function read(options = {}) {
+  async function read(options = {}, principal = reader) {
     const result = await tools.execute(
       "essoria_search",
       { target: "messages", query: "orden* pend", limit: 2, ...options },
-      reader,
+      principal,
     );
     assert.ok(!result.isError, result.content[0].text);
     return textResult(result);
@@ -34,9 +34,23 @@ test("prefix search handles late history, equal timestamps and private matches",
   const ids = (page) => page.items.map((item) => item.id);
 
   add(a, "new", 400);
+  add(b, "recent", 300, "imageMessage");
   for (let i = 0; i < 300; i++) add(a, "history" + i, 100);
   add(a, "hidden", 500, "protocolMessage");
   add(b, "private", 600);
+  add(store.createAccount("C").id, "excluded", 350);
+  const both = access.identify(
+    access.issue(a, ["read"], 30, "Both", [a, b]).token,
+  );
+  const filters = { before: 400000, fromMe: false };
+  const multi = await read(filters, both);
+  assert.deepEqual(ids(multi), ["recent", "history299"]);
+  assert.deepEqual(
+    ids(await read({ ...filters, cursor: multi.nextCursor }, both)),
+    ["history298", "history297"],
+  );
+  assert.deepEqual(ids(await read({ media: "image" }, both)), ["recent"]);
+  assert.deepEqual(ids(await read({ media: "image" })), []);
   const first = await read();
   assert.deepEqual(ids(first), ["new", "history299"]);
   assert.deepEqual(first.sources, [{ kind: "qr", account: a, chat: "77@lid" }]);
