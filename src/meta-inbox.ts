@@ -688,6 +688,7 @@ export class MetaInbox {
     const routes = Array.isArray(route) ? route : [route];
     for (const key of routes) this.requireRoute(customer, key);
     const now = Date.now();
+    const sources = [...new Set(routes)];
     const single = routes.length === 1 && !unreadOnly;
     const channel = single
       ? "route=?"
@@ -696,8 +697,8 @@ export class MetaInbox {
     const messages = (scope: string, join = "") =>
       `FROM ${join}meta_messages m WHERE customer=? AND ${scope} AND stamp>?`;
     const visible = "(?=1 OR id NOT IN (SELECT id FROM meta_imports))";
-    const directory = (scope: string, join = "") =>
-      `FROM ${join}meta_catalog d WHERE ?=1 AND customer=? AND ${scope} AND expires>?`;
+    const directory = (scope: string, join = "", index = "") =>
+      `FROM ${join}meta_catalog d${index} WHERE ?=1 AND customer=? AND ${scope} AND expires>?`;
     const messageArgs = (key: string) => [customer, key, now - expiry];
     const directoryArgs = (key: string) => [+history, customer, key, now];
     let page: string | undefined;
@@ -710,11 +711,20 @@ export class MetaInbox {
       needed < prefixLimit
     ) {
       // Bound the compound query. Deep pages and wide scopes use the full summary.
-      const sources = [...new Set(routes)];
       const fields = single ? "thread" : "route,thread";
+      // With no expired rows, sorting the full directory by time is avoidable.
+      const ordered =
+        history &&
+        this.store.db
+          .prepare(
+            `SELECT 1 FROM sqlite_master WHERE name='meta_catalog_expiry' AND type='index'
+             AND NOT EXISTS (SELECT 1 FROM meta_catalog
+               WHERE route IN (SELECT value FROM json_each(?)) AND expires<=?)`,
+          )
+          .get(JSON.stringify(sources), now);
       const head = `
           SELECT ${fields},stamp,id ${messages("route=?")}
-          UNION ALL SELECT ${fields},stamp,NULL ${directory("route=?")}
+          UNION ALL SELECT ${fields},stamp,NULL ${directory("route=?", "", ordered ? " INDEXED BY meta_catalog_recent" : "")}
           ORDER BY stamp DESC LIMIT ?`;
       // A complete timestamp group in the merged prefix is complete on every route.
       const prefix = single
@@ -746,27 +756,32 @@ export class MetaInbox {
     // Jump between thread keys to handle channels with few but very long conversations.
     // If imports hide the newest row, a backwards seek may scan the entire thread.
     const dense =
-      !page && routes.length === 1
+      !page && routes.length > 0 && routes.length <= 16
         ? this.store.db
             .prepare(
-              `WITH RECURSIVE keys(t) AS (
-                 SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=:key
+              `WITH RECURSIVE keys(r,t) AS (
+                 SELECT value,(SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=value)
+                 FROM json_each(:routes)
                  UNION ALL
-                 SELECT (SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=:key AND thread>t)
-                 FROM keys WHERE t IS NOT NULL LIMIT 65
+                 SELECT r,(SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=r AND thread>t)
+                 FROM keys WHERE t IS NOT NULL
+                 -- Allow one terminating NULL per route in addition to the lookahead.
+                 LIMIT 65 + json_array_length(:routes)
                )
-               SELECT json_group_array(json_array(:key,t)) AS pairs,
+               SELECT json_group_array(json_array(r,t)) AS pairs,
                  EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='meta_unseen') AS indexed
                FROM keys WHERE t IS NOT NULL HAVING COUNT(*) BETWEEN 1 AND 64
-                 AND (:unread=0 OR indexed)
-                 AND (:history OR (SELECT id FROM meta_messages WHERE customer=:customer AND route=:key
-                                   ORDER BY stamp DESC LIMIT 1) NOT IN (SELECT id FROM meta_imports))`,
+                 AND (:requireIndex=0 OR indexed)
+                 AND (:history OR NOT EXISTS (
+                   SELECT 1 FROM json_each(:routes) WHERE (SELECT id FROM meta_messages
+                     WHERE customer=:customer AND route=value ORDER BY stamp DESC LIMIT 1)
+                     IN (SELECT id FROM meta_imports)))`,
             )
             .get({
               customer,
-              key: routes[0]!,
+              routes: JSON.stringify(sources),
               history: +history,
-              unread: +unreadOnly,
+              requireIndex: +(unreadOnly || routes.length > 1),
             })
         : undefined;
     if (unreadOnly && dense) page = String(dense.pairs);
@@ -790,7 +805,7 @@ export class MetaInbox {
            ${same} AND seen<>1) AS unread,
           (SELECT MAX(stamp) FROM meta_messages ${same} AND outgoing=0) AS last_in
         FROM page CROSS JOIN meta_messages m ON m.rowid=(
-          SELECT rowid FROM meta_messages WHERE customer=? AND ${channel} AND thread=page.t AND stamp>? AND ${visible}
+          SELECT rowid FROM meta_messages WHERE customer=? AND route=page.r AND thread=page.t AND stamp>? AND ${visible}
           ORDER BY stamp DESC,rowid DESC LIMIT 1)`
       : `SELECT id,route,thread,stamp,outgoing,status,SUM(1-seen) OVER(PARTITION BY route,thread) AS unread,
         MAX(CASE WHEN outgoing=0 THEN stamp END) OVER(PARTITION BY route,thread) AS last_in,
@@ -816,7 +831,9 @@ export class MetaInbox {
       .all(
         page ?? String(dense?.pairs ?? "[]"),
         ...(dense ? [now - expiry, +history, now - expiry, +history] : []),
-        ...messageArgs(scope),
+        customer,
+        ...(dense ? [] : [scope]),
+        now - expiry,
         +history,
         ...directoryArgs(scope),
         +unreadOnly,

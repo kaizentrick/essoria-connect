@@ -111,6 +111,27 @@ test("Meta pages keep each channel's thread identity across ties and offsets", (
       ["third", 1],
     ],
   );
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS meta_unseen ON meta_messages(thread,stamp) WHERE seen<>1;
+    CREATE INDEX IF NOT EXISTS meta_catalog_expiry ON meta_catalog(route,expires);
+    INSERT INTO meta_catalog VALUES('b','expired','c',${now + 2},0,0);
+  `);
+  store.put("meta-route", "", "empty", { customer: "c" });
+  const all = [...routes, "empty"];
+  const full = inbox.threads("c", all, 0, 10, false, true);
+  assert.deepEqual(
+    full.items.map((m) => [m.route, m.id, m.unread]),
+    [
+      ["a", null, 0],
+      ["b", "import", 0],
+      ["a", "m600", 600],
+      ["a", "one", 2],
+      ["b", "two", 0],
+      ["b", "three", 1],
+    ],
+  );
+  assert.equal(full.more, false);
+  assert.equal(inbox.threads("c", all, 1, 1, true, true).items[0].id, "one");
   store.remove("meta-route", "", "a");
   assert.throws(() => inbox.threads("c", routes, 0));
 });
@@ -151,4 +172,6 @@ test("long Meta threads retain hidden history, unread and page boundaries", (t) 
     `INSERT INTO meta_messages VALUES ('extra','c','r','z',${now - 4},0,NULL,'received',0)`,
   );
   assert.equal(inbox.threads("c", "r", 64, 1).items[0].id, "extra");
+  store.put("meta-route", "", "empty", { customer: "c" });
+  assert.equal(inbox.threads("c", ["empty", "r"], 64, 1).items[0].id, "extra");
 });
