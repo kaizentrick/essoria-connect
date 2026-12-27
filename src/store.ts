@@ -765,7 +765,10 @@ export class Store {
       sql += " AND ts<?";
       args.push(options.before);
     }
-    sql += " ORDER BY ts DESC,id DESC LIMIT ? OFFSET ?";
+    // For exact IDs, +ts avoids a full timeline scan. Keep its rowid order on ties.
+    sql += options.id
+      ? " ORDER BY +ts DESC,rowid LIMIT ? OFFSET ?"
+      : " ORDER BY ts DESC,id DESC LIMIT ? OFFSET ?";
     args.push(options.limit, options.offset);
     return this.db
       .prepare(sql)
