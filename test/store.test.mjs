@@ -71,7 +71,19 @@ test("PN/LID aliases merge late history without changing original message identi
     lid = "opaque@lid";
   f.sessions.ingest(a.id, message("same-id", pn));
   f.sessions.ingest(b.id, message("same-id", pn, false, "Other account"));
+  const key = { id: "same-id", remoteJid: pn, fromMe: true };
+  f.store.receipt(a.id, key, "READ");
+  f.store.receipt(a.id, { ...key, remoteJid: lid }, "DELIVERY_ACK");
+  f.store.receipt(a.id, { ...key, remoteJid: "101@g.us" }, "SERVER_ACK");
+  f.store.receipt(b.id, key, "DELIVERY_ACK");
   f.store.alias(a.id, pn, lid);
+  const receipts = (id) =>
+    f.store.receipts(id, key.id).map((r) => [r.chat, r.status]);
+  assert.deepEqual(receipts(a.id), [
+    ["101@g.us", "SERVER_ACK"],
+    [lid, "READ"],
+  ]);
+  assert.deepEqual(receipts(b.id), [[pn, "DELIVERY_ACK"]]);
   f.sessions.ingest(a.id, {
     ...message("same-id", pn),
     key: { id: "same-id", remoteJid: pn, remoteJidAlt: lid, fromMe: false },
@@ -98,6 +110,17 @@ test("receipts are monotonic, survive arriving first, and target outgoing identi
     a = f.store.createAccount("A"),
     chat = "15550000002@s.whatsapp.net",
     key = { id: "id", remoteJid: chat, fromMe: true };
+  assert.throws(
+    () =>
+      f.store.transaction(() => {
+        f.store.receipt(a.id, key, "PLAYED");
+        f.store.alias(a.id, chat, "1234@lid");
+        assert.equal(f.store.canonical(a.id, chat), "1234@lid");
+        throw new Error("Rollback");
+      }),
+    /Rollback/,
+  );
+  assert.equal(f.store.canonical(a.id, chat), chat);
   f.store.receipt(a.id, key, "READ");
   f.sessions.ingest(a.id, message("id", chat, true));
   f.sessions.ingest(a.id, message("id", chat, false));
@@ -106,6 +129,8 @@ test("receipts are monotonic, survive arriving first, and target outgoing identi
   const rows = f.store.messages(a.id, { chat, id: "id", limit: 10, offset: 0 });
   assert.equal(rows.find((m) => m.fromMe).status, "READ");
   assert.equal(rows.find((m) => !m.fromMe).status, "RECEIVED");
+  assert.equal(f.store.receipt(a.id, key, "PLAYED"), true);
+  assert.equal(f.store.receipt(a.id, key, "PLAYED"), false);
   assert.equal(
     f.store.messages(a.id, {
       chat: "15550000003@s.whatsapp.net",
