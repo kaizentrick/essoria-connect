@@ -20,15 +20,17 @@ export function matchName(
   query: string,
   ...values: (string | null | undefined)[]
 ) {
-  const haystack = fold(values.filter(Boolean).join(" "));
-  return (
-    query.split(/\s+/).every((term) => haystack.includes(term)) ||
-    (/^[\d+ ().-]+$/.test(query) &&
-      !!query.replace(/\D/g, "") &&
-      values.some((v) =>
-        v?.replace(/\D/g, "").includes(query.replace(/\D/g, "")),
-      ))
-  );
+  // Terms never contain whitespace, so ASCII needs only case folding.
+  const raw = values.join(" "),
+    haystack = /\P{ASCII}/u.test(raw) ? fold(raw) : raw.toLowerCase();
+  if (
+    /\s/.test(query)
+      ? query.split(/\s+/).every((term) => haystack.includes(term))
+      : haystack.includes(query)
+  )
+    return true;
+  const digits = /^[\d+ ().-]+$/.test(query) && query.replace(/\D/g, "");
+  return !!digits && values.some((v) => v?.replace(/\D/g, "").includes(digits));
 }
 const encode = (value: unknown, compactBuffers: boolean) =>
   JSON.stringify(value, function (key, v) {
@@ -548,12 +550,19 @@ export class Store {
         !inbox &&
         (!unreadOnly || this.recentUnread(accounts, offset + limit)),
       ids = JSON.stringify(accounts),
-      single = inbox && accounts.length === 1;
+      single = accounts.length === 1;
+    // Apply the filter in index order per source, then merge the matching pages.
+    const merge =
+      accounts.length > 1 &&
+      !!q &&
+      !inbox &&
+      accounts.length * (offset + limit) <= 4096;
     return this.db
       .prepare(
         `
       SELECT account,jid,display AS name,kind,ts,unread${inbox ? ",rid" : ""} FROM (
-        SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox ? "c.rowid AS rid," : ""}
+        ${merge ? "WITH matches AS NOT MATERIALIZED (SELECT * FROM (" : ""}
+        SELECT c.account,c.jid,c.kind,c.ts,c.unread,${inbox || merge ? "c.rowid AS rid," : ""}
           COALESCE(NULLIF(c.name,''),
            (SELECT name FROM contacts WHERE account=c.account AND jid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND lid=c.jid AND name<>'' LIMIT 1),
@@ -575,9 +584,17 @@ export class Store {
         AND EXISTS (SELECT 1 FROM messages WHERE account=c.account AND chat=c.jid AND ${inboxContent})`
             : ""
         }
-      ) WHERE (?='' OR essoria_match(?,display,jid)
-        OR (account,jid) IN(SELECT account,canonical FROM aliases WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,alias))
-        OR (account,jid) IN(SELECT account,lid FROM contacts WHERE account IN (SELECT value FROM json_each(?)) AND essoria_match(?,phone,jid)))
+      ) AS d WHERE (?='' OR essoria_match(?,display,jid)
+        OR EXISTS (SELECT 1 FROM aliases WHERE account=d.account AND canonical=d.jid AND essoria_match(?,alias))
+        OR EXISTS (SELECT 1 FROM contacts WHERE account=d.account AND lid=d.jid AND essoria_match(?,phone,jid)))
+      ${
+        merge
+          ? `)
+        SELECT m.* FROM (SELECT DISTINCT value FROM json_each(?)) src CROSS JOIN matches m
+        WHERE m.rid IN (SELECT rid FROM matches WHERE account=src.value ORDER BY ts DESC,jid LIMIT ?)
+      )`
+          : ""
+      }
       ORDER BY ts DESC,${single ? "" : "account,"}jid LIMIT ? OFFSET ?
     `,
       )
@@ -586,10 +603,9 @@ export class Store {
         ...(browse ? [offset + limit, limit, offset] : [Number(unreadOnly)]),
         q,
         q,
-        ids,
         q,
-        ids,
         q,
+        ...(merge ? [ids, offset + limit] : []),
         limit,
         browse ? 0 : offset,
       ) as {
