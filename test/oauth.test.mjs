@@ -3,8 +3,66 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { createOAuth } from "../dist/oauth.mjs";
 import { fixture } from "./helpers.mjs";
+
+test("OAuth cleanup keeps live records when storage defers the expiry index", (t) => {
+  const f = fixture(t, { publicUrl: "https://whatsapp.example.test" });
+  const open = () =>
+    createOAuth({ config: f.config, storePath: join(f.dir, "oauth.sqlite") })
+      .store;
+  const now = Math.floor(Date.now() / 1000);
+  t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
+  const old = open();
+  old.db.exec("DROP INDEX records_expiry; VACUUM");
+  old.set("client", "permanent", {});
+  old.set("pending", "past", {}, now - 1);
+  old.set("grant", "boundary", {}, now);
+  old.set("grant", "live", {}, now + 60);
+  old.db.close();
+
+  const exec = DatabaseSync.prototype.exec;
+  t.mock.method(DatabaseSync.prototype, "exec", function (sql) {
+    const pages = this.prepare("PRAGMA page_count").get().page_count;
+    exec.call(this, "PRAGMA max_page_count=" + pages);
+    return exec.call(this, sql);
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+  const full = open();
+  assert.equal(warn.mock.callCount(), 1);
+  const ids = (store) =>
+    store.db
+      .prepare("SELECT id FROM records ORDER BY id")
+      .all()
+      .map((r) => r.id);
+  full.clean();
+  assert.deepEqual(ids(full), ["boundary", "live", "permanent"]);
+  assert.equal(full.get("grant", "boundary"), undefined);
+  full.db.close();
+
+  DatabaseSync.prototype.exec.mock.restore();
+  const reopened = open();
+  t.after(() => reopened.db.close());
+  assert.ok(
+    reopened.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='records_expiry'")
+      .get(),
+  );
+  t.mock.timers.tick(1000);
+  reopened.clean();
+  assert.deepEqual(ids(reopened), ["live", "permanent"]);
+  reopened.db
+    .prepare(
+      `WITH RECURSIVE seq(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM seq WHERE id<10000)
+     INSERT INTO records SELECT 'pending', id, '', ? - id%60 FROM seq`,
+    )
+    .run(now);
+  reopened.clean();
+  assert.deepEqual(ids(reopened), ["live", "permanent"]);
+  assert.deepEqual(reopened.get("grant", "live"), {});
+});
+
 test("OAuth discovery, PKCE, CSRF, scope reduction, persistence, refresh and credential revocation", async (t) => {
   const f = fixture(t),
     origin = "https://whatsapp.example.test",
