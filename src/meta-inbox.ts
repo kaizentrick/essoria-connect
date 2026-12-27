@@ -188,7 +188,28 @@ export class MetaInbox {
   }
   purge() {
     const now = Date.now();
-    this.store.db.prepare("DELETE FROM meta_catalog WHERE expires<=?").run(now);
+    // Seek each route's first expiry in the summary index. Fall back to the
+    // original sweep if indexing was deferred or there are more than 64 routes.
+    const db = this.store.db;
+    if (
+      !db
+        .prepare("SELECT 1 FROM sqlite_master WHERE name='meta_catalog_expiry'")
+        .get() ||
+      db
+        .prepare(
+          `WITH RECURSIVE routes(key,n) AS (
+            SELECT MIN(route),1 FROM meta_catalog
+            UNION ALL
+            SELECT (SELECT MIN(route) FROM meta_catalog WHERE route>key),n+1
+            FROM routes WHERE key IS NOT NULL AND n<=64
+          )
+          SELECT 1 FROM routes WHERE key IS NOT NULL AND (n>64 OR EXISTS(
+            SELECT 1 FROM meta_catalog WHERE route=key AND expires<=?
+          )) LIMIT 1`,
+        )
+        .get(now)
+    )
+      db.prepare("DELETE FROM meta_catalog WHERE expires<=?").run(now);
     this.store.db
       .prepare("DELETE FROM meta_messages WHERE stamp<=?")
       .run(now - expiry);
