@@ -215,7 +215,8 @@ export function qrInbox(portal: Portal, route: Route) {
     if (
       store.db
         .prepare(
-          "SELECT 1 FROM slots WHERE kind='outbox' AND id=? AND account<>? LIMIT 1",
+          // Without the hint SQLite scans all outbox IDs in the account-first primary key.
+          "SELECT 1 FROM slots INDEXED BY slot_lookup WHERE kind='outbox' AND id=? AND account<>? LIMIT 1",
         )
         .get(id, route)
     )
