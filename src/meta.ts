@@ -236,17 +236,17 @@ export class Meta {
     const { channels } = assetDisplay(asset);
     return this.sync.profile(channels[0]!.key)?.name || asset.name;
   }
-  private channels(customer: string): Asset[] {
-    return this.store.db
-      .prepare(
-        "SELECT id FROM slots WHERE kind='meta-channel' AND account=? ORDER BY updated DESC",
-      )
-      .all(customer)
-      .map((o) => this.asset(customer, String(o.id)));
+  private channels(customer: string, only?: string): Asset[] {
+    const db = this.store.db;
+    const sql = "SELECT id FROM slots WHERE kind='meta-channel' AND account=?";
+    const rows = only
+      ? db.prepare(sql + " AND id=?").all(customer, only)
+      : db.prepare(sql + " ORDER BY updated DESC").all(customer);
+    return rows.map((o) => this.asset(customer, String(o.id)));
   }
   // The temporary review pass authorizes the web inbox only. Agent consent
   // must also be bound to a live, installed channel and a current entitlement.
-  agentChannels(user: any) {
+  agentChannels(user: any, only?: string) {
     if (
       !user ||
       !this.graph ||
@@ -254,7 +254,7 @@ export class Meta {
       !this.portal.entitled(user)
     )
       return [];
-    return this.channels(user.id).flatMap((asset) => {
+    return this.channels(user.id, only).flatMap((asset) => {
       if (
         asset.expires <= Date.now() ||
         (asset.kind === "whatsapp" &&
@@ -288,6 +288,9 @@ export class Meta {
       );
     });
   }
+  // A channel ID includes the customer, asset key and generation. Remember
+  // only where to look. Recheck the installation and permissions on every read.
+  private lastAsset?: { ids: string[]; key: string };
   selected(p: Principal) {
     if (
       !p.customerId ||
@@ -299,7 +302,21 @@ export class Meta {
       .prepare("SELECT * FROM customers WHERE id=?")
       .get(p.customerId);
     const keys = new Set(p.metaIds);
-    return this.agentChannels(user).filter((c) => keys.has(c.id));
+    const only =
+      this.lastAsset?.ids.length === keys.size &&
+      this.lastAsset.ids.every((id) => keys.has(id))
+        ? this.lastAsset.key
+        : undefined;
+    const selected = this.agentChannels(user, only).filter((c) =>
+      keys.has(c.id),
+    );
+    // A Page can expose Messenger and Instagram from the same installation.
+    if (keys.size <= 2 && selected.length === keys.size) {
+      const key = selected[0]!.key;
+      if (selected.every((c) => c.key === key))
+        this.lastAsset = { ids: [...keys], key };
+    }
+    return selected;
   }
   private installed(customer: string, route: string) {
     const link = this.store.get<{ key: string; customer: string }>(

@@ -554,6 +554,74 @@ test("QR, official read, reply and customer boundaries are independent at consen
   assert.equal((await me(f, b)).agents.length, 0);
 });
 
+test("a single-channel grant rereads the installation and current generation without opening other assets", async (t) => {
+  const f = await fixture(t);
+  const page = await f.connect();
+  const phone = await f.connect("existing");
+  const { store, portal } = f.service;
+  portal.meta.sync.stop();
+  const { id } = (await me(f)).user;
+  const route = page.channels[0].key;
+  const channel = portal.meta.inbox.channelId(id, page.key, route);
+  const flow = await authorize(f);
+  const issued = await flow.token({ ids: [channel] });
+  const client = agent(f, issued.access_token);
+  const list = async () => (await client.read("meta_channel_list")).channels;
+  assert.deepEqual(
+    (await list()).map((c) => c.id),
+    [channel],
+  );
+  const reads = t.mock.method(store, "get");
+  store.put("meta-profile", route, "current", { name: "Updated" });
+  assert.equal((await list())[0].name, "Updated");
+  assert.ok(
+    !reads.mock.calls.some(
+      ({ arguments: [kind, , key] }) =>
+        kind === "meta-channel" && key === phone.key,
+    ),
+  );
+  const binding = store.get("meta-route", "", route);
+  store.put("meta-route", "", route, { ...binding, generation: randomUUID() });
+  denied(await client.call("meta_channel_list"));
+});
+
+test("paired channels use one live Page only for the matching grant", async (t) => {
+  const f = await fixture(t);
+  const page = await f.connect();
+  const phone = await f.connect("existing");
+  const { store, portal } = f.service;
+  portal.meta.sync.stop();
+  const { id } = (await me(f)).user;
+  const ids = (a) =>
+    a.channels.map((c) => portal.meta.inbox.channelId(id, a.key, c.key));
+  const [messenger, instagram] = ids(page);
+  const [whatsapp] = ids(phone);
+  const list = (...metaIds) =>
+    portal.meta
+      .selected({ customerId: id, permissions: ["meta:read"], metaIds })
+      .map((c) => c.id);
+  assert.deepEqual(list(messenger, instagram), [messenger, instagram]);
+  const reads = t.mock.method(store, "get");
+  assert.deepEqual(list(instagram, messenger), [messenger, instagram]);
+  assert.ok(
+    !reads.mock.calls.some(
+      ({ arguments: [kind, , key] }) =>
+        kind === "meta-channel" && key === phone.key,
+    ),
+  );
+  assert.deepEqual(
+    list(messenger, whatsapp).sort(),
+    [messenger, whatsapp].sort(),
+  );
+  assert.deepEqual(list(messenger, instagram), [messenger, instagram]);
+  const route = page.channels[1].key;
+  const binding = store.get("meta-route", "", route);
+  store.put("meta-route", "", route, { ...binding, generation: randomUUID() });
+  assert.deepEqual(list(messenger, instagram), [messenger]);
+  store.remove("meta-channel", id, page.key);
+  assert.deepEqual(list(messenger, instagram), []);
+});
+
 test("mixed OAuth grant survives last QR removal, loses reply on downscope, and cannot follow a re-linked channel", async (t) => {
   const f = await fixture(t);
   const { page, phone } = await install(f);
