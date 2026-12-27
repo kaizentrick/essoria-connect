@@ -344,11 +344,7 @@ export function searchSpec(
                 at: m.at,
                 unread: m.unread || undefined,
                 ...(m.history && {
-                  historyThread: meta!.history.agentReference(
-                    p,
-                    c.id,
-                    String(m.thread),
-                  ),
+                  historyThread: ctx!.historyReference(c.id, String(m.thread)),
                 }),
                 canReply:
                   !!ctx?.canReply &&
@@ -357,6 +353,7 @@ export function searchSpec(
               });
             }
           }
+          ctx?.verifyHistory();
           next.qr += i;
           next.meta += j;
           more = i < qrRows.length || j < entries.length || !!page?.more;
