@@ -672,7 +672,7 @@ export async function messages({
         humanTime(item.until)
       : "";
   }
-  function attachments(m) {
+  function attachments(m, channel, viaQR) {
     return (m.attachments || [])
       .map((media, index) => {
         const name =
@@ -685,8 +685,8 @@ export async function messages({
           }[media.kind] ||
           "Archivo";
         if (
-          (isQR() && selected().state !== "open") ||
-          (m.outgoing && selected().kind === "whatsapp" && !m.remote)
+          (viaQR && channel.state !== "open") ||
+          (m.outgoing && channel.kind === "whatsapp" && !m.remote)
         )
           return `<small>${esc(name)}</small>`;
         const q = new URLSearchParams({
@@ -696,16 +696,18 @@ export async function messages({
           index: String(index),
         });
         if (m.remote && m.messageId) q.set("historyThread", remoteThread);
-        return `<a class="mc-file" href="/api/app/${isQR() ? "qr" : "meta"}/media?${esc(q.toString())}" download referrerpolicy="no-referrer">Descargar ${esc(name)}</a>`;
+        return `<a class="mc-file" href="/api/app/${viaQR ? "qr" : "meta"}/media?${esc(q.toString())}" download referrerpolicy="no-referrer">Descargar ${esc(name)}</a>`;
       })
       .join("");
   }
   function log(more, down = false, older = false) {
-    const el = $("mc-log");
+    const el = $("mc-log"),
+      channel = selected(),
+      viaQR = isQR();
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     localMore = more;
     const available =
-      !isQR() && threads.find((t) => t.thread === current)?.history;
+      !viaQR && threads.find((t) => t.thread === current)?.history;
     const known = new Set(rows.flatMap((m) => [m.id, m.historyId]));
     const combined = [
       ...remoteRows.filter((m) => !known.has(m.id)),
@@ -752,7 +754,7 @@ export async function messages({
         elements.push(`<p class="mc-date">${today(m.at) ? "Hoy" : date}</p>`);
       lastDate = date;
       elements.push(`<div class="mc-bubble ${m.outgoing ? "mc-out" : ""}">
-        <p dir="auto">${esc(m.text)}</p>${attachments(m)}
+        <p dir="auto">${esc(m.text)}</p>${attachments(m, channel, viaQR)}
         <small class="mc-${esc(m.status || "remote")}">${humanTime(m.at)}${m.remote ? " · Historial" : m.outgoing ? " · " + (labels[m.status] ?? "Por confirmar") : ""}</small></div>`);
     }
     const template = document.createElement("template");
