@@ -9,20 +9,16 @@ import {
 } from "node:crypto";
 
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-export const fold = (v: string) =>
-  v
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
+const foldLetters = (v: string) =>
+  v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const fold = (v: string) => foldLetters(v).replace(/\s+/g, " ").trim();
 export function matchName(
   query: string,
   ...values: (string | null | undefined)[]
 ) {
-  // Terms never contain whitespace, so ASCII needs only case folding.
+  // No term contains whitespace, so the searched text needs no space cleanup.
   const raw = values.join(" "),
-    haystack = /\P{ASCII}/u.test(raw) ? fold(raw) : raw.toLowerCase();
+    haystack = /\P{ASCII}/u.test(raw) ? foldLetters(raw) : raw.toLowerCase();
   if (
     /\s/.test(query)
       ? query.split(/\s+/).every((term) => haystack.includes(term))
