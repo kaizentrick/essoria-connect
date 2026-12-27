@@ -45,3 +45,23 @@ test("a full database defers the contact index until the next open", (t) => {
   assert.deepEqual(recovered.contacts("a", "", 10, 0), page);
   recovered.close();
 });
+
+test("contact filters keep the ordered page across a prefix boundary", (t) => {
+  const store = new Store(":memory:", Buffer.alloc(32));
+  t.after(() => store.close());
+  store.saveContact("other", "0", null, "1555");
+  for (let i = 2499; i >= 0; i--)
+    store.saveContact(
+      "a",
+      String(i).padStart(4, "0"),
+      i < 7 ? null : "José",
+      "1555",
+    );
+  const page = (query, offset) =>
+    store.contacts("a", query, 3, offset).map((c) => c.jid);
+  assert.deepEqual(page("+1 (555)", 5), ["0005", "0006", "0007"]);
+  assert.deepEqual(page("jose", 118), ["0125", "0126", "0127"]);
+  assert.deepEqual(page("jose", 119), ["0126", "0127", "0128"]);
+  assert.deepEqual(page("2499", 0), ["2499"]);
+  assert.deepEqual(page("jose", 2498), []);
+});

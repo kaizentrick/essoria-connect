@@ -117,6 +117,9 @@ export class Store {
       this.db.exec(
         "CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid)",
       );
+      this.largeDirectory = this.db.prepare(
+        "SELECT 1 FROM contacts WHERE account=? LIMIT 1 OFFSET 2048",
+      );
     } catch (error) {
       const sqlite = error as { code?: string; errcode?: number };
       if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
@@ -377,6 +380,7 @@ export class Store {
       ({ account, ...c }) => c,
     );
   }
+  private readonly largeDirectory?: StatementSync;
   searchContacts(
     accounts: string[],
     query: string,
@@ -384,25 +388,36 @@ export class Store {
     offset: number,
   ) {
     const q = fold(query);
-    // Browse in index order, but keep full text scans on the existing plan.
-    const browse = accounts.length === 1 && !q;
-    return this.db
-      .prepare(
-        `SELECT account,jid,name,phone,lid FROM contacts WHERE account ${browse ? "=?" : "IN(SELECT value FROM json_each(?))"} AND (?='' OR essoria_match(?,name,phone,jid,lid)) ORDER BY name,account,jid LIMIT ? OFFSET ?`,
-      )
-      .all(
-        browse ? accounts[0]! : JSON.stringify(accounts),
-        q,
-        q,
-        limit,
-        offset,
-      ) as {
-      account: string;
-      jid: string;
-      name: string | null;
-      phone: string | null;
-      lid: string | null;
-    }[];
+    const page = (source: string, scope: string) =>
+      this.db
+        .prepare(
+          `SELECT account,jid,name,phone,lid FROM ${source}
+           WHERE (?='' OR essoria_match(?,name,phone,jid,lid))
+           ORDER BY name,account,jid LIMIT ? OFFSET ?`,
+        )
+        .all(scope, q, q, limit, offset) as {
+        account: string;
+        jid: string;
+        name: string | null;
+        phone: string | null;
+        lid: string | null;
+      }[];
+    if (accounts.length === 1) {
+      const account = accounts[0]!;
+      if (!q) return page("(SELECT * FROM contacts WHERE account=?)", account);
+      // A full page in the ordered prefix cannot be displaced by later rows.
+      if (offset + limit <= 128 && this.largeDirectory?.get(account)) {
+        const rows = page(
+          "(SELECT * FROM contacts WHERE account=? ORDER BY name,jid LIMIT 128)",
+          account,
+        );
+        if (rows.length === limit) return rows;
+      }
+    }
+    return page(
+      "(SELECT * FROM contacts WHERE account IN(SELECT value FROM json_each(?)))",
+      JSON.stringify(accounts),
+    );
   }
   saveChat(
     account: string,
