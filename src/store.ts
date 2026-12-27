@@ -511,6 +511,14 @@ export class Store {
       unread ?? null,
     );
   }
+  private recentUnread(accounts: string[], needed: number) {
+    // Avoid a full timestamp-index walk on sparse or missing unread results.
+    if (accounts.length > 16 || needed > 256) return false;
+    const probe = this.db.prepare(`
+      SELECT count(*)<256 OR count(*) FILTER (WHERE unread>0)>=? AS ready
+      FROM (SELECT unread FROM chats WHERE account=? ORDER BY ts DESC,jid LIMIT 256)`);
+    return accounts.every((id) => probe.get(needed, id)?.ready);
+  }
   chats(
     account: string,
     limit: number,
@@ -533,6 +541,12 @@ export class Store {
     inbox = false,
   ) {
     const q = fold(query),
+      // Merge at most offset + limit rows per account before resolving names.
+      browse =
+        accounts.length > 1 &&
+        !q &&
+        !inbox &&
+        (!unreadOnly || this.recentUnread(accounts, offset + limit)),
       ids = JSON.stringify(accounts),
       single = inbox && accounts.length === 1;
     return this.db
@@ -546,7 +560,15 @@ export class Store {
            (SELECT name FROM contacts WHERE account=c.account AND phone=c.jid AND name<>'' LIMIT 1),
            (SELECT x.name FROM aliases a JOIN contacts x ON x.account=a.account AND x.jid=a.alias
            WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' LIMIT 1)) display
-        FROM chats c WHERE c.account ${single ? "=?" : "IN (SELECT value FROM json_each(?))"} AND (?=0 OR c.unread>0)
+        FROM chats c WHERE ${
+          browse
+            ? `c.rowid IN (
+               SELECT t.rowid FROM (SELECT DISTINCT value FROM json_each(?)) src CROSS JOIN chats t
+               WHERE t.rowid IN (SELECT rowid FROM chats WHERE account=src.value
+                 ${unreadOnly ? "AND unread>0" : ""} ORDER BY ts DESC,jid LIMIT ?)
+               ORDER BY t.ts DESC,t.account,t.jid LIMIT ? OFFSET ?)`
+            : `c.account ${single ? "=?" : "IN (SELECT value FROM json_each(?))"} AND (?=0 OR c.unread>0)`
+        }
         ${
           inbox
             ? `AND (c.jid GLOB '*@s.whatsapp.net' OR c.jid GLOB '*@lid' OR c.jid GLOB '*@g.us')
@@ -561,7 +583,7 @@ export class Store {
       )
       .all(
         single ? accounts[0]! : ids,
-        Number(unreadOnly),
+        ...(browse ? [offset + limit, limit, offset] : [Number(unreadOnly)]),
         q,
         q,
         ids,
@@ -569,7 +591,7 @@ export class Store {
         ids,
         q,
         limit,
-        offset,
+        browse ? 0 : offset,
       ) as {
       account: string;
       jid: string;
