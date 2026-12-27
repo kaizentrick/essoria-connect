@@ -140,6 +140,21 @@ export class Store {
           ),
         ),
     );
+    try {
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid)",
+      );
+      this.largeDirectory = this.db.prepare(
+        "SELECT 1 FROM contacts WHERE account=? LIMIT 1 OFFSET 2048",
+      );
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error; // SQLITE_FULL
+      console.warn(
+        "Essoria: insufficient space for contact index, retrying on next open",
+      );
+    }
     this.fullText = !!this.db
       .prepare("SELECT sqlite_compileoption_used('ENABLE_FTS5') enabled")
       .get()?.enabled;
@@ -400,6 +415,7 @@ export class Store {
         .run(account, alias);
     });
   }
+  private contactWrite?: StatementSync;
   saveContact(
     account: string,
     jid: string,
@@ -407,11 +423,14 @@ export class Store {
     phone: string | null = null,
     lid: string | null = null,
   ): void {
-    this.db
-      .prepare(
-        "INSERT INTO contacts VALUES(?,?,?,?,?) ON CONFLICT(account,jid) DO UPDATE SET name=COALESCE(excluded.name,contacts.name),phone=COALESCE(excluded.phone,contacts.phone),lid=COALESCE(excluded.lid,contacts.lid)",
-      )
-      .run(account, jid, name, phone, lid);
+    this.contactWrite ??= this.db.prepare(
+      `INSERT INTO contacts VALUES(?,?,?,?,?) ON CONFLICT(account,jid) DO UPDATE SET
+        name=COALESCE(excluded.name,contacts.name),phone=COALESCE(excluded.phone,contacts.phone),lid=COALESCE(excluded.lid,contacts.lid)
+        WHERE (excluded.name IS NOT NULL AND excluded.name IS NOT contacts.name)
+           OR (excluded.phone IS NOT NULL AND excluded.phone IS NOT contacts.phone)
+           OR (excluded.lid IS NOT NULL AND excluded.lid IS NOT contacts.lid)`,
+    );
+    this.contactWrite.run(account, jid, name, phone, lid);
     if (lid && (phone || jid.endsWith("@s.whatsapp.net")))
       this.alias(account, phone ?? jid, lid);
   }
@@ -425,6 +444,7 @@ export class Store {
       ({ account, ...c }) => c,
     );
   }
+  private readonly largeDirectory?: StatementSync;
   searchContacts(
     accounts: string[],
     query: string,
@@ -432,17 +452,43 @@ export class Store {
     offset: number,
   ) {
     const q = fold(query);
-    return this.db
-      .prepare(
-        "SELECT account,jid,name,phone,lid FROM contacts WHERE account IN(SELECT value FROM json_each(?)) AND (?='' OR essoria_match(?,name,phone,jid,lid)) ORDER BY name,account,jid LIMIT ? OFFSET ?",
-      )
-      .all(JSON.stringify(accounts), q, q, limit, offset) as {
-      account: string;
-      jid: string;
-      name: string | null;
-      phone: string | null;
-      lid: string | null;
-    }[];
+    const page = (source: string, ...scope: string[]) =>
+      this.db
+        .prepare(
+          `SELECT account,jid,name,phone,lid FROM ${source}
+           WHERE (?='' OR essoria_match(?,name,phone,jid,lid))
+           ORDER BY name,account,jid LIMIT ? OFFSET ?`,
+        )
+        .all(...scope, q, q, limit, offset) as {
+        account: string;
+        jid: string;
+        name: string | null;
+        phone: string | null;
+        lid: string | null;
+      }[];
+    // Merge ordered directories for small scopes. Bound the compound statement.
+    if (accounts.length && accounts.length <= 16) {
+      const ids = [...new Set(accounts)];
+      const source = ids
+        .map(() => "SELECT * FROM contacts WHERE account=?")
+        .join(" UNION ALL ");
+      if (!q) return page(`(${source})`, ...ids);
+      // A full page in the ordered prefix cannot be displaced by later rows.
+      if (
+        offset + limit <= 128 &&
+        ids.some((id) => this.largeDirectory?.get(id))
+      ) {
+        const rows = page(
+          `(${source} ORDER BY name,account,jid LIMIT 128)`,
+          ...ids,
+        );
+        if (rows.length === limit) return rows;
+      }
+    }
+    return page(
+      "(SELECT * FROM contacts WHERE account IN(SELECT value FROM json_each(?)))",
+      JSON.stringify(accounts),
+    );
   }
   saveChat(
     account: string,
