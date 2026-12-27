@@ -703,13 +703,18 @@ export class MetaInbox {
     let page: string | undefined;
     const needed = offset + limit + 1;
     const prefixLimit = 512;
-    // Bound the compound query. Deep pages and wide scopes use the full summary.
-    if (
-      !unreadOnly &&
-      routes.length &&
-      routes.length <= 16 &&
-      needed < prefixLimit
-    ) {
+    if (unreadOnly) {
+      // Every unread thread has an unseen row. Summarize whole threads only
+      // when the bounded scan found all candidates, including hidden imports.
+      const unread = this.store.db
+        .prepare(
+          `SELECT json_group_array(DISTINCT json_array(route,thread)) AS pairs, count(*) AS n
+           FROM (SELECT route,thread ${messages(channel)} AND seen<>1 LIMIT ?)`,
+        )
+        .get(...messageArgs(scope), prefixLimit)!;
+      if (Number(unread.n) < prefixLimit) page = String(unread.pairs);
+    } else if (routes.length && routes.length <= 16 && needed < prefixLimit) {
+      // Bound the compound query. Deep pages and wide scopes use the full summary.
       const sources = [...new Set(routes)];
       const fields = single ? "thread" : "route,thread";
       const head = `
@@ -772,7 +777,7 @@ export class MetaInbox {
         ...directoryArgs(scope),
         +unreadOnly,
         limit + 1,
-        page ? 0 : offset,
+        page && !unreadOnly ? 0 : offset,
       );
     return {
       more: rows.length > limit,

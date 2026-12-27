@@ -43,7 +43,13 @@ test("Meta thread pages rank visible messages and directory entries but count th
     inbox.threads("c", "r", 0, 1, false, true).items[0].historyOnly,
     true,
   );
-  assert.equal(inbox.threads("c", "r", 0, 2, true).more, false);
+  const unread = inbox.threads("c", "r", 0, 1, true);
+  assert.equal(unread.more, true);
+  assert.equal(unread.items[0].id, "last");
+  assert.equal(unread.items[0].unread, 2);
+  const next = inbox.threads("c", "r", 1, 1, true);
+  assert.equal(next.more, false);
+  assert.equal(next.items[0].id, "other");
   db.prepare("UPDATE meta_messages SET stamp=? WHERE thread='busy'").run(now);
   assert.equal(inbox.threads("c", "r", 1, 1).items[0].id, "last");
 });
@@ -94,6 +100,17 @@ test("Meta pages keep each channel's thread identity across ties and offsets", (
     now - 1,
   );
   assert.equal(inbox.threads("c", routes, 1, 1).items[0].id, "one");
+  db.exec("UPDATE meta_messages SET seen=0 WHERE thread='busy'");
+  assert.deepEqual(
+    inbox
+      .threads("c", routes, 0, 3, true)
+      .items.map((m) => [m.thread, m.unread]),
+    [
+      ["busy", 600],
+      ["same", 2],
+      ["third", 1],
+    ],
+  );
   store.remove("meta-route", "", "a");
   assert.throws(() => inbox.threads("c", routes, 0));
 });
