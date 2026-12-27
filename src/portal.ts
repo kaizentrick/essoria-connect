@@ -176,6 +176,21 @@ export class Portal {
           store.db.exec("ALTER TABLE customers DROP COLUMN recovery");
         store.put("meta", "", "customer-oauth-only-v1", true);
       });
+    // A failed index build (SQLITE_FULL) can roll back the caller's transaction.
+    if (!store.db.isTransaction) {
+      try {
+        store.db.exec(
+          "CREATE INDEX IF NOT EXISTS billing_holds_lookup ON billing_holds(user_id,subscription)",
+        );
+      } catch (error) {
+        const sqlite = error as { code?: string; errcode?: number };
+        if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+          throw error;
+        console.warn(
+          "Essoria: insufficient space for billing hold index, retrying on next open",
+        );
+      }
+    }
     this.billing = new Billing(this, options);
     const route = (
       method: "get" | "post",
