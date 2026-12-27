@@ -168,6 +168,32 @@ test("HTTP and stdio speak standard MCP, share one daemon, and expose no account
   await client.close();
 });
 
+test("multi-number grants recheck every epoch and cannot widen consent", (t) => {
+  const { store, access } = fixture(t),
+    a = store.createAccount("First"),
+    b = store.createAccount("Second"),
+    c = store.createAccount("Third"),
+    shadow = store.createAccount(c.id);
+  store.updateAccount(shadow.id, { epoch: 3 });
+  const ids = [a.id, b.id, b.name, b.id, c.id],
+    grant = access.issue(a.id, ["read"], 30, "Team", ids),
+    original = access.identify(grant.token);
+  assert.deepEqual(access.resolve(original).accountIds, ids);
+  assert.equal(access.resolve({ ...original, accountIds: [a.id] }), null);
+  const record = store.get("access-key", "", grant.id);
+  for (const invalid of [1, "0", null]) {
+    record.numbers[3].epoch = invalid;
+    store.put("access-key", "", grant.id, record);
+    assert.equal(access.identify(grant.token), null);
+    assert.equal(access.resolve(original), null);
+  }
+  record.numbers = record.numbers.slice(0, 2);
+  store.put("access-key", "", grant.id, record);
+  assert.deepEqual(access.resolve(original).accountIds, [a.id, b.id]);
+  store.updateAccount(b.id, { epoch: 2 });
+  assert.equal(access.identify(grant.token), null);
+  assert.equal(access.resolve(original), null);
+});
 test("large media transfers have backpressure, precise size errors and leave text search available", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "essoria-transfer-"));
   initialize(dir);

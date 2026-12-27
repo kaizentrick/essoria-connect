@@ -194,6 +194,29 @@ export class Access {
       epoch: numbers[0]?.epoch,
     };
   }
+  private epochsMatch(numbers?: NumberGrant[]) {
+    if (numbers == null) return true;
+    if (!Array.isArray(numbers)) return false;
+    if (numbers.length < 2 || numbers.some((n) => typeof n.id !== "string"))
+      return numbers.every((n) => this.store.account(n.id).epoch === n.epoch);
+    // Use the array index so duplicates are checked independently. Defer
+    // names, missing IDs and ID/name collisions to the usual lookup.
+    const rows = this.store.db
+      .prepare(
+        `SELECT ref.key AS idx, CASE WHEN x.name IS NULL THEN a.epoch END AS epoch
+        FROM json_each(?) ref
+        LEFT JOIN accounts a ON a.id=ref.value
+        LEFT JOIN accounts x ON x.name=ref.value`,
+      )
+      .all(JSON.stringify(numbers.map((n) => n.id)));
+    return (
+      rows.length === numbers.length &&
+      rows.every(({ idx, epoch }) => {
+        const n = numbers[Number(idx)]!;
+        return Number(epoch ?? this.store.account(n.id).epoch) === n.epoch;
+      })
+    );
+  }
   identify(token: string): Principal | null {
     if (equalSecret(token, this.config.adminToken)) return this.owner();
     const id = hash(token),
@@ -201,13 +224,7 @@ export class Access {
     if (!record || record.customerId) return null;
     try {
       const account = this.store.account(record.accountId);
-      if (
-        record.numbers?.some(
-          (n: { id: string; epoch: number }) =>
-            this.store.account(n.id).epoch !== n.epoch,
-        )
-      )
-        return null;
+      if (!this.epochsMatch(record.numbers)) return null;
       if (account.epoch !== record.epoch) return null;
       this.touch(id, record);
       return {
@@ -255,23 +272,18 @@ export class Access {
     if (principal.customerId || principal.metaIds) return null;
     try {
       const account = this.store.account(record.accountId);
-      if (
-        record.numbers?.some(
-          (n: { id: string; epoch: number }) =>
-            this.store.account(n.id).epoch !== n.epoch,
-        )
-      )
-        return null;
+      if (!this.epochsMatch(record.numbers)) return null;
       const accountIds: string[] | undefined = record.numbers?.map(
         (n: { id: string }) => n.id,
       );
+      const consent = principal.accountIds && new Set(principal.accountIds);
       // An existing grant may lose a removed number, including its original primary.
       // Never allow the stored grant to widen the original OAuth consent.
       if (
         account.epoch !== record.epoch ||
-        (principal.accountIds
+        (consent
           ? !accountIds?.includes(account.id) ||
-            accountIds.some((id) => !principal.accountIds!.includes(id))
+            accountIds.some((id) => !consent.has(id))
           : account.id !== principal.accountId || accountIds !== undefined)
       )
         return null;
