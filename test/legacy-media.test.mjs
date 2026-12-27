@@ -68,3 +68,35 @@ test("legacy avatars restore the original bytes only for the unexpired route", (
   });
   assert.equal(store.get("meta-avatar", "b", "current"), undefined);
 });
+
+test("QR sync versions restore fresh binary values per account without rewriting stored rows", (t) => {
+  const { store } = fixture(t),
+    a = store.createAccount("A").id,
+    b = store.createAccount("B").id,
+    id = "app-state-sync-version:regular",
+    value = {
+      version: 7,
+      hash: Buffer.alloc(128, 173),
+      indexValueMap: {
+        first: { valueMac: Buffer.alloc(32, 1) },
+        second: { valueMac: Buffer.alloc(32, 2) },
+      },
+    };
+  store.put("auth", a, id, {
+    ...value,
+    indexValueMap: {
+      ...value.indexValueMap,
+      second: { valueMac: new Uint8Array(value.indexValueMap.second.valueMac) },
+    },
+  });
+  const row = store.db.prepare(
+    "SELECT data FROM slots WHERE kind='auth' AND account=? AND id=?",
+  );
+  const original = row.get(a, id).data;
+  const read = store.get("auth", a, id);
+  assert.deepEqual(read, value);
+  read.indexValueMap.first.valueMac.fill(0);
+  assert.deepEqual(store.get("auth", a, id), value);
+  assert.deepEqual(row.get(a, id).data, original);
+  assert.equal(store.get("auth", b, id), undefined);
+});

@@ -44,14 +44,14 @@ const restoreBinaryValue = (v: any) =>
     : v?.type === "Buffer" && Array.isArray(v.data)
       ? Buffer.from(v.data)
       : v;
-// Legacy thumbnails and avatars contain thousands of numbers. Skip reviver callbacks for primitives.
-function restoreMedia(v: any): any {
+// Skip per-byte reviver calls for large binary payloads.
+function restoreBuffers(v: any): any {
   if (!v || typeof v !== "object") return v;
   if (Array.isArray(v)) {
     for (let i = 0; i < v.length; i++)
-      if (typeof v[i] === "object") v[i] = restoreMedia(v[i]);
+      if (typeof v[i] === "object") v[i] = restoreBuffers(v[i]);
   } else {
-    for (const key of Object.keys(v)) v[key] = restoreMedia(v[key]);
+    for (const key of Object.keys(v)) v[key] = restoreBuffers(v[key]);
   }
   return restoreBinaryValue(v);
 }
@@ -172,7 +172,7 @@ export class Store {
     const data = Buffer.concat([cipher.update(encode(value)), cipher.final()]);
     return Buffer.concat([iv, cipher.getAuthTag(), data]);
   }
-  private open(value: Uint8Array, aad: string): any {
+  private open(value: Uint8Array, aad: string, syncState = false): any {
     const b = Buffer.from(value),
       dec = createDecipheriv("aes-256-gcm", this.key, b.subarray(0, 12));
     dec.setAAD(Buffer.from(aad));
@@ -181,9 +181,10 @@ export class Store {
       dec.update(b.subarray(28)),
       dec.final(),
     ]).toString();
-    return (aad.startsWith("message:") || aad.startsWith("meta-avatar:")) &&
-      json.includes('"type":"Buffer","data":[')
-      ? restoreMedia(JSON.parse(json))
+    return syncState ||
+      ((aad.startsWith("message:") || aad.startsWith("meta-avatar:")) &&
+        json.includes('"type":"Buffer","data":['))
+      ? restoreBuffers(JSON.parse(json))
       : decode(json);
   }
   put(
@@ -212,7 +213,11 @@ export class Store {
       .get(kind, account, id) as Row | undefined;
     if (!r || (Number(r.expires) > 0 && Number(r.expires) <= Date.now()))
       return undefined;
-    return this.open(r.data as Uint8Array, `${kind}:${account}:${id}`) as T;
+    return this.open(
+      r.data as Uint8Array,
+      `${kind}:${account}:${id}`,
+      kind === "auth" && id.startsWith("app-state-sync-version:"),
+    ) as T;
   }
   remove(kind: string, account: string, id: string): void {
     this.db
