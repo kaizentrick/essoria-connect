@@ -197,6 +197,20 @@ export class Outbox {
       CREATE INDEX IF NOT EXISTS mail_due ON mail_outbox(state,due);
       UPDATE mail_outbox SET state='uncertain' WHERE state='sending';
       DELETE FROM slots WHERE kind='auth-mail' AND id IN (SELECT id FROM mail_outbox WHERE state='uncertain');`);
+    // SQLITE_FULL can roll back the caller's transaction.
+    if (!send || store.db.isTransaction) return;
+    try {
+      store.db.exec(
+        "CREATE INDEX IF NOT EXISTS mail_retention ON mail_outbox(created)",
+      );
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error;
+      console.warn(
+        "Essoria: insufficient space for mail retention index, retrying on next open",
+      );
+    }
   }
   get enabled() {
     return !!this.send;
