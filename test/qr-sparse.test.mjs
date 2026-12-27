@@ -55,8 +55,7 @@ test("a partial QR sync keeps the same thread identities and filters as a full i
   assert.deepEqual(list(1, 1), initial.slice(1));
   assert.deepEqual(list(51, 0, "Lopez"), initial.slice(1));
   assert.deepEqual(list(51, 0, "", true), initial.slice(1));
-  // Fill the first page with duplicate messages, then cross the page
-  // boundary with a new thread. A rolled-back sync must leave no trace.
+  // A new thread added during a partial sync must disappear on rollback.
   store.transaction(() => {
     for (let i = 8; i < 50; i++) save(a, "later" + i, group);
   });
@@ -74,4 +73,44 @@ test("a partial QR sync keeps the same thread identities and filters as a full i
     /interrupted/,
   );
   assert.deepEqual(list(), initial);
+});
+
+test("long QR histories preserve the page boundary between 50 and 51 distinct threads", (t) => {
+  const { store } = fixture(t);
+  const account = store.createAccount("partial").id;
+  const thread = (i) => `${i}@lid`;
+  const list = (offset = 0) =>
+    store.searchChats([account], 51, offset, "", false, true);
+  const add = (i, id) =>
+    store.saveMessage(account, {
+      id,
+      chatId: thread(i),
+      fromMe: false,
+      timestamp: 100,
+      type: "conversation",
+      text: "preview",
+      status: "RECEIVED",
+      raw: {},
+    });
+  store.transaction(() => {
+    for (let i = 1; i <= 800; i++)
+      store.saveChat(account, thread(i), null, 200);
+    for (let i = 1; i <= 50; i++) add(i, "first" + i);
+    for (let i = 0; i < 200; i++) add(1, "older" + i);
+  });
+  const first = list();
+  assert.deepEqual(
+    first.map((c) => c.jid),
+    Array.from({ length: 50 }, (_, i) => thread(i + 1)).sort(),
+  );
+  assert.deepEqual(list(37), first.slice(37));
+  add(99, "another");
+  const next = list();
+  assert.equal(next.length, 51);
+  assert.deepEqual(
+    next.filter((c) => c.jid !== thread(99)),
+    first,
+  );
+  assert.equal(next[50].jid, thread(9));
+  assert.deepEqual(list(50), next.slice(50));
 });

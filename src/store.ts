@@ -415,14 +415,25 @@ export class Store {
       ({ account, ...row }) => row,
     );
   }
+  // Seek past an entire conversation in message_chat, even when its history
+  // is large. Only the probe stops after a page. The actual read stays complete
+  // if another writer adds threads between the two statements.
+  private static readonly inboxKeys = `WITH RECURSIVE keys(account,chat) AS (
+    SELECT account,MIN(chat) FROM messages WHERE account=?
+    UNION ALL
+    SELECT account,(SELECT MIN(m.chat) FROM messages m
+      WHERE m.account=keys.account AND m.chat>keys.chat)
+    FROM keys WHERE chat IS NOT NULL
+  )`;
   private inboxProbe?: StatementSync;
   private sparseInbox(account: string) {
     // With less than a full page plus its lookahead, the ordered scan has
     // to visit every chat. Keep both index probes bounded.
     this.inboxProbe ??= this.db.prepare(`
+      ${Store.inboxKeys}
       SELECT 1 WHERE
-        NOT EXISTS (SELECT 1 FROM messages WHERE account=? LIMIT 1 OFFSET 50)
-        AND EXISTS (SELECT 1 FROM chats WHERE account=? LIMIT 1 OFFSET 512)`);
+        EXISTS (SELECT 1 FROM chats WHERE account=? LIMIT 1 OFFSET 512)
+        AND NOT EXISTS (SELECT 1 FROM keys WHERE chat IS NOT NULL LIMIT 1 OFFSET 50)`);
     return this.inboxProbe.get(account, account);
   }
   searchChats(
@@ -445,10 +456,9 @@ export class Store {
         `
       ${
         sparse
-          ? `WITH chats AS MATERIALIZED (
+          ? `${Store.inboxKeys}, chats AS MATERIALIZED (
         SELECT t.rowid AS rowid,t.*
-        FROM (SELECT DISTINCT account,chat FROM messages WHERE account=?) m
-        CROSS JOIN main.chats t ON t.account=m.account AND t.jid=m.chat
+        FROM keys m CROSS JOIN main.chats t ON t.account=m.account AND t.jid=m.chat
       )`
           : ""
       }
