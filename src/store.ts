@@ -50,13 +50,24 @@ const encode = (value: unknown, compactBuffers: boolean) =>
     return { __bytes: Buffer.from(v).toString("base64") };
   });
 const decode = (value: string) =>
-  JSON.parse(value, (_k, v) =>
-    v && v.__bytes
-      ? Buffer.from(v.__bytes, "base64")
-      : v?.type === "Buffer" && Array.isArray(v.data)
-        ? Buffer.from(v.data)
-        : v,
-  );
+  JSON.parse(value, (_k, v) => restoreBinaryValue(v));
+const restoreBinaryValue = (v: any) =>
+  v && v.__bytes
+    ? Buffer.from(v.__bytes, "base64")
+    : v?.type === "Buffer" && Array.isArray(v.data)
+      ? Buffer.from(v.data)
+      : v;
+// Skip per-byte reviver calls for large binary payloads.
+function restoreBuffers(v: any): any {
+  if (!v || typeof v !== "object") return v;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++)
+      if (typeof v[i] === "object") v[i] = restoreBuffers(v[i]);
+  } else {
+    for (const key of Object.keys(v)) v[key] = restoreBuffers(v[key]);
+  }
+  return restoreBinaryValue(v);
+}
 export type Account = {
   id: string;
   name: string;
@@ -237,14 +248,20 @@ export class Store {
     ]);
     return Buffer.concat([iv, cipher.getAuthTag(), data]);
   }
-  private open(value: Uint8Array, aad: string): any {
+  private open(value: Uint8Array, aad: string, syncState = false): any {
     const b = Buffer.from(value),
       dec = createDecipheriv("aes-256-gcm", this.key, b.subarray(0, 12));
     dec.setAAD(Buffer.from(aad));
     dec.setAuthTag(b.subarray(12, 28));
-    return decode(
-      Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString(),
-    );
+    const json = Buffer.concat([
+      dec.update(b.subarray(28)),
+      dec.final(),
+    ]).toString();
+    return syncState ||
+      ((aad.startsWith("message:") || aad.startsWith("meta-avatar:")) &&
+        json.includes('"type":"Buffer","data":['))
+      ? restoreBuffers(JSON.parse(json))
+      : decode(json);
   }
   private slotWrite?: StatementSync;
   put(
@@ -275,7 +292,11 @@ export class Store {
       .get(kind, account, id) as Row | undefined;
     if (!r || (Number(r.expires) > 0 && Number(r.expires) <= Date.now()))
       return undefined;
-    return this.open(r.data as Uint8Array, `${kind}:${account}:${id}`) as T;
+    return this.open(
+      r.data as Uint8Array,
+      `${kind}:${account}:${id}`,
+      kind === "auth" && id.startsWith("app-state-sync-version:"),
+    ) as T;
   }
   remove(kind: string, account: string, id: string): void {
     this.db
