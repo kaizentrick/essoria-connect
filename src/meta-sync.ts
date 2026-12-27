@@ -59,7 +59,22 @@ export class MetaSync {
     private connections: Connections,
     private allowed: (customer: string) => boolean,
     private diagnostics?: Diagnostics,
-  ) {}
+  ) {
+    // SQLITE_FULL during indexing can roll back a caller's transaction.
+    if (!graph || store.db.isTransaction) return;
+    try {
+      store.db.exec(
+        "CREATE INDEX IF NOT EXISTS meta_catalog_expiry ON meta_catalog(route,expires)",
+      );
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error;
+      console.warn(
+        "Essoria: insufficient space for catalog index, retrying on next open",
+      );
+    }
+  }
   start() {
     if (!this.graph) return;
     const sweep = () => {
