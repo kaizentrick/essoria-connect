@@ -51,3 +51,33 @@ test("chat pages merge only authorized accounts before resolving names", async (
   assert.equal(store.searchChats([a, b], 1, 0, "", true)[0].jid, "old@lid");
   assert.equal(store.searchChats([a, b], 1, 0, "older")[0].jid, "old@lid");
 });
+
+test("unread pages keep ties and late matches across authorized chats", (t) => {
+  const { store } = fixture(t);
+  const [a, b, other] = ["A", "B", "C"]
+    .map((name) => store.createAccount(name).id)
+    .sort();
+  store.saveChat(other, "hidden@lid", "Private", 500, 1);
+  for (const id of [a, b]) {
+    for (let i = 0; i < 280; i++)
+      store.saveChat(id, i + "@lid", null, 280 - i, i % 7 === 0 ? 2 : 0);
+  }
+  const page = () =>
+    store
+      .searchChats([b, a, b], 3, 1, "", true)
+      .map((row) => [row.account, row.jid]);
+  assert.deepEqual(page(), [
+    [b, "0@lid"],
+    [a, "7@lid"],
+    [b, "7@lid"],
+  ]);
+  store.db
+    .prepare("UPDATE chats SET unread=0 WHERE account=? AND ts>10")
+    .run(a);
+  assert.deepEqual(page(), [
+    [b, "7@lid"],
+    [b, "14@lid"],
+    [b, "21@lid"],
+  ]);
+  assert.equal(store.searchChats([b, a], 50, 0, "", true).at(-2).account, a);
+});

@@ -402,6 +402,14 @@ export class Store {
         unread ?? null,
       );
   }
+  private recentUnread(accounts: string[], needed: number) {
+    // Avoid a full timestamp-index walk on sparse or missing unread results.
+    if (accounts.length > 16 || needed > 256) return false;
+    const probe = this.db.prepare(`
+      SELECT count(*)<256 OR count(*) FILTER (WHERE unread>0)>=? AS ready
+      FROM (SELECT unread FROM chats WHERE account=? ORDER BY ts DESC,jid LIMIT 256)`);
+    return accounts.every((id) => probe.get(needed, id)?.ready);
+  }
   chats(
     account: string,
     limit: number,
@@ -425,7 +433,11 @@ export class Store {
   ) {
     const q = fold(query),
       // Merge at most offset + limit rows per account before resolving names.
-      browse = accounts.length > 1 && !q && !unreadOnly && !inbox,
+      browse =
+        accounts.length > 1 &&
+        !q &&
+        !inbox &&
+        (!unreadOnly || this.recentUnread(accounts, offset + limit)),
       ids = JSON.stringify(accounts),
       single = inbox && accounts.length === 1;
     return this.db
@@ -443,7 +455,8 @@ export class Store {
           browse
             ? `c.rowid IN (
                SELECT t.rowid FROM (SELECT DISTINCT value FROM json_each(?)) src CROSS JOIN chats t
-               WHERE t.rowid IN (SELECT rowid FROM chats WHERE account=src.value ORDER BY ts DESC,jid LIMIT ?)
+               WHERE t.rowid IN (SELECT rowid FROM chats WHERE account=src.value
+                 ${unreadOnly ? "AND unread>0" : ""} ORDER BY ts DESC,jid LIMIT ?)
                ORDER BY t.ts DESC,t.account,t.jid LIMIT ? OFFSET ?)`
             : `c.account ${single ? "=?" : "IN (SELECT value FROM json_each(?))"} AND (?=0 OR c.unread>0)`
         }
