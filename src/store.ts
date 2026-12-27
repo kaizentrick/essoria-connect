@@ -90,6 +90,8 @@ const phoneReceipt = "chat GLOB '*@s.whatsapp.net'";
 export class Store {
   readonly db: DatabaseSync;
   private lease?: { owner: string; fence: number };
+  private chatWrite?: StatementSync;
+  private messageWrite?: StatementSync;
   readonly fullText: boolean;
   constructor(
     file: string,
@@ -163,6 +165,35 @@ export class Store {
         if (fresh)
           this.db.exec("INSERT INTO qr_text(qr_text) VALUES('rebuild')");
       });
+    // REPLACE can silently remove either a primary-key match or an explicit rowid.
+    // Invalidate those counts first. data_version covers writes on other connections.
+    this.db.exec(`
+      CREATE TEMP TABLE history_counts(account TEXT PRIMARY KEY,version,chats,messages,oldest,newest) WITHOUT ROWID;
+      CREATE TEMP TRIGGER history_chats_add AFTER INSERT ON main.chats
+        BEGIN UPDATE history_counts SET chats=NULL WHERE account=NEW.account; END;
+      CREATE TEMP TRIGGER history_messages_replace BEFORE INSERT ON main.messages
+        WHEN EXISTS (SELECT 1 FROM history_counts) BEGIN
+        DELETE FROM history_counts WHERE account=NEW.account AND EXISTS (
+          SELECT 1 FROM messages WHERE account=NEW.account AND id=NEW.id AND chat=NEW.chat AND from_me=NEW.from_me);
+      END;
+      CREATE TEMP TRIGGER history_messages_add AFTER INSERT ON main.messages BEGIN
+        UPDATE history_counts SET messages=messages+1,
+          oldest=CASE WHEN NEW.ts>0 AND (oldest IS NULL OR NEW.ts<oldest) THEN NEW.ts ELSE oldest END,
+          newest=CASE WHEN newest IS NULL OR NEW.ts>newest THEN NEW.ts ELSE newest END
+        WHERE account=NEW.account;
+      END;`);
+    for (const table of ["chats", "messages"])
+      this.db.exec(`
+        CREATE TEMP TRIGGER history_${table}_row BEFORE INSERT ON main.${table}
+          WHEN EXISTS (SELECT 1 FROM history_counts) BEGIN
+          DELETE FROM history_counts WHERE account=(SELECT account FROM ${table} WHERE rowid=NEW.rowid);
+        END;
+        CREATE TEMP TRIGGER history_${table}_remove AFTER DELETE ON main.${table}
+          BEGIN DELETE FROM history_counts WHERE account=OLD.account; END;
+        CREATE TEMP TRIGGER history_${table}_change BEFORE UPDATE OF
+          rowid,oid,_rowid_,account,${table === "messages" ? "id,chat,from_me,ts" : "jid"} ON main.${table} BEGIN
+          DELETE FROM history_counts WHERE account IN (OLD.account,NEW.account) OR OLD.rowid!=NEW.rowid;
+        END;`);
   }
   transaction<T>(fn: () => T): T {
     // A history chunk may itself contain an atomic alias migration.
@@ -421,19 +452,18 @@ export class Store {
     unread?: number,
   ): void {
     jid = this.canonical(account, jid);
-    this.db
-      .prepare(
-        "INSERT INTO chats VALUES(?,?,?,?,?,COALESCE(?,0)) ON CONFLICT(account,jid) DO UPDATE SET name=COALESCE(excluded.name,chats.name),ts=MAX(chats.ts,excluded.ts),unread=COALESCE(?,chats.unread)",
-      )
-      .run(
-        account,
-        jid,
-        name,
-        jid.endsWith("@g.us") ? "group" : "direct",
-        ts,
-        unread ?? null,
-        unread ?? null,
-      );
+    this.chatWrite ??= this.db.prepare(
+      "INSERT INTO chats VALUES(?,?,?,?,?,COALESCE(?,0)) ON CONFLICT(account,jid) DO UPDATE SET name=COALESCE(excluded.name,chats.name),ts=MAX(chats.ts,excluded.ts),unread=COALESCE(?,chats.unread)",
+    );
+    this.chatWrite.run(
+      account,
+      jid,
+      name,
+      jid.endsWith("@g.us") ? "group" : "direct",
+      ts,
+      unread ?? null,
+      unread ?? null,
+    );
   }
   chats(
     account: string,
@@ -505,15 +535,33 @@ export class Store {
     }[];
   }
   historyCounts(account: string) {
-    const { chats, messages, oldest, newest } = this.db
-      .prepare(
-        `
-      SELECT (SELECT count(*) FROM chats WHERE account=?) chats,
-      (SELECT count(*) FROM messages WHERE account=?) messages,
-      (SELECT min(ts) FROM messages WHERE account=? AND ts>0) oldest,
-      (SELECT max(ts) FROM messages WHERE account=?) newest`,
-      )
-      .get(account, account, account, account)!;
+    const current =
+      "account=? AND version=(SELECT data_version FROM pragma_data_version)";
+    const { chats, messages, oldest, newest } =
+      this.db
+        .prepare(
+          `SELECT * FROM history_counts WHERE ${current} AND chats IS NOT NULL`,
+        )
+        .get(account) ??
+      // Recount chats once per batch, leaving the larger message totals intact.
+      this.db
+        .prepare(
+          `UPDATE history_counts SET chats=(SELECT count(*) FROM chats WHERE account=?)
+          WHERE ${current} RETURNING *`,
+        )
+        .get(account, account) ??
+      this.db
+        .prepare(
+          `
+        INSERT OR REPLACE INTO history_counts
+        SELECT ?,data_version,
+          (SELECT count(*) FROM chats WHERE account=?),
+          (SELECT count(*) FROM messages WHERE account=?),
+          (SELECT min(ts) FROM messages WHERE account=? AND ts>0),
+          (SELECT max(ts) FROM messages WHERE account=?)
+        FROM pragma_data_version RETURNING *`,
+        )
+        .get(account, account, account, account, account)!;
     return {
       chats: Number(chats),
       messages: Number(messages),
@@ -540,10 +588,10 @@ export class Store {
   }
   saveMessage(account: string, m: StoredMessage): void {
     const chat = this.canonical(account, m.chatId);
-    this.db
-      .prepare(
-        "INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,id,chat,from_me) DO UPDATE SET raw=excluded.raw,text=excluded.text,type=excluded.type",
-      )
+    (this.messageWrite ??= this.db.prepare(
+      "INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,id,chat,from_me) DO UPDATE SET raw=excluded.raw,text=excluded.text,type=excluded.type",
+    ))
+      // Reuse the compiled insert and history triggers throughout a batch.
       .run(
         account,
         m.id,

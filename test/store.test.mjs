@@ -301,3 +301,132 @@ test("grant lookup follows a changed primary, rollback and revocation without cr
   f.access.revoke(g.id);
   assert.equal(f.access.tokens(b.id).length, 0);
 });
+
+test("history counts track account changes, rolled-back merges and external commits", (t) => {
+  const f = fixture(t),
+    { store } = f,
+    a = store.createAccount("A").id,
+    b = store.createAccount("B").id,
+    phone = "15550000002@s.whatsapp.net",
+    lid = "opaque@lid",
+    other = new Store(join(f.dir, "whatsapp.sqlite"), f.config.masterKey);
+  t.after(() => other.close());
+  for (const peer of [phone, lid])
+    f.sessions.ingest(a, { ...message("same", peer), messageTimestamp: 20 });
+  const original = { chats: 2, messages: 2, oldest: 20, newest: 20 };
+  assert.deepEqual(store.historyCounts(a), original);
+  assert.throws(
+    () =>
+      store.transaction(() => {
+        store.alias(a, phone, lid);
+        assert.deepEqual(store.historyCounts(a), {
+          ...original,
+          chats: 1,
+          messages: 1,
+        });
+        throw Error("rollback");
+      }),
+    /rollback/,
+  );
+  assert.deepEqual(store.historyCounts(a), original);
+  store.db.prepare("UPDATE messages SET ts=5 WHERE chat=?").run(phone);
+  assert.deepEqual(store.historyCounts(a), { ...original, oldest: 5 });
+  store.saveChat(b, phone, null);
+  assert.equal(store.historyCounts(b).chats, 1);
+  store.db.prepare("UPDATE messages SET account=? WHERE chat=?").run(b, phone);
+  assert.equal(store.historyCounts(a).oldest, 20);
+  assert.equal(store.historyCounts(b).newest, 5);
+  other.db.prepare("DELETE FROM messages WHERE account=?").run(b);
+  assert.deepEqual(store.historyCounts(b), {
+    chats: 1,
+    messages: 0,
+    oldest: null,
+    newest: null,
+  });
+});
+
+test("live history counts follow late arrivals, replay and explicit replacements", (t) => {
+  const { store, sessions } = fixture(t),
+    a = store.createAccount("A").id,
+    b = store.createAccount("B").id,
+    chat = "15550000002@s.whatsapp.net",
+    counts = () => store.historyCounts(a);
+  store.saveChat(a, chat, null);
+  assert.equal(counts().messages, 0);
+  const push = (id, timestamp) =>
+    sessions.ingest(a, { ...message(id, chat), messageTimestamp: timestamp });
+  push("zero", 0);
+  assert.deepEqual(counts(), {
+    chats: 1,
+    messages: 1,
+    oldest: null,
+    newest: null,
+  });
+  push("next", 50);
+  push("late", 10);
+  push("next", 500);
+  assert.deepEqual(counts(), { chats: 1, messages: 3, oldest: 10, newest: 50 });
+  const replace = store.db.prepare(
+    "INSERT OR REPLACE INTO messages(rowid,account,id,chat,from_me,ts) VALUES(?,?,?,?,0,?)",
+  );
+  replace.run(99, a, "late", chat, null);
+  assert.deepEqual(counts(), { chats: 1, messages: 3, oldest: 50, newest: 50 });
+  assert.equal(store.historyCounts(b).messages, 0);
+  replace.run(99, b, "moved", chat, 40);
+  assert.equal(counts().messages, 2);
+  assert.deepEqual(store.historyCounts(b), {
+    chats: 0,
+    messages: 1,
+    oldest: 40,
+    newest: 40,
+  });
+});
+
+test("history counts invalidate both sides of a direct key replacement", (t) => {
+  const { store } = fixture(t);
+  store.db.exec(`
+    INSERT INTO chats(rowid,account,jid) VALUES(7,'one','chat');
+    INSERT INTO messages(account,id,chat,from_me) VALUES('one','m1','chat',0),('one','m2','chat',0);`);
+  assert.equal(store.historyCounts("one").messages, 2);
+  assert.equal(store.historyCounts("two").chats, 0);
+  store.db.exec(
+    "INSERT OR REPLACE INTO chats(rowid,account,jid) VALUES(7,'two','chat')",
+  );
+  assert.equal(store.historyCounts("one").chats, 0);
+  assert.equal(store.historyCounts("two").chats, 1);
+  store.db.exec("UPDATE OR REPLACE messages SET id='m2' WHERE id='m1'");
+  assert.equal(store.historyCounts("one").messages, 1);
+});
+
+test("new chats keep live totals accurate across batches, replacements and external writes", (t) => {
+  const f = fixture(t),
+    { store, sessions } = f,
+    a = store.createAccount("A").id,
+    other = new Store(join(f.dir, "whatsapp.sqlite"), f.config.masterKey);
+  t.after(() => other.close());
+  assert.equal(store.historyCounts(a).chats, 0);
+  store.transaction(() => {
+    for (const n of [3, 1, 2])
+      sessions.ingest(a, {
+        ...message(String(n), n + "@lid"),
+        messageTimestamp: n,
+      });
+    store.db
+      .prepare("INSERT OR REPLACE INTO chats(account,jid) VALUES(?,?)")
+      .run(a, "1@lid");
+  });
+  assert.deepEqual(store.historyCounts(a), {
+    chats: 3,
+    messages: 3,
+    oldest: 1,
+    newest: 3,
+  });
+  store.saveChat(a, "4@lid", null);
+  other.db.prepare("DELETE FROM messages WHERE account=? AND ts=3").run(a);
+  assert.deepEqual(store.historyCounts(a), {
+    chats: 4,
+    messages: 2,
+    oldest: 1,
+    newest: 2,
+  });
+});
