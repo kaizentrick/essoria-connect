@@ -121,6 +121,15 @@ export class QrCapacity {
 
   beforePairing(account: string, company?: string) {
     if (!this.limit) return;
+    // Active autostart devices already count toward capacity, even at the limit.
+    if (
+      this.store.db
+        .prepare(
+          "SELECT 1 FROM accounts WHERE id=? AND autostart=1 AND state NOT IN ('paused','replaced')",
+        )
+        .get(account)
+    )
+      return;
     const { present, own, ownDevices, available } = this.read(company, account);
     if (!present && ownDevices >= own && !available) throw this.unavailable();
   }
