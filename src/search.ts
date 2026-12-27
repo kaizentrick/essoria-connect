@@ -103,17 +103,26 @@ const stale = () =>
   );
 function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   if (!ids.length) return [];
-  const before = a.before ?? Number.MAX_SAFE_INTEGER;
+  // Keep full-text searches driven by matching rowids, even for one account.
+  const multi = !a.query && ids.length > 1;
+  const account = a.query
+    ? "IN(SELECT value FROM json_each(?))"
+    : multi
+      ? "=src.value"
+      : "=?";
   const args: (string | number)[] = [
-    JSON.stringify(ids),
-    Math.ceil(before / 1000),
+    a.query || multi ? JSON.stringify(ids) : ids[0]!,
   ];
-  let sql =
-    "SELECT m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type FROM messages m WHERE m.account IN(SELECT value FROM json_each(?)) AND m.ts<? AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')";
+  const fields =
+    "m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type";
+  let sql = `SELECT ${multi ? "m.rowid" : fields} FROM messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
   if (pos) {
+    // Let SQLite seek to the tighter cursor bound before the original cutoff.
     sql += " AND (m.ts,m.rowid)<(?,?)";
     args.push(pos.at / 1000, pos.row);
   }
+  sql += " AND m.ts<?";
+  args.push(Math.ceil((a.before ?? Number.MAX_SAFE_INTEGER) / 1000));
   if (a.chat) {
     sql += " AND m.chat=?";
     args.push(store.canonical(ids[0]!, a.chat));
@@ -140,8 +149,18 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
       args.push(fold(a.query));
     }
   }
-  sql += " ORDER BY m.ts DESC,m.rowid DESC LIMIT ?";
+  const order = " ORDER BY m.ts DESC,m.rowid DESC";
+  const page = order + " LIMIT ?";
+  sql += page;
   args.push(a.limit + 1);
+  if (multi) {
+    // Merge one page of rowids per authorized account before loading message text.
+    sql = `SELECT ${fields} FROM messages m WHERE m.rowid IN (
+      SELECT m.rowid FROM json_each(?) src CROSS JOIN messages m
+      WHERE m.rowid IN (${sql})${page}
+    )${order}`;
+    args.push(a.limit + 1);
+  }
   return store.db.prepare(sql).all(...args) as QRow[];
 }
 
