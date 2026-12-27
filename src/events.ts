@@ -111,6 +111,7 @@ export class AgentEvents {
   private verifying = new Set<string>();
   private nextSweep = 0;
   private readonly activeSubscriptions;
+  private readonly liveGrant;
   private readonly currentAccount;
   private readonly queueDelivery;
   private readonly markAccepted;
@@ -167,6 +168,9 @@ export class AgentEvents {
     }
     this.activeSubscriptions = store.db.prepare(
       "SELECT * FROM agent_subscriptions WHERE account=? AND expires>?",
+    );
+    this.liveGrant = store.db.prepare(
+      "SELECT 1 FROM slots WHERE kind='access-key' AND account='' AND id=? AND (expires<=0 OR expires>?)",
     );
     this.currentAccount = store.db.prepare(
       "SELECT 1 FROM accounts WHERE id=? AND epoch=?",
@@ -348,23 +352,34 @@ export class AgentEvents {
     return { count, lastAccepted };
   }
   enqueue(account: string, m: StoredMessage, newChat: boolean) {
-    for (const row of this.activeSubscriptions.all(
+    // One synchronous message transaction fixes the account and grant epochs,
+    // but the grant can still expire between two matching subscriptions.
+    const subscriptions = this.activeSubscriptions.all(
       account,
       Date.now(),
-    ) as Sub[]) {
+    ) as Sub[];
+    const verified =
+      subscriptions.length > 1 && this.store.db.isTransaction
+        ? new Set<string>()
+        : undefined;
+    for (const row of subscriptions) {
       const c = this.store.get<Config>("agent-callback", account, row.id);
       if (!c || (c.newChat && !newChat)) continue;
       const wanted =
         c.contact &&
         this.store.canonical(account, c.contact + "@s.whatsapp.net");
       if (
-        (c.contact &&
-          ![m.participant ?? m.chatId, m.participantAlt ?? m.remoteJidAlt].some(
-            (v) => v && this.store.canonical(account, v) === wanted,
-          )) ||
-        !this.allowed(row.owner, account)
-      ) {
+        c.contact &&
+        ![m.participant ?? m.chatId, m.participantAlt ?? m.remoteJidAlt].some(
+          (v) => v && this.store.canonical(account, v) === wanted,
+        )
+      )
         continue;
+      if (verified?.has(row.owner)) {
+        if (!this.liveGrant.get(row.owner, Date.now())) continue;
+      } else {
+        if (!this.allowed(row.owner, account)) continue;
+        verified?.add(row.owner);
       }
       this.queueDelivery.run(
         randomUUID(),
