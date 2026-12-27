@@ -71,6 +71,41 @@ test("account keys filter discovery and enforce read/send/manage boundaries on d
   assert.equal(f.access.identify(issued.token), null);
   assert.equal(f.access.resolve(p), null);
 });
+test("owner account discovery checks the whole ordered scope on every page", async (t) => {
+  const f = fixture(t);
+  const [a, b, c, d] = ["A", "B", "C", "D"].map(
+    (name) => f.store.createAccount(name).id,
+  );
+  const owner = f.access.owner();
+  const search = (cursor, principal = owner) =>
+    f.tools.execute("essoria_search", { limit: 2, cursor }, principal);
+  const first = textResult(await search());
+  assert.deepEqual(
+    first.items.map((x) => x.account),
+    [a, b],
+  );
+  assert.ok(first.nextCursor);
+  const grant = f.access.identify(f.access.issue(a, ["read"]).token);
+  assert.ok((await search(first.nextCursor, grant)).isError);
+  assert.deepEqual(
+    textResult(await search(undefined, grant)).items.map((x) => x.account),
+    [a],
+  );
+
+  f.store.updateAccount(c, { label: "Current label", state: "open" });
+  const next = textResult(await search(first.nextCursor));
+  assert.deepEqual(
+    next.items.map((x) => x.account),
+    [c, d],
+  );
+  assert.equal(next.items[0].name, "Current label");
+  assert.equal(next.items[0].send, true);
+  assert.equal(next.nextCursor, undefined);
+
+  // Only the order beyond the first page changes.
+  f.store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run("E", c);
+  assert.ok((await search(first.nextCursor)).isError);
+});
 test("search loads only the exact authorized QR source, never a matching name", async (t) => {
   const f = fixture(t),
     a = f.store.createAccount("A").id,

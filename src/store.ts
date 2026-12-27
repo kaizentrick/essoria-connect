@@ -241,6 +241,21 @@ export class Store {
       lastError: r.last_error as string | null,
     };
   }
+  accountPage(limit: number, offset: number) {
+    // Keep the ordered cursor scope and page in one SQLite read snapshot.
+    const scope = this.db.prepare(
+      "SELECT json_group_array(id) ids FROM (SELECT id FROM accounts ORDER BY name)",
+    );
+    for (const row of scope.iterate()) {
+      const rows = this.db
+        .prepare("SELECT * FROM accounts ORDER BY name LIMIT ? OFFSET ?")
+        .all(limit, offset);
+      return {
+        scope: hash(row.ids as string),
+        accounts: rows.map((r) => this.accountFromRow(r)),
+      };
+    }
+  }
   accounts(ids?: string[]): Account[] {
     const rows = ids
       ? this.db
