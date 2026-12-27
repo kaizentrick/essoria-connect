@@ -805,25 +805,41 @@ export class MetaInbox {
   ) {
     for (const route of routes) this.requireRoute(customer, route);
     if (!routes.length) return [];
+    // Give SQLite exact index prefixes and the tighter cursor bound before the original cutoff.
+    const single = routes.length === 1;
+    // For very wide scopes, merging one page per route can cost more than the full scan.
+    const merge = !single && routes.length <= 64;
+    const route = single
+      ? "=?"
+      : merge
+        ? "=src.value"
+        : "IN (SELECT value FROM json_each(?))";
+    const page = `customer=? AND route ${route}
+      AND stamp>? AND (stamp,rowid)<(?,?) AND stamp<? ${thread ? "AND thread=?" : ""}
+      AND (?=-1 OR outgoing=?) AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
+      ORDER BY stamp DESC,rowid DESC LIMIT ?`;
+    const scope = single ? routes[0]! : JSON.stringify(routes);
     const rows = this.store.db
       .prepare(
-        `SELECT rowid AS rid,* FROM meta_messages WHERE customer=? AND route IN (SELECT value FROM json_each(?))
-      AND stamp>? AND stamp<? AND (?='' OR thread=?) AND (?=-1 OR outgoing=?) AND (?=1 OR id NOT IN (SELECT id FROM meta_imports))
-      AND (stamp,rowid)<(?,?) ORDER BY stamp DESC,rowid DESC LIMIT ?`,
+        merge
+          ? `SELECT m.rowid AS rid,m.* FROM (SELECT DISTINCT value FROM json_each(?)) src
+             CROSS JOIN meta_messages m
+             WHERE m.rowid IN (SELECT rowid FROM meta_messages WHERE ${page})
+             ORDER BY m.stamp DESC,m.rowid DESC LIMIT ?`
+          : `SELECT rowid AS rid,* FROM meta_messages WHERE ${page}`,
       )
       .all(
-        customer,
-        JSON.stringify(routes),
+        ...(merge ? [scope, customer] : [customer, scope]),
         Date.now() - expiry,
+        position?.at ?? before,
+        position?.row ?? 0,
         before,
-        thread ?? "",
-        thread ?? "",
+        ...(thread ? [thread] : []),
         fromMe === undefined ? -1 : +fromMe,
         +(fromMe ?? false),
         +history,
-        position?.at ?? before,
-        position?.row ?? 0,
         limit,
+        ...(merge ? [limit] : []),
       );
     return rows.map((row) => ({
       rid: Number(row.rid),
