@@ -1046,6 +1046,36 @@ test("QR media streaming hides source failures, respects revocation and counts r
   );
 });
 
+test("large media uploads reject skipped characters, aliases and early padding", async () => {
+  const { parseUpload, MediaLimitError } = await import("../dist/media.js");
+  const prefix = "YWJj".repeat(1024);
+  const parse = (tail, limit = 4096) =>
+    parseUpload(
+      { kind: "document", mimeType: "text/plain", base64: prefix + tail },
+      limit,
+    );
+  for (const tail of ["+///", "/w==", "//8="])
+    assert.deepEqual(parse(tail).bytes, Buffer.from(prefix + tail, "base64"));
+  for (const tail of [
+    "-///",
+    "+___",
+    "\u0141AAA",
+    "A\xffAA",
+    "A\nAA",
+    "AA!A",
+    "AAAAAA=\n",
+    "AAAA\t===",
+    "A===",
+    "AA==AAAA",
+    "=AAA",
+    "AA A",
+  ])
+    assert.throws(() => parse(tail), /base64 is invalid/);
+  assert.throws(() => parse("AB=="), /canonical/);
+  assert.throws(() => parse("AAH="), /canonical/);
+  assert.throws(() => parse("AAA=", 3073), MediaLimitError);
+});
+
 test("QR media deduplicates old and new payload fingerprints, rejects changed bytes and noncanonical padding", async (t) => {
   const { hash } = await import("../dist/store.js");
   const { parseUpload, MediaLimitError } = await import("../dist/media.js");

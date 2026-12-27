@@ -75,10 +75,17 @@ export function parseUpload(m: Upload, limit: number) {
   if (
     !m.base64 ||
     m.base64.length % 4 !== 0 ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(m.base64)
+    // Reject a malformed prefix before allocating a large file.
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(m.base64.slice(0, 1024)) ||
+    // Node also accepts URL-safe symbols and truncates UTF-16 to low bytes.
+    /[-_\u0100-\uffff]/.test(m.base64)
   )
     throw new Error("Media base64 is invalid.");
   const bytes = Buffer.from(m.base64, "base64");
+  // Any character skipped by the decoder or early padding shortens the result.
+  const padding = m.base64.endsWith("==") ? 2 : m.base64.endsWith("=") ? 1 : 0;
+  if (bytes.length !== (m.base64.length / 4) * 3 - padding)
+    throw new Error("Media base64 is invalid.");
   if (bytes.length > limit) throw new MediaLimitError(limit, bytes.length);
   // Alphabet, length and placement of padding were validated above. Only
   // the last quartet can contain noncanonical padding bits.
