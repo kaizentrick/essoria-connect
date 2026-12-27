@@ -554,6 +554,37 @@ test("QR, official read, reply and customer boundaries are independent at consen
   assert.equal((await me(f, b)).agents.length, 0);
 });
 
+test("a single-channel grant rereads the installation and current generation without opening other assets", async (t) => {
+  const f = await fixture(t);
+  const page = await f.connect();
+  const phone = await f.connect("existing");
+  const { store, portal } = f.service;
+  portal.meta.sync.stop();
+  const { id } = (await me(f)).user;
+  const route = page.channels[0].key;
+  const channel = portal.meta.inbox.channelId(id, page.key, route);
+  const flow = await authorize(f);
+  const issued = await flow.token({ ids: [channel] });
+  const client = agent(f, issued.access_token);
+  const list = async () => (await client.read("meta_channel_list")).channels;
+  assert.deepEqual(
+    (await list()).map((c) => c.id),
+    [channel],
+  );
+  const reads = t.mock.method(store, "get");
+  store.put("meta-profile", route, "current", { name: "Updated" });
+  assert.equal((await list())[0].name, "Updated");
+  assert.ok(
+    !reads.mock.calls.some(
+      ({ arguments: [kind, , key] }) =>
+        kind === "meta-channel" && key === phone.key,
+    ),
+  );
+  const binding = store.get("meta-route", "", route);
+  store.put("meta-route", "", route, { ...binding, generation: randomUUID() });
+  denied(await client.call("meta_channel_list"));
+});
+
 test("mixed OAuth grant survives last QR removal, loses reply on downscope, and cannot follow a re-linked channel", async (t) => {
   const f = await fixture(t);
   const { page, phone } = await install(f);
