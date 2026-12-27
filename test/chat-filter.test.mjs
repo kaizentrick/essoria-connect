@@ -70,6 +70,14 @@ test("chat matching preserves accents, whitespace, and per-field phone searches"
   assert.equal(matchName("", null, undefined), true);
 });
 
+test("Unicode terms match across whitespace without joining separate words", () => {
+  const name = "  Café\u2003\t\n  ÆØ ß\u00a0ΟΣ  ";
+  assert.ok(matchName("ος cafe æø ß", name));
+  assert.equal(matchName("cafeæ", name), false);
+  assert.equal(matchName("ae", name), false);
+  assert.ok(matchName("cafe", "Caf\u1ab0é"));
+});
+
 test("filtered pages merge distinct sources by time, account and chat without scanning older matches", (t) => {
   const { store } = fixture(t);
   const [a, b] = ["A", "B"].map((name) => store.createAccount(name).id).sort();
