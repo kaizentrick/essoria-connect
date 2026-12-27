@@ -166,6 +166,7 @@ export async function deliverWake(
 
 export class Wake {
   private readonly addNumbers;
+  private readonly validNumber;
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
   constructor(
@@ -184,6 +185,9 @@ export class Wake {
       CREATE TEMP TRIGGER IF NOT EXISTS wake_grant_updated AFTER UPDATE ON main.slots WHEN OLD.kind='access-key' OR NEW.kind='access-key'
         BEGIN DELETE FROM wake_numbers WHERE id IN (OLD.id,NEW.id); END;
     `);
+    this.validNumber = store.db.prepare(
+      "SELECT 1 FROM accounts WHERE id=? AND epoch=?",
+    );
     this.addNumbers = store.db.prepare(
       "INSERT OR IGNORE INTO wake_numbers SELECT ?,json_extract(value,'$.id') FROM json_each(?)",
     );
@@ -198,11 +202,7 @@ export class Wake {
     if (remember) this.addNumbers.run(connection, JSON.stringify(selected));
     return (
       selected.some((n: any) => n.id === account) &&
-      selected.every((n: any) =>
-        this.store.db
-          .prepare("SELECT 1 FROM accounts WHERE id=? AND epoch=?")
-          .get(n.id, n.epoch),
-      )
+      selected.every((n: any) => this.validNumber.get(n.id, n.epoch))
     );
   }
   configure(id: string, input: SettingsInput | null) {
@@ -259,10 +259,13 @@ export class Wake {
         WHERE s.kind='wake' AND (n.account IS NULL OR n.account=?)`,
       )
       .all(account)) {
-      const id = String(row.id);
-      if (!this.allowed(id, account, row.account === null)) continue;
-      const s = this.store.get<Settings>("wake", "", id)!;
-      if (s.mode === "new" && !newChat) continue;
+      const id = String(row.id),
+        cold = row.account === null;
+      // Learn the grant's numbers once, even when this message won't match.
+      if (cold && !this.allowed(id, account, true)) continue;
+      const s = this.store.get<Settings>("wake", "", id);
+      if (!s || (s.mode === "new" && !newChat)) continue;
+      if (!cold && !this.allowed(id, account)) continue;
       const sender = this.store.canonical(account, m.participant ?? m.chatId);
       if (
         s.mode === "contacts" &&
