@@ -417,13 +417,20 @@ function renderDirectory() {
         return;
       }
       if (byId("number-dialog").open) return;
+      const changed = JSON.stringify(me) !== JSON.stringify(latest);
       me = latest;
-      renderDirectory();
+      if (changed) {
+        renderDirectory();
+        if (latest.numbers.length > 1) {
+          byId("find-instance").value = search.value;
+          byId("filter-instance").value = state.value;
+          byId("find-instance").dispatchEvent(new Event("input"));
+        }
+      }
       if (latest.numbers.length > 1) {
-        byId("find-instance").value = search.value;
-        byId("filter-instance").value = state.value;
-        byId("find-instance").dispatchEvent(new Event("input"));
-        byId("refresh-instances").focus({ preventScroll: true });
+        const refresh = byId("refresh-instances");
+        refresh.disabled = false;
+        refresh.focus({ preventScroll: true });
       }
       notice("Estados actualizados.");
     } catch (e) {
