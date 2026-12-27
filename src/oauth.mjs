@@ -108,6 +108,20 @@ class Store {
     this.db.exec(
       "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,data TEXT,expires INTEGER,PRIMARY KEY(kind,id))",
     );
+    try {
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS records_expiry ON records(expires) WHERE expires>0",
+      );
+      this.bulkExpiry = this.db.prepare(
+        "SELECT 1 FROM records WHERE expires>0 AND expires<? LIMIT 1 OFFSET 9999",
+      );
+    } catch (error) {
+      if (error?.code !== "ERR_SQLITE_ERROR" || error.errcode !== 13)
+        throw error;
+      console.warn(
+        "Essoria: insufficient space for OAuth expiry index, retrying on next open",
+      );
+    }
   }
   get(kind, id) {
     const r = this.db
@@ -152,9 +166,12 @@ class Store {
     }
   }
   clean() {
+    // Large backlogs are cheaper in table order than scattered expiry order.
+    const cutoff = now();
+    const scan = this.bulkExpiry?.get(cutoff) ? "NOT INDEXED" : "";
     this.db
-      .prepare("DELETE FROM records WHERE expires>0 AND expires<?")
-      .run(now());
+      .prepare(`DELETE FROM records ${scan} WHERE expires>0 AND expires<?`)
+      .run(cutoff);
   }
 }
 
