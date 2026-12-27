@@ -281,9 +281,10 @@ export class Outbox {
     while (!this.stopped) {
       const job = db
         .prepare(
-          `SELECT m.id,m.attempts,m.template,s.account FROM mail_outbox m
-        LEFT JOIN slots s ON m.id=s.id AND s.kind='auth-mail'
-        WHERE m.state='queued' AND m.due<=? ORDER BY m.created LIMIT 1`,
+          `SELECT m.*,s.account FROM (
+            SELECT id,attempts,template FROM mail_outbox
+            WHERE state='queued' AND due<=? ORDER BY created LIMIT 1
+          ) m LEFT JOIN slots s ON m.id=s.id AND s.kind='auth-mail'`,
         )
         .get(Date.now());
       if (!job) return;
