@@ -70,4 +70,17 @@ test("prefix search handles late history, equal timestamps and private matches",
 
   for (let i = 0; i < 300; i++) add(b, "private" + i, 600);
   assert.deepEqual(ids(await read()), ids(tied));
+
+  // A full sample of newer hits must not hide older matches or late imports.
+  for (let i = 0; i < 300; i++) add(a, "newer" + i, 101);
+  add(a, "late", 100);
+  assert.deepEqual(ids(await read({ before: 100000 })), []);
+  const page = await read({ before: 100001 });
+  assert.deepEqual(ids(page), ["late", "history299"]);
+  assert.ok(page.nextCursor);
+  add(a, "after-page", 100);
+  add(a, "older", 99);
+  const next = await read({ before: 100001, cursor: page.nextCursor });
+  assert.deepEqual(ids(next), ["history298", "history297"]);
+  assert.deepEqual(ids(await read({ before: 100000 })), ["older"]);
 });

@@ -262,10 +262,21 @@ export function createUserDirectory(states, unauthorized) {
     rows = byId("user-rows"),
     size = 20;
   let users = [],
+    displayed = [],
     page = 0,
     request = null,
     updated = "";
   function showRows(items, previouslyOpen) {
+    if (
+      items.length === displayed.length &&
+      items.every(
+        (u, i) =>
+          u === displayed[i] &&
+          rows.children[i].open === previouslyOpen.has(u.email),
+      )
+    )
+      return;
+    displayed = items;
     rows.replaceChildren(
       ...items.map((u) => {
         const row = userRow(u, states);
@@ -305,6 +316,7 @@ export function createUserDirectory(states, unauthorized) {
     request?.abort();
     request = null;
     users = [];
+    displayed = [];
     rows.replaceChildren();
     byId("qr-availability").hidden = true;
     byId("qr-free").textContent = byId("qr-detail").textContent = "";

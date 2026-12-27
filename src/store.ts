@@ -9,20 +9,16 @@ import {
 } from "node:crypto";
 
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-export const fold = (v: string) =>
-  v
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
+const foldLetters = (v: string) =>
+  v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const fold = (v: string) => foldLetters(v).replace(/\s+/g, " ").trim();
 export function matchName(
   query: string,
   ...values: (string | null | undefined)[]
 ) {
-  // Terms never contain whitespace, so ASCII needs only case folding.
+  // No term contains whitespace, so the searched text needs no space cleanup.
   const raw = values.join(" "),
-    haystack = /\P{ASCII}/u.test(raw) ? fold(raw) : raw.toLowerCase();
+    haystack = /\P{ASCII}/u.test(raw) ? foldLetters(raw) : raw.toLowerCase();
   if (
     /\s/.test(query)
       ? query.split(/\s+/).every((term) => haystack.includes(term))
@@ -158,7 +154,7 @@ export class Store {
         "CREATE INDEX IF NOT EXISTS contact_directory ON contacts(account,name,jid)",
       );
       this.largeDirectory = this.db.prepare(
-        "SELECT 1 FROM contacts WHERE account=? LIMIT 1 OFFSET 2048",
+        "SELECT 1 FROM contacts WHERE account=? LIMIT 1 OFFSET ?",
       );
     } catch (error) {
       const sqlite = error as { code?: string; errcode?: number };
@@ -520,12 +516,12 @@ export class Store {
         .join(" UNION ALL ");
       if (!q) return page(`(${source})`, ...ids);
       // A full page in the ordered prefix cannot be displaced by later rows.
-      if (
-        offset + limit <= 128 &&
-        ids.some((id) => this.largeDirectory?.get(id))
-      ) {
+      // Keep each probe below 1/16 of a directory so misses stay bounded.
+      for (const size of [128, 1024]) {
+        if (offset + limit > size) continue;
+        if (!ids.some((id) => this.largeDirectory?.get(id, size * 16))) break;
         const rows = page(
-          `(${source} ORDER BY name,account,jid LIMIT 128)`,
+          `(${source} ORDER BY name,account,jid LIMIT ${size})`,
           ...ids,
         );
         if (rows.length === limit) return rows;
@@ -644,8 +640,9 @@ export class Store {
            (SELECT name FROM contacts WHERE account=c.account AND jid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND lid=c.jid AND name<>'' LIMIT 1),
            (SELECT name FROM contacts WHERE account=c.account AND phone=c.jid AND name<>'' LIMIT 1),
-           (SELECT x.name FROM aliases a JOIN contacts x ON x.account=a.account AND x.jid=a.alias
-           WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' LIMIT 1)) display
+           -- Start with this chat's aliases, never the account-wide directory.
+           (SELECT x.name FROM aliases a CROSS JOIN contacts x ON x.account=a.account AND x.jid=a.alias
+           WHERE a.account=c.account AND a.canonical=c.jid AND x.name<>'' ORDER BY a.rowid LIMIT 1)) display
         FROM chats c WHERE ${
           browse
             ? `c.rowid IN (

@@ -70,6 +70,14 @@ test("chat matching preserves accents, whitespace, and per-field phone searches"
   assert.equal(matchName("", null, undefined), true);
 });
 
+test("Unicode terms match across whitespace without joining separate words", () => {
+  const name = "  Café\u2003\t\n  ÆØ ß\u00a0ΟΣ  ";
+  assert.ok(matchName("ος cafe æø ß", name));
+  assert.equal(matchName("cafeæ", name), false);
+  assert.equal(matchName("ae", name), false);
+  assert.ok(matchName("cafe", "Caf\u1ab0é"));
+});
+
 test("filtered pages merge distinct sources by time, account and chat without scanning older matches", (t) => {
   const { store } = fixture(t);
   const [a, b] = ["A", "B"].map((name) => store.createAccount(name).id).sort();
@@ -94,4 +102,28 @@ test("filtered pages merge distinct sources by time, account and chat without sc
     [b, "2@lid"],
     [b, "3@lid"],
   ]);
+});
+
+test("chat display and search use the first named alias in the account", (t) => {
+  const { store } = fixture(t);
+  const a = store.createAccount("A").id,
+    hidden = store.createAccount("B").id;
+  store.saveChat(a, "1@lid", "", 1, 0);
+  for (const [account, phone, name] of [
+    [hidden, "100", "Hidden"],
+    [a, "100", ""],
+    [a, "400", "Zab"],
+    [a, "200", "Abc"],
+  ]) {
+    store.saveContact(account, phone + "@s.whatsapp.net", name);
+    store.alias(account, phone, "1@lid");
+  }
+  const names = (q) => store.searchChats([a], 1, 0, q).map((r) => r.name);
+  for (const analyze of [false, true]) {
+    if (analyze) store.db.exec("ANALYZE");
+    assert.deepEqual(names(""), ["Zab"]);
+    assert.deepEqual(names("zab"), ["Zab"]);
+    assert.deepEqual(names("abc"), []);
+    assert.deepEqual(names("hidden"), []);
+  }
 });

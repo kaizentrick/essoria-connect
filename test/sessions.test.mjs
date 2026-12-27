@@ -229,6 +229,64 @@ test("same requestId sends once even concurrently; changed payload and unknown o
   );
   assert.equal(socket.sends.length, 2);
 });
+test("overlapping group pages share a read only within one socket and retry after failure", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    other = await connected(f, "B", "15550000002"),
+    jid = "120000000000@g.us";
+  let calls = 0;
+  socket.socket.group = async () => {
+    calls++;
+    throw new Error("dropped");
+  };
+  const page = (offset) =>
+    f.tools.execute(
+      "whatsapp_group_get",
+      { account: account.id, groupId: jid, offset, limit: 1 },
+      f.access.owner(),
+    );
+  const failed = await Promise.all([page(0), page(1)]);
+  assert(failed.every((r) => r.isError));
+  assert.equal(calls, 1);
+  socket.socket.group = async () => {
+    calls++;
+    return { id: jid, participants: [{ id: "a@lid" }, { id: "b@lid" }] };
+  };
+  const [a, b, c] = await Promise.all([
+    page(0),
+    page(1),
+    f.sessions.group(other.account.id, jid),
+  ]);
+  assert.equal(calls, 2);
+  assert.equal(JSON.parse(a.content[0].text).participants[0].id, "a@lid");
+  assert.equal(JSON.parse(b.content[0].text).participants[0].id, "b@lid");
+  assert.equal(c.participants[0].id, "opaque@lid");
+});
+test("group events invalidate pending reads without letting a stale response replace the cache", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    id = "120000000000@g.us",
+    old = Promise.withResolvers();
+  let lists = 0;
+  socket.socket.group = () => old.promise;
+  socket.socket.groups = async () => ({
+    [id]: { id, subject: String(++lists) },
+  });
+  const stale = f.sessions.group(account.id, id),
+    list = () => f.sessions.groups(account.id);
+  const [first, second] = await Promise.all([list(), list()]);
+  assert.equal(lists, 1);
+  assert.notEqual(first[0], second[0]);
+  assert.equal((await list())[0].name, "2");
+  await socket.emit({ "group-participants.update": { id } });
+  socket.socket.group = async () => ({ id, subject: "new" });
+  const current = f.sessions.group(account.id, id);
+  old.resolve({ id, subject: "old" });
+  await Promise.all([stale, current]);
+  assert.equal(f.store.get("group", account.id, id).subject, "new");
+  await socket.emit({ "groups.update": [{ id, subject: "changed" }] });
+  assert.equal(f.store.get("group", account.id, id), undefined);
+});
 test("self sends, group identifiers, bounded media and status enums use the same persistent account", async (t) => {
   const f = fixture(t, { maxMediaBytes: 20 }),
     { account, socket } = await connected(f);
@@ -1044,6 +1102,36 @@ test("QR media streaming hides source failures, respects revocation and counts r
       .length,
     1,
   );
+});
+
+test("large media uploads reject skipped characters, aliases and early padding", async () => {
+  const { parseUpload, MediaLimitError } = await import("../dist/media.js");
+  const prefix = "YWJj".repeat(1024);
+  const parse = (tail, limit = 4096) =>
+    parseUpload(
+      { kind: "document", mimeType: "text/plain", base64: prefix + tail },
+      limit,
+    );
+  for (const tail of ["+///", "/w==", "//8="])
+    assert.deepEqual(parse(tail).bytes, Buffer.from(prefix + tail, "base64"));
+  for (const tail of [
+    "-///",
+    "+___",
+    "\u0141AAA",
+    "A\xffAA",
+    "A\nAA",
+    "AA!A",
+    "AAAAAA=\n",
+    "AAAA\t===",
+    "A===",
+    "AA==AAAA",
+    "=AAA",
+    "AA A",
+  ])
+    assert.throws(() => parse(tail), /base64 is invalid/);
+  assert.throws(() => parse("AB=="), /canonical/);
+  assert.throws(() => parse("AAH="), /canonical/);
+  assert.throws(() => parse("AAA=", 3073), MediaLimitError);
 });
 
 test("QR media deduplicates old and new payload fingerprints, rejects changed bytes and noncanonical padding", async (t) => {
