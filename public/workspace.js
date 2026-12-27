@@ -104,8 +104,7 @@ const displayNumber = (account) => {
   )?.[1];
   return digits ? "+" + digits : "";
 };
-const numberName = (n) => {
-  const i = me.numbers.indexOf(n);
+const numberName = (n, i = me.numbers.indexOf(n)) => {
   return (
     n.label ||
     displayNumber(n) ||
@@ -1162,25 +1161,28 @@ function openLinkedAgentGuide() {
 }
 function renderAgents() {
   const list = byId("agent-list");
+  const links = [];
   list.innerHTML = me.agents
     .map((a) => {
-      const numbers = me.numbers.filter((n) => a.numberIds.includes(n.id));
+      const ids = new Set(a.numberIds);
       const channels = a.channels ?? [];
       const labels = {
         messenger: "Messenger",
         instagram: "Instagram",
         whatsapp: "WhatsApp Business",
       };
-      const grants = [
-        ...channels.map(
-          (c) =>
-            `<li><a href="/app/mensajes${c.route ? "?canal=" + encodeURIComponent(c.route) : ""}">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}${c.kind !== "whatsapp" && a.permissions.includes("meta:history") ? " · Con historial" : ""}</span></li>`,
-        ),
-        ...numbers.map(
-          (n) =>
-            `<li><a href="${instanceUrl(n)}">WhatsApp QR · ${escape(numberName(n))}</a><span>${a.permissions.includes("send") ? "Leer y enviar" : "Solo lectura"}</span></li>`,
-        ),
-      ];
+      const grants = channels.map(
+        (c) =>
+          `<li><a href="/app/mensajes${c.route ? "?canal=" + encodeURIComponent(c.route) : ""}">${labels[c.kind]} · ${escape(c.name)}</a><span>${a.permissions.includes("meta:reply") ? "Leer y responder" : "Solo lectura"}${c.kind !== "whatsapp" && a.permissions.includes("meta:history") ? " · Con historial" : ""}</span></li>`,
+      );
+      me.numbers.forEach((n, i) => {
+        if (!ids.has(n.id)) return;
+        links[i] ??=
+          `<a href="${instanceUrl(n)}">WhatsApp QR · ${escape(numberName(n, i))}</a>`;
+        grants.push(
+          `<li>${links[i]}<span>${a.permissions.includes("send") ? "Leer y enviar" : "Solo lectura"}</span></li>`,
+        );
+      });
       const duration = a.expiresAt
         ? "Hasta el " +
           escape(
@@ -1201,7 +1203,7 @@ function renderAgents() {
         <div class="granted-channels"><dt>Conexiones y permisos</dt><dd>${grants.length ? `<ul>${grants.join("")}</ul>` : "Sin conexiones disponibles"}</dd></div>
         <div><dt>Vigencia</dt><dd>${duration}</dd></div>
       </dl>
-      ${a.provider === "openai" && numbers.length ? dotAlerts(a) : ""}
+      ${a.provider === "openai" && grants.length > channels.length ? dotAlerts(a) : ""}
     </article>`;
     })
     .join("");
