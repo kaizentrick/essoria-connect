@@ -7,6 +7,7 @@ import type { MetaConfig } from "./meta-graph.js";
 import { AgentEvents } from "./events.js";
 import { Wake, wakeSettings } from "./wake.js";
 import { createHmac, randomUUID } from "node:crypto";
+import type { StatementSync } from "node:sqlite";
 import { Accounts, checkPassword } from "./accounts.js";
 import { opaque, type IdentityOptions } from "./identity.js";
 import express, { type Request, type Response } from "express";
@@ -1137,15 +1138,22 @@ export class Portal {
     if (!this.entitled(u)) return 0;
     return this.isPaid(u) ? u.billing_quantity : plan.trialNumbers;
   }
+  private seatIds?: StatementSync;
   private authorizedFor(u: any, ids: string[]): boolean {
     const cap = this.numberLimit(u);
     if (cap === null) return true;
     if (!cap) return false;
-    const permitted = new Set(
-      this.numbers(u)
-        .slice(0, cap)
-        .map((a) => a.id),
-    );
+    // Keep numbers() order and defer missing or ambiguous rows to Store.account.
+    this.seatIds ??= this.store.db.prepare(`
+      SELECT n.account,CASE WHEN x.name IS NULL THEN a.id END AS id
+      FROM company_numbers n
+      LEFT JOIN accounts a ON a.id=n.account
+      LEFT JOIN accounts x ON x.name=n.account
+      WHERE n.customer=? ORDER BY n.rowid`);
+    const seats = u.account ? [this.store.account(u.account).id] : [];
+    for (const row of this.seatIds.all(u.id))
+      seats.push(String(row.id ?? this.store.account(String(row.account)).id));
+    const permitted = new Set(seats.slice(0, cap));
     return ids.every((id) => permitted.has(id));
   }
   requestLimit(u: any): number | null {
