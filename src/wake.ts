@@ -165,6 +165,7 @@ export async function deliverWake(
 }
 
 export class Wake {
+  private readonly addNumbers;
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
   constructor(
@@ -172,16 +173,29 @@ export class Wake {
     private send = deliverWake,
     private failure?: Failure,
   ) {
-    store.db.exec(
-      "CREATE TABLE IF NOT EXISTS wake_queue(id TEXT PRIMARY KEY,connection TEXT,account TEXT REFERENCES accounts(id) ON DELETE CASCADE,chat TEXT,message TEXT,attempt INTEGER,due INTEGER); CREATE INDEX IF NOT EXISTS wake_due ON wake_queue(due)",
+    store.db.exec(`
+      CREATE TABLE IF NOT EXISTS wake_queue(id TEXT PRIMARY KEY,connection TEXT,account TEXT REFERENCES accounts(id) ON DELETE CASCADE,chat TEXT,message TEXT,attempt INTEGER,due INTEGER);
+      CREATE INDEX IF NOT EXISTS wake_due ON wake_queue(due);
+      CREATE TEMP TABLE IF NOT EXISTS wake_numbers(id TEXT,account TEXT,PRIMARY KEY(id,account)) WITHOUT ROWID;
+      CREATE TEMP TRIGGER IF NOT EXISTS wake_grant_written AFTER INSERT ON main.slots WHEN NEW.kind='access-key'
+        BEGIN DELETE FROM wake_numbers WHERE id=NEW.id; END;
+      CREATE TEMP TRIGGER IF NOT EXISTS wake_grant_removed AFTER DELETE ON main.slots WHEN OLD.kind IN ('wake','access-key')
+        BEGIN DELETE FROM wake_numbers WHERE id=OLD.id; END;
+      CREATE TEMP TRIGGER IF NOT EXISTS wake_grant_updated AFTER UPDATE ON main.slots WHEN OLD.kind='access-key' OR NEW.kind='access-key'
+        BEGIN DELETE FROM wake_numbers WHERE id IN (OLD.id,NEW.id); END;
+    `);
+    this.addNumbers = store.db.prepare(
+      "INSERT OR IGNORE INTO wake_numbers SELECT ?,json_extract(value,'$.id') FROM json_each(?)",
     );
   }
-  private allowed(connection: string, account: string) {
+  private allowed(connection: string, account: string, remember = false) {
     const grant = this.store.get<any>("access-key", "", connection);
     if (!grant || !grant.permissions.includes("read")) return false;
     const selected = grant.numbers ?? [
       { id: grant.accountId, epoch: grant.epoch },
     ];
+    // Only narrow candidates. Every enqueue and delivery still checks the current grant.
+    if (remember) this.addNumbers.run(connection, JSON.stringify(selected));
     return (
       selected.some((n: any) => n.id === account) &&
       selected.every((n: any) =>
@@ -240,10 +254,13 @@ export class Wake {
   enqueue(account: string, m: StoredMessage, newChat: boolean) {
     const chat = this.store.canonical(account, m.chatId);
     for (const row of this.store.db
-      .prepare("SELECT id FROM slots WHERE kind='wake'")
-      .all()) {
+      .prepare(
+        `SELECT s.id,n.account FROM slots s LEFT JOIN wake_numbers n ON n.id=s.id
+        WHERE s.kind='wake' AND (n.account IS NULL OR n.account=?)`,
+      )
+      .all(account)) {
       const id = String(row.id);
-      if (!this.allowed(id, account)) continue;
+      if (!this.allowed(id, account, row.account === null)) continue;
       const s = this.store.get<Settings>("wake", "", id)!;
       if (s.mode === "new" && !newChat) continue;
       const sender = this.store.canonical(account, m.participant ?? m.chatId);
