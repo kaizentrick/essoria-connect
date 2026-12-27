@@ -177,6 +177,31 @@ test("web QR requires a current company session, active seat and authentic refer
   assert.equal(f.socket.sends.length + f.second.sends.length, 0);
 });
 
+test("unlimited QR access checks the exact number again after a transfer", async (t) => {
+  const { store, portal, extra, list, get, post, reply, second, other } =
+    await inbox(t);
+  const seats = t.mock.method(portal, "numberIds");
+  const { thread } = (await list({ route: extra })).items[0];
+  second.socket.typing = async () => {
+    store.db
+      .prepare("UPDATE company_numbers SET customer='second' WHERE account=?")
+      .run(extra);
+    return async () => {};
+  };
+  assert.equal((await post({ ...reply(), route: extra, thread })).status, 404);
+  assert.equal(second.sends.length, 0);
+  assert.equal((await get("threads", { route: extra })).status, 404);
+  assert.equal(
+    (await get("messages", { route: extra, thread }, other.cookie)).status,
+    404,
+  );
+  assert.equal(
+    (await list({ route: extra }, other.cookie)).items[0].text,
+    "extra",
+  );
+  assert.equal(seats.mock.callCount(), 0);
+});
+
 test("web QR skips unrelated accounts and rechecks paid seat order after typing", async (t) => {
   const f = await inbox(t);
   const { store, extra, second } = f,

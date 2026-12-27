@@ -730,7 +730,7 @@ export class Portal {
       );
     return u;
   }
-  private ownsNumber(u: any, id: string) {
+  ownsNumber(u: any, id: string) {
     if (
       !id ||
       (u.account !== id &&
