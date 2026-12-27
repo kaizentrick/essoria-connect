@@ -513,13 +513,33 @@ export class Meta {
       return result;
     };
     const canReply = current.permissions.includes("meta:reply");
+    const canReadHistory = current.permissions.includes("meta:history");
+    const referenced = new Set<string>();
     return {
       channels,
       find,
       customer,
       inbox: this.inbox,
       canReply,
-      canReadHistory: current.permissions.includes("meta:history"),
+      canReadHistory,
+      // One synchronous page may contain many references to the same installation.
+      historyReference: (channel: string, thread: string) => {
+        const { kind, route } = find(channel);
+        if (!p.tokenHash || !canReadHistory || kind === "whatsapp")
+          throw missing();
+        referenced.add(channel);
+        return this.history.reference(
+          { grant: p.tokenHash, channel, customer, route },
+          thread,
+        );
+      },
+      verifyHistory: () => {
+        if (!referenced.size) return;
+        const fresh = this.agentInbox(p);
+        if (!fresh.canReadHistory || fresh.customer !== customer)
+          throw missing();
+        for (const channel of referenced) fresh.find(channel);
+      },
       reply: async (
         channel: string,
         thread: string,

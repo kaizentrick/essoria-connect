@@ -1324,6 +1324,50 @@ test("Code Mode reads authorized history without exposing provider errors or an 
   assert.equal(f.replyCount(), 0);
 });
 
+test("a history page checks access at both ends and never returns references after revocation", async (t) => {
+  const f = await fixture(t);
+  const { channels } = await f.connect();
+  const { user } = await me(f);
+  const {
+    portal: { meta },
+    access,
+  } = f.service;
+  for (let i = 0; i < 8; i++) {
+    meta.inbox.catalog(user.id, channels[i % 2].key, {
+      conversation: "private-conversation-" + i,
+      peer: String(10000 + i),
+      label: "Thread " + i,
+      stamp: Date.now() - 1000 * i,
+    });
+  }
+  const client = agent(
+    f,
+    (await (await authorize(f)).token({ history: true })).access_token,
+    true,
+  );
+  const checks = t.mock.method(meta, "agentInbox");
+  for (const [name, args] of [
+    ["meta_thread_list", {}],
+    ["essoria_search", { target: "chats" }],
+  ]) {
+    checks.mock.resetCalls();
+    const { items } = await client.read(name, args);
+    assert.equal(items.length, 8);
+    assert.equal(new Set(items.map((item) => item.historyThread)).size, 8);
+    assert.doesNotMatch(JSON.stringify(items), /private-conversation/);
+    assert.equal(checks.mock.callCount(), 2);
+  }
+  const reference = meta.history.reference.bind(meta.history);
+  let count = 0;
+  t.mock.method(meta.history, "reference", (ctx, thread) => {
+    const ref = reference(ctx, thread);
+    if (++count === 8) access.revoke(ctx.grant);
+    return ref;
+  });
+  denied(await client.call("meta_thread_list"));
+  assert.equal(count, 8);
+});
+
 test("recovery indexes verified participants and private avatars, gates pre-link history, relinks cleanly and discards late Graph data", async (t) => {
   const f = await fixture(t);
   const { user } = await me(f);
