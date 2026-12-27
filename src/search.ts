@@ -113,7 +113,9 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   const args: (string | number)[] = [
     a.query || multi ? JSON.stringify(ids) : ids[0]!,
   ];
-  let sql = `FROM messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
+  const fields =
+    "m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type";
+  let sql = `SELECT ${multi ? "m.rowid" : fields} FROM messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
   if (pos) {
     // Let SQLite seek to the tighter cursor bound before the original cutoff.
     sql += " AND (m.ts,m.rowid)<(?,?)";
@@ -153,17 +155,13 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   args.push(a.limit + 1);
   if (multi) {
     // Merge one page of rowids per authorized account before loading message text.
-    sql = `FROM messages m WHERE m.rowid IN (
+    sql = `SELECT ${fields} FROM messages m WHERE m.rowid IN (
       SELECT m.rowid FROM json_each(?) src CROSS JOIN messages m
-      WHERE m.rowid IN (SELECT m.rowid ${sql})${page}
+      WHERE m.rowid IN (${sql})${page}
     )${order}`;
     args.push(a.limit + 1);
   }
-  return store.db
-    .prepare(
-      `SELECT m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type ${sql}`,
-    )
-    .all(...args) as QRow[];
+  return store.db.prepare(sql).all(...args) as QRow[];
 }
 
 export function searchSpec(
