@@ -200,3 +200,56 @@ test("history counts track account changes, rolled-back merges and external comm
     newest: null,
   });
 });
+
+test("live history counts follow late arrivals, replay and explicit replacements", (t) => {
+  const { store, sessions } = fixture(t),
+    a = store.createAccount("A").id,
+    b = store.createAccount("B").id,
+    chat = "15550000002@s.whatsapp.net",
+    counts = () => store.historyCounts(a);
+  store.saveChat(a, chat, null);
+  assert.equal(counts().messages, 0);
+  const push = (id, timestamp) =>
+    sessions.ingest(a, { ...message(id, chat), messageTimestamp: timestamp });
+  push("zero", 0);
+  assert.deepEqual(counts(), {
+    chats: 1,
+    messages: 1,
+    oldest: null,
+    newest: null,
+  });
+  push("next", 50);
+  push("late", 10);
+  push("next", 500);
+  assert.deepEqual(counts(), { chats: 1, messages: 3, oldest: 10, newest: 50 });
+  const replace = store.db.prepare(
+    "INSERT OR REPLACE INTO messages(rowid,account,id,chat,from_me,ts) VALUES(?,?,?,?,0,?)",
+  );
+  replace.run(99, a, "late", chat, null);
+  assert.deepEqual(counts(), { chats: 1, messages: 3, oldest: 50, newest: 50 });
+  assert.equal(store.historyCounts(b).messages, 0);
+  replace.run(99, b, "moved", chat, 40);
+  assert.equal(counts().messages, 2);
+  assert.deepEqual(store.historyCounts(b), {
+    chats: 0,
+    messages: 1,
+    oldest: 40,
+    newest: 40,
+  });
+});
+
+test("history counts invalidate both sides of a direct key replacement", (t) => {
+  const { store } = fixture(t);
+  store.db.exec(`
+    INSERT INTO chats(rowid,account,jid) VALUES(7,'one','chat');
+    INSERT INTO messages(account,id,chat,from_me) VALUES('one','m1','chat',0),('one','m2','chat',0);`);
+  assert.equal(store.historyCounts("one").messages, 2);
+  assert.equal(store.historyCounts("two").chats, 0);
+  store.db.exec(
+    "INSERT OR REPLACE INTO chats(rowid,account,jid) VALUES(7,'two','chat')",
+  );
+  assert.equal(store.historyCounts("one").chats, 0);
+  assert.equal(store.historyCounts("two").chats, 1);
+  store.db.exec("UPDATE OR REPLACE messages SET id='m2' WHERE id='m1'");
+  assert.equal(store.historyCounts("one").messages, 1);
+});
