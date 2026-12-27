@@ -372,7 +372,7 @@ export class Portal {
         .object({ account: z.string(), enabled: z.boolean() })
         .strict()
         .parse(req.body);
-      if (!this.numbers(u).some((a) => a.id === account))
+      if (!this.ownsNumber(u, account))
         throw new Error("Número no disponible.");
       store.put("preferences", account, "read-receipts", enabled);
       res.json({ enabled });
@@ -428,7 +428,7 @@ export class Portal {
         .object({ account: z.uuid(), label: z.string().trim().min(1).max(64) })
         .strict()
         .parse(req.body);
-      if (!this.numbers(u).some((a) => a.id === account))
+      if (!this.ownsNumber(u, account))
         throw new Error("Número no disponible.");
       store.updateAccount(account, { label });
       res.json({ label });
@@ -535,7 +535,7 @@ export class Portal {
           .strict()
           .parse(req.body);
       const selected = v.account ?? u.account;
-      if (!this.numbers(u).some((a) => a.id === selected))
+      if (!this.ownsNumber(u, selected))
         throw new Error("Número no disponible");
       res.json(
         await tools.execute(
@@ -729,6 +729,20 @@ export class Portal {
         { status: 401 },
       );
     return u;
+  }
+  private ownsNumber(u: any, id: string) {
+    if (
+      !id ||
+      (u.account !== id &&
+        !this.store.db
+          .prepare(
+            "SELECT 1 FROM company_numbers WHERE account=? AND customer=?",
+          )
+          .get(id, u.id))
+    )
+      return false;
+    // Store.account accepts names too. Never follow a name to a different ID.
+    return this.store.account(id).id === id;
   }
   numbers(u: any) {
     return [

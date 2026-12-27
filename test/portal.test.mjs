@@ -142,6 +142,49 @@ test("retired recovery endpoint rejects requests and deletion removes own local 
   assert.equal((await f.get("/api/app/me", cookie)).status, 401);
   assert.equal((await f.get("/api/app/me", b.cookie)).status, 200);
 });
+test("single-number tools and preferences recheck membership without reading unrelated numbers", async (t) => {
+  const f = await portalFixture(t);
+  const { cookie } = await f.register("membership@example.test", undefined, 3);
+  const { store } = f.service;
+  const add = async (label) =>
+    (await (await f.post("/api/app/numbers", { label }, cookie)).json()).id;
+  const unrelated = await add("Unrelated");
+  const account = await add("Selected");
+  const reads = t.mock.method(store, "account");
+  const check = async (status, selected = account) => {
+    for (const [path, data] of [
+      ["tools", { name: "whatsapp_account_status" }],
+      ["numbers/rename", { label: "Updated" }],
+      ["numbers/read-receipts", { enabled: true }],
+    ]) {
+      const r = await f.post(
+        "/api/app/" + path,
+        { account: selected, ...data },
+        cookie,
+      );
+      assert.equal(r.status, status);
+    }
+  };
+  await check(200);
+  assert.ok(!reads.mock.calls.some((call) => call.arguments[0] === unrelated));
+  const other = await f.register("another-membership@example.test");
+  const { account: primary } = await (
+    await f.get("/api/app/me", cookie)
+  ).json();
+  const foreign = await (await f.get("/api/app/me", other.cookie)).json();
+  store.db
+    .prepare("UPDATE company_numbers SET customer=? WHERE account=?")
+    .run(foreign.user.id, account);
+  for (const id of [unrelated, primary.id]) {
+    store.db.prepare("UPDATE accounts SET name=? WHERE id=?").run(id, account);
+    await check(400);
+  }
+  // A stale primary ID can still match a different customer's account name.
+  store.db.prepare("DELETE FROM accounts WHERE id=?").run(primary.id);
+  assert.equal(store.account(primary.id).id, account);
+  await check(400);
+  await check(400, primary.id);
+});
 test("removing an instance preserves the company, usage and grants on surviving numbers", async (t) => {
   const f = await portalFixture(t);
   const owner = await f.register("instances@example.test", undefined, 3);
