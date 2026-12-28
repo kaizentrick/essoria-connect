@@ -39,7 +39,26 @@ test("idle catalog leaves other retention work enabled and due routes still expi
     undefined,
   );
 
+  add.run("a0", "due", now, now - 1);
   add.run("a9", "due", now, now);
+  db.exec(`INSERT INTO meta_messages(id,customer,route,thread,stamp,outgoing,status,seen)
+    SELECT 'expired',id,'a0','due',1,0,'received',1 FROM customers;
+    INSERT INTO meta_messages(id,customer,route,thread,stamp,outgoing,status,seen)
+    SELECT 'recent',id,'a9','due',${now},0,'received',1 FROM customers;
+    INSERT INTO meta_imports VALUES ('expired'),('recent');`);
+  db.exec("BEGIN");
+  sweep(64);
+  db.exec("ROLLBACK");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM meta_catalog").get().n, 66);
+  sweep(64);
+  assert.deepEqual(
+    db
+      .prepare("SELECT id FROM meta_imports")
+      .all()
+      .map((r) => r.id),
+    ["recent"],
+  );
+  for (let i = 0; i < 65; i++) add.run("a0", "bulk" + i, now, now);
   sweep(64);
   add.run("z", "due", now, now - 1);
   sweep(64);
