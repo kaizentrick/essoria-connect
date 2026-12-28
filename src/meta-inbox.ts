@@ -825,11 +825,11 @@ export class MetaInbox {
                  SELECT r,(SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=r AND thread>t)
                  FROM keys WHERE t IS NOT NULL
                  -- Allow one terminating NULL per route in addition to the lookahead.
-                 LIMIT 65 + json_array_length(:routes)
+                 LIMIT :bound + 1 + json_array_length(:routes)
                )
                SELECT json_group_array(json_array(r,t)) AS pairs,
                  EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='meta_unseen') AS indexed
-               FROM keys WHERE t IS NOT NULL HAVING COUNT(*) BETWEEN 1 AND 64
+               FROM keys WHERE t IS NOT NULL HAVING COUNT(*) BETWEEN 1 AND :bound
                  AND (:requireIndex=0 OR indexed)
                  AND (:history OR NOT EXISTS (
                    SELECT 1 FROM json_each(:routes) WHERE (SELECT id FROM meta_messages
@@ -837,6 +837,14 @@ export class MetaInbox {
                      IN (SELECT id FROM meta_imports)))`,
             )
             .get({
+              // Widen the probe only when unread filtering can skip enough history.
+              bound:
+                unreadOnly &&
+                this.store.db
+                  .prepare(`SELECT 1 ${messages(channel)} LIMIT 1 OFFSET 1024`)
+                  .get(...messageArgs(scope))
+                  ? 256
+                  : 64,
               customer,
               routes: JSON.stringify(sources),
               history: +history,
