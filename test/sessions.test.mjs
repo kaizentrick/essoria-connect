@@ -229,6 +229,28 @@ test("same requestId sends once even concurrently; changed payload and unknown o
   );
   assert.equal(socket.sends.length, 2);
 });
+test("sent-message appends refresh content without rebuilding counts or resetting receipts", async (t) => {
+  const f = fixture(t),
+    { account, socket } = await connected(f),
+    id = account.id;
+  const sent = await f.sessions.send(id, "15550000099", "request-echo-0001", {
+    text: "sent",
+  });
+  const echo = message(sent.messageId, sent.chatId, true, "updated");
+  f.store.receipt(id, echo.key, "READ");
+  const before = f.store.historyCounts(id);
+  await socket.emit({
+    "messages.upsert": { type: "append", messages: [echo] },
+  });
+  const writes = f.store.db.prepare("SELECT total_changes() AS n");
+  const written = writes.get().n;
+  assert.deepEqual(f.store.historyCounts(id), before);
+  assert.equal(writes.get().n, written);
+  const [stored] = f.store.messages(id, { limit: 1, offset: 0 });
+  assert.equal(stored.text, "updated");
+  assert.equal(stored.status, "READ");
+  assert.equal(socket.sends.length, 1);
+});
 test("overlapping group pages share a read only within one socket and retry after failure", async (t) => {
   const f = fixture(t),
     { account, socket } = await connected(f),
