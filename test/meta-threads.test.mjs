@@ -201,4 +201,25 @@ test("long Meta threads retain hidden history, unread and page boundaries", (t) 
   assert.equal(inbox.threads("c", "r", 64, 1).items[0].id, "extra");
   store.put("meta-route", "", "empty", { customer: "c" });
   assert.equal(inbox.threads("c", ["empty", "r"], 64, 1).items[0].id, "extra");
+
+  // Fill 256 thread keys with more unread rows than a single bounded scan.
+  db.exec(`
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<764)
+    INSERT INTO meta_messages SELECT 'n'||i,'c','r','n'||(i%191),${now}-5,0,NULL,'received',0 FROM seq;
+  `);
+  const unread = () => inbox.threads("c", ["empty", "r"], 0, 2, true);
+  assert.deepEqual(
+    unread().items.map((m) => [m.id, m.unread]),
+    [
+      ["last", 1],
+      ["extra", 1],
+    ],
+  );
+  const tail = inbox.threads("c", "r", 192, 1, true);
+  assert.equal(tail.items[0].unread, 4);
+  assert.equal(tail.more, false);
+  db.exec(
+    `INSERT INTO meta_messages VALUES ('newest','c','r','zz',${now + 1},0,NULL,'received',0)`,
+  );
+  assert.equal(unread().items[0].id, "newest");
 });
