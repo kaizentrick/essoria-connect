@@ -812,7 +812,7 @@ export class MetaInbox {
           keys.slice(offset).map((row) => [row.route ?? routes[0], row.thread]),
         );
     }
-    // Jump between thread keys to handle channels with few but very long conversations.
+    // Seek within complete prefix pages, or enumerate thread keys for small channels.
     // If imports hide the newest row, a backwards seek may scan the entire thread.
     const dense =
       !page && routes.length > 0 && routes.length <= 16
@@ -842,7 +842,14 @@ export class MetaInbox {
               history: +history,
               requireIndex: +(unreadOnly || routes.length > 1),
             })
-        : undefined;
+        : page
+          ? this.store.db
+              .prepare(
+                `SELECT 1 AS indexed FROM sqlite_master WHERE type='index' AND name='meta_unseen'
+                 AND (? OR NOT EXISTS (SELECT 1 FROM meta_imports))`,
+              )
+              .get(+history)
+          : undefined;
     if (unreadOnly && dense) page = String(dense.pairs);
     else if (unreadOnly) {
       // Every unread thread has an unseen row. Summarize whole threads only
