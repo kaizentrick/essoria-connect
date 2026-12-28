@@ -113,7 +113,7 @@ test("only an unchanged inbox page for the same request can reuse its data", asy
   assert.deepEqual(events, ["sessionexpired"]);
 });
 
-test("switching QR numbers clears the old conversation and cancels its read without rebuilding the picker", async (t) => {
+async function qrInbox(t) {
   const picker = { selectedOptions: [], focus() {} };
   const nodes = {
     "mc-channel": picker,
@@ -160,6 +160,36 @@ test("switching QR numbers clears the old conversation and cancels its read with
     instanceUrl: (n) => "/" + n.id,
     stateText: String,
   });
+  return { picker, nodes, reads };
+}
+
+test("QR search runs a completed paste immediately and still coalesces typing", async (t) => {
+  const { nodes, reads } = await qrInbox(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const input = (value, inputType, isComposing = false) =>
+    nodes["mc-search"].oninput({ target: { value }, inputType, isComposing });
+
+  input("Mar", "insertText");
+  input("María", "insertFromPaste", true);
+  assert.equal(reads.length, 1);
+  input("+1 555", "insertFromPaste");
+  assert.equal(
+    reads[1].url,
+    "/api/app/qr/threads?route=one&offset=0&q=%2B1+555",
+  );
+  t.mock.timers.tick(300);
+  assert.equal(reads.length, 2);
+  input("M", "insertText");
+  input("Ma", "insertText");
+  assert.equal(reads[1].signal.aborted, true);
+  assert.equal(reads.length, 2);
+  t.mock.timers.tick(300);
+  assert.equal(reads[2].url, "/api/app/qr/threads?route=one&offset=0&q=Ma");
+  assert.equal(reads.length, 3);
+});
+
+test("switching QR numbers clears the old conversation and cancels its read without rebuilding the picker", async (t) => {
+  const { picker, nodes, reads } = await qrInbox(t);
   nodes["mc-search"].value = "old";
   nodes["mc-threads"].innerHTML = "old";
   nodes["mc-view"].innerHTML = "mounted";

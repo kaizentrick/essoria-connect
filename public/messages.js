@@ -487,7 +487,11 @@ export async function messages({
         threads = [];
         $("mc-threads").innerHTML =
           '<div class="loading" role="status">Buscando…</div>';
-        openThread("", false, true);
+        openThread(
+          "",
+          false,
+          e.isComposing || e.inputType !== "insertFromPaste",
+        );
       };
     openThread("", false);
   }
