@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { assetKey } from "../dist/meta-graph.js";
 import { monitoring } from "../dist/monitoring.js";
 import { Diagnostics } from "../dist/diagnostics.js";
 import {
@@ -613,13 +614,64 @@ test("paired channels use one live Page only for the matching grant", async (t) 
     list(messenger, whatsapp).sort(),
     [messenger, whatsapp].sort(),
   );
+  reads.mock.resetCalls();
   assert.deepEqual(list(messenger, instagram), [messenger, instagram]);
+  assert.equal(
+    reads.mock.calls.filter(({ arguments: [kind] }) => kind === "meta-channel")
+      .length,
+    1,
+  );
   const route = page.channels[1].key;
   const binding = store.get("meta-route", "", route);
   store.put("meta-route", "", route, { ...binding, generation: randomUUID() });
   assert.deepEqual(list(messenger, instagram), [messenger]);
   store.remove("meta-channel", id, page.key);
   assert.deepEqual(list(messenger, instagram), []);
+});
+
+test("mixed grants keep live channel order and skip unrelated installations", async (t) => {
+  const f = await fixture(t);
+  const page = await f.connect();
+  const phone = await f.connect("existing");
+  const { store, portal } = f.service;
+  const { meta } = portal;
+  meta.sync.stop();
+  const { id } = (await me(f)).user;
+  const asset = store.get("meta-channel", id, phone.key);
+  const extra = { ...asset, id: "77777" };
+  store.put("meta-channel", id, assetKey(extra), extra);
+  const user = store.db.prepare("SELECT * FROM customers WHERE id=?").get(id);
+  const channels = meta.agentChannels(user);
+  assert.equal(channels.length, 3);
+  const ids = channels.map((c) => c.id);
+  const list = () =>
+    meta.selected({ customerId: id, permissions: ["meta:read"], metaIds: ids });
+  assert.deepEqual(list(), channels);
+  const reads = t.mock.method(store, "get");
+  const check = () => {
+    const ordered = meta.agentChannels(user);
+    reads.mock.resetCalls();
+    assert.deepEqual(list(), ordered);
+    assert.ok(
+      !reads.mock.calls.some(
+        ({ arguments: [kind, , key] }) =>
+          kind === "meta-channel" && key === assetKey(extra),
+      ),
+    );
+  };
+  store.db
+    .prepare(
+      "UPDATE slots SET updated=0 WHERE kind='meta-channel' AND account=?",
+    )
+    .run(id);
+  check();
+  store.put("meta-channel", id, phone.key, {
+    ...asset,
+    status: "DISCONNECTED",
+  });
+  check();
+  store.remove("meta-channel", id, page.key);
+  assert.deepEqual(list(), []);
 });
 
 test("mixed OAuth grant survives last QR removal, loses reply on downscope, and cannot follow a re-linked channel", async (t) => {

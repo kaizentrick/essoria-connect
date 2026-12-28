@@ -419,6 +419,7 @@ export async function messages({
       )
       .join("");
   }
+  const loadingThreads = '<div class="loading" role="status">Cargando…</div>';
   function inbox() {
     if (!chosen)
       chosen =
@@ -454,7 +455,7 @@ export async function messages({
         </div>
         <div class="mc-between mc-list-head"><h2>Conversaciones</h2><button class="mc-icon" data-do="refresh" aria-label="Actualizar conversaciones">${icon("refresh")}</button></div>
         ${isQR() ? `<label class="search mc-search">${icon("search")}<input type="search" id="mc-search" aria-label="Buscar contacto, grupo o número" placeholder="Buscar nombre o número" autocomplete="off" maxlength="100" value="${esc(search)}"></label>` : ""}
-        <div id="mc-threads" class="mc-threads"><div class="loading" role="status">Cargando…</div></div>
+        <div id="mc-threads" class="mc-threads">${loadingThreads}</div>
       </div>
       <section id="mc-room" class="mc-room" aria-label="Conversación"></section></div>`;
     syncStatus(c, c.sync);
@@ -464,8 +465,18 @@ export async function messages({
       chosen = e.target.value;
       search = "";
       pageOffset = 0;
-      history.replaceState(null, "", inboxUrl(selected()));
-      change("inbox");
+      const next = selected();
+      history.replaceState(null, "", inboxUrl(next));
+      // QR routes share a selector and search box. Reset the conversation in place.
+      if (c.kind === "qr" && next.kind === "qr") {
+        notice("");
+        threads = [];
+        $("mc-search").value = "";
+        $("mc-reconnect").href = next.href;
+        syncStatus(next, next.sync);
+        $("mc-threads").innerHTML = loadingThreads;
+        openThread("", false);
+      } else change("inbox");
       $("mc-channel").focus({ preventScroll: true });
     };
     if (isQR())

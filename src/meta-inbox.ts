@@ -188,28 +188,34 @@ export class MetaInbox {
   }
   purge() {
     const now = Date.now();
-    // Seek each route's first expiry in the summary index. Fall back to the
-    // original sweep if indexing was deferred or there are more than 64 routes.
     const db = this.store.db;
-    if (
-      !db
+    const routes = `WITH RECURSIVE routes(key) AS (
+      SELECT MIN(route) FROM meta_catalog
+      UNION ALL
+      SELECT (SELECT MIN(route) FROM meta_catalog WHERE route>key)
+      FROM routes WHERE key IS NOT NULL
+    )`;
+    // A broad sweep costs less when many routes or rows are due.
+    const probe =
+      db
         .prepare("SELECT 1 FROM sqlite_master WHERE name='meta_catalog_expiry'")
-        .get() ||
+        .get() &&
       db
         .prepare(
-          `WITH RECURSIVE routes(key,n) AS (
-            SELECT MIN(route),1 FROM meta_catalog
-            UNION ALL
-            SELECT (SELECT MIN(route) FROM meta_catalog WHERE route>key),n+1
-            FROM routes WHERE key IS NOT NULL AND n<=64
-          )
-          SELECT 1 FROM routes WHERE key IS NOT NULL AND (n>64 OR EXISTS(
-            SELECT 1 FROM meta_catalog WHERE route=key AND expires<=?
-          )) LIMIT 1`,
+          `${routes}
+        SELECT COUNT(*) AS n,SUM((SELECT COUNT(*) FROM (
+          SELECT 1 FROM meta_catalog WHERE route=key AND expires<=? LIMIT 65
+        ))) AS due FROM (SELECT key FROM routes WHERE key IS NOT NULL LIMIT 65)`,
         )
-        .get(now)
-    )
+        .get(now);
+    if (!probe || Number(probe.n) > 64 || Number(probe.due) > 64)
       db.prepare("DELETE FROM meta_catalog WHERE expires<=?").run(now);
+    else if (probe.due)
+      // Recompute all keys in the delete snapshot, even if routes changed after the probe.
+      db.prepare(
+        `${routes} DELETE FROM meta_catalog
+        WHERE route IN (SELECT key FROM routes) AND expires<=?`,
+      ).run(now);
     this.store.db
       .prepare("DELETE FROM meta_messages WHERE stamp<=?")
       .run(now - expiry);
@@ -812,7 +818,7 @@ export class MetaInbox {
           keys.slice(offset).map((row) => [row.route ?? routes[0], row.thread]),
         );
     }
-    // Jump between thread keys to handle channels with few but very long conversations.
+    // Seek within complete prefix pages, or enumerate thread keys for small channels.
     // If imports hide the newest row, a backwards seek may scan the entire thread.
     const dense =
       !page && routes.length > 0 && routes.length <= 16
@@ -825,11 +831,11 @@ export class MetaInbox {
                  SELECT r,(SELECT MIN(thread) FROM meta_messages WHERE customer=:customer AND route=r AND thread>t)
                  FROM keys WHERE t IS NOT NULL
                  -- Allow one terminating NULL per route in addition to the lookahead.
-                 LIMIT 65 + json_array_length(:routes)
+                 LIMIT :bound + 1 + json_array_length(:routes)
                )
                SELECT json_group_array(json_array(r,t)) AS pairs,
                  EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='meta_unseen') AS indexed
-               FROM keys WHERE t IS NOT NULL HAVING COUNT(*) BETWEEN 1 AND 64
+               FROM keys WHERE t IS NOT NULL HAVING COUNT(*) BETWEEN 1 AND :bound
                  AND (:requireIndex=0 OR indexed)
                  AND (:history OR NOT EXISTS (
                    SELECT 1 FROM json_each(:routes) WHERE (SELECT id FROM meta_messages
@@ -837,12 +843,27 @@ export class MetaInbox {
                      IN (SELECT id FROM meta_imports)))`,
             )
             .get({
+              // Widen the probe only when unread filtering can skip enough history.
+              bound:
+                unreadOnly &&
+                this.store.db
+                  .prepare(`SELECT 1 ${messages(channel)} LIMIT 1 OFFSET 1024`)
+                  .get(...messageArgs(scope))
+                  ? 256
+                  : 64,
               customer,
               routes: JSON.stringify(sources),
               history: +history,
               requireIndex: +(unreadOnly || routes.length > 1),
             })
-        : undefined;
+        : page
+          ? this.store.db
+              .prepare(
+                `SELECT 1 AS indexed FROM sqlite_master WHERE type='index' AND name='meta_unseen'
+                 AND (? OR NOT EXISTS (SELECT 1 FROM meta_imports))`,
+              )
+              .get(+history)
+          : undefined;
     if (unreadOnly && dense) page = String(dense.pairs);
     else if (unreadOnly) {
       // Every unread thread has an unseen row. Summarize whole threads only

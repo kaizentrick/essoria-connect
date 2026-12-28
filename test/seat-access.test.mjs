@@ -139,3 +139,86 @@ test("two incomplete customer records never share a seat order", async (t) => {
   assert.equal(store.account("A").state, "open");
   assert.equal(store.account("B").state, "open");
 });
+
+for (const change of [
+  "none",
+  "reorder",
+  "external",
+  "downgrade",
+  "removed",
+  "rollback",
+  "ignored update",
+  "trigger",
+  "transfer",
+  "dropped",
+]) {
+  test(`startup checks current seats between connections (${change})`, async (t) => {
+    const { dir, store, access, sessions, tools, config, fake } = fixture(t),
+      portal = new Portal(store, access, sessions, tools, config, {}),
+      db = store.db,
+      [a, b, c] = ["A", "B", "C"].map((name) => store.createAccount(name).id);
+    db.prepare(
+      "INSERT INTO customers(id,account,billing_state,paid_from,paid_until,billing_quantity) VALUES ('u',?,'active',1,?,2)",
+    ).run(a, Date.now() + 60000);
+    db.prepare("INSERT INTO company_numbers VALUES ('u',?),('u',?)").run(b, c);
+    db.exec("UPDATE accounts SET autostart=1,state='paused'");
+    for (const id of [a, b, c]) store.put("auth", id, "creds", { me: { id } });
+    const reorder = "UPDATE company_numbers SET rowid=3 WHERE rowid=1";
+    if (change === "ignored update")
+      db.exec(
+        `CREATE TRIGGER skip BEFORE UPDATE OF state ON accounts WHEN OLD.name='A' BEGIN ${reorder}; SELECT RAISE(IGNORE); END`,
+      );
+    if (change === "trigger")
+      db.exec(
+        `CREATE TRIGGER move AFTER UPDATE OF state ON accounts WHEN OLD.name='A' BEGIN ${reorder}; END`,
+      );
+    const seats = t.mock.method(portal, "numberIds");
+    const attempted = [];
+    sessions.driver = async (options) => {
+      const id = options.auth.creds.me.id;
+      attempted.push(id);
+      if (id === a) {
+        if (change === "reorder") db.exec(reorder);
+        if (change === "transfer")
+          db.exec(
+            "INSERT INTO customers(id,trial_until) VALUES('other',0); UPDATE company_numbers SET customer='other' WHERE rowid=1",
+          );
+        if (change === "external") {
+          const writer = new DatabaseSync(join(dir, "whatsapp.sqlite"));
+          try {
+            writer.exec(reorder);
+          } finally {
+            writer.close();
+          }
+        }
+        if (change === "downgrade")
+          db.exec("UPDATE customers SET billing_quantity=1");
+        if (change === "removed")
+          db.exec("UPDATE customers SET account='missing'");
+        if (change === "rollback") db.exec(`BEGIN; ${reorder}; ROLLBACK`);
+        if (change === "dropped") throw new Error("connection dropped");
+      }
+      return fake.factory(options);
+    };
+    if (change === "removed")
+      await assert.rejects(sessions.resume(), /Account not found/);
+    else await sessions.resume();
+    if (change === "none") assert.equal(seats.mock.callCount(), 1);
+    if (change === "dropped") assert.equal(store.account(a).state, "error");
+    if (["removed", "downgrade"].includes(change))
+      assert.deepEqual(attempted, [a]);
+    else
+      assert.deepEqual(attempted, [
+        a,
+        [
+          "reorder",
+          "external",
+          "ignored update",
+          "trigger",
+          "transfer",
+        ].includes(change)
+          ? c
+          : b,
+      ]);
+  });
+}

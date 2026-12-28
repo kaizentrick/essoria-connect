@@ -112,3 +112,63 @@ test("only an unchanged inbox page for the same request can reuse its data", asy
   await assert.rejects(poll(first));
   assert.deepEqual(events, ["sessionexpired"]);
 });
+
+test("switching QR numbers clears the old conversation and cancels its read without rebuilding the picker", async (t) => {
+  const picker = { selectedOptions: [], focus() {} };
+  const nodes = {
+    "mc-channel": picker,
+    "mc-inbox": { classList: { toggle() {} } },
+    "mc-search": {},
+    "mc-room": {},
+    "mc-reconnect": {},
+    "mc-threads": {},
+    "mc-history-state": {},
+    "mc-view": {},
+  };
+  const globals = {
+    document: {
+      body: { dataset: { route: "/app/mensajes" } },
+      addEventListener() {},
+      getElementById: (id) => nodes[id],
+      querySelectorAll: () => [],
+    },
+    window: { addEventListener() {} },
+    history: { replaceState() {} },
+    location: { pathname: "/app/mensajes", search: "" },
+  };
+  Object.assign(globalThis, globals);
+  t.after(() => {
+    for (const key in globals) delete globalThis[key];
+  });
+  const reads = [];
+  t.mock.method(globalThis, "fetch", async (url, { signal }) => {
+    if (url === "/api/app/meta")
+      return Response.json({ enabled: false, channels: [], pending: [] });
+    reads.push({ url, signal });
+    return new Promise(() => {});
+  });
+  const { messages } = await import("../public/messages.js");
+  await messages({
+    root: { addEventListener() {}, isConnected: true },
+    escape: String,
+    icon: String,
+    me: {
+      billing: { accessActive: true },
+      numbers: ["one", "two"].map((id) => ({ id, state: "open" })),
+    },
+    numberName: (n) => n.id,
+    instanceUrl: (n) => "/" + n.id,
+    stateText: String,
+  });
+  nodes["mc-search"].value = "old";
+  nodes["mc-threads"].innerHTML = "old";
+  nodes["mc-view"].innerHTML = "mounted";
+  picker.onchange({ target: { value: "two" } });
+  assert.equal(reads[0].signal.aborted, true);
+  assert.equal(reads[1].url, "/api/app/qr/threads?route=two&offset=0");
+  assert.equal(nodes["mc-view"].innerHTML, "mounted");
+  assert.equal(nodes["mc-search"].value, "");
+  assert.equal(nodes["mc-reconnect"].href, "/two");
+  assert.match(nodes["mc-room"].innerHTML, /two/);
+  assert.doesNotMatch(nodes["mc-threads"].innerHTML, /old/);
+});
