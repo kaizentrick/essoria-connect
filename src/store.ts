@@ -99,6 +99,7 @@ const phoneReceipt = "chat GLOB '*@s.whatsapp.net'";
 export class Store {
   readonly db: DatabaseSync;
   private lease?: { owner: string; fence: number };
+  private readonly unreadIndex: boolean;
   private chatWrite?: StatementSync;
   private messageWrite?: StatementSync;
   readonly fullText: boolean;
@@ -136,6 +137,20 @@ export class Store {
         throw error; // SQLITE_FULL
       console.warn(
         "Essoria: insufficient space for receipt index, retrying on next open",
+      );
+    }
+    try {
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS chat_unread ON chats(account,ts DESC,jid) WHERE unread>0",
+      );
+      this.unreadIndex = true;
+    } catch (error) {
+      const sqlite = error as { code?: string; errcode?: number };
+      if (sqlite?.code !== "ERR_SQLITE_ERROR" || sqlite.errcode !== 13)
+        throw error;
+      this.unreadIndex = false;
+      console.warn(
+        "Essoria: insufficient space for unread chat index, retrying on next open",
       );
     }
     this.db.function(
@@ -553,14 +568,6 @@ export class Store {
       unread ?? null,
     );
   }
-  private recentUnread(accounts: string[], needed: number) {
-    // Avoid a full timestamp-index walk on sparse or missing unread results.
-    if (accounts.length > 16 || needed > 256) return false;
-    const probe = this.db.prepare(`
-      SELECT count(*)<256 OR count(*) FILTER (WHERE unread>0)>=? AS ready
-      FROM (SELECT unread FROM chats WHERE account=? ORDER BY ts DESC,jid LIMIT 256)`);
-    return accounts.every((id) => probe.get(needed, id)?.ready);
-  }
   chats(
     account: string,
     limit: number,
@@ -613,7 +620,7 @@ export class Store {
         accounts.length > 1 &&
         !q &&
         !inbox &&
-        (!unreadOnly || this.recentUnread(accounts, offset + limit)),
+        (!unreadOnly || this.unreadIndex),
       ids = JSON.stringify(accounts),
       single = accounts.length === 1;
     // Apply the filter in index order per source, then merge the matching pages.
@@ -650,7 +657,7 @@ export class Store {
                WHERE t.rowid IN (SELECT rowid FROM chats WHERE account=src.value
                  ${unreadOnly ? "AND unread>0" : ""} ORDER BY ts DESC,jid LIMIT ?)
                ORDER BY t.ts DESC,t.account,t.jid LIMIT ? OFFSET ?)`
-            : `c.account ${single ? "=?" : "IN (SELECT value FROM json_each(?))"} AND (?=0 OR c.unread>0)`
+            : `c.account ${single ? "=?" : "IN (SELECT value FROM json_each(?))"}${unreadOnly ? " AND c.unread>0" : ""}`
         }
         ${
           inbox
@@ -675,7 +682,7 @@ export class Store {
       .all(
         ...(sparse ? accounts : []),
         single ? accounts[0]! : ids,
-        ...(browse ? [offset + limit, limit, offset] : [Number(unreadOnly)]),
+        ...(browse ? [offset + limit, limit, offset] : []),
         q,
         q,
         q,
@@ -745,15 +752,22 @@ export class Store {
         })[0]
       : undefined;
   }
-  saveMessage(account: string, m: StoredMessage, replay = false): void {
+  private messageLookup?: StatementSync;
+  saveMessage(account: string, m: StoredMessage, replay?: boolean): void {
     const chat = this.canonical(account, m.chatId);
     const raw = this.seal(
       m,
       `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`,
       true,
     );
-    // Live replays already matched this key. Avoid invalidating history totals
-    // in the BEFORE INSERT trigger for a content-only update.
+    // A send echoes as an append. Check standalone writes before INSERT
+    // invalidates history totals, without adding a lookup per bulk import row.
+    if (replay === undefined && !this.db.isTransaction) {
+      this.messageLookup ??= this.db.prepare(
+        "SELECT 1 FROM messages WHERE account=? AND id=? AND chat=? AND from_me=?",
+      );
+      replay = !!this.messageLookup.get(account, m.id, chat, Number(m.fromMe));
+    }
     if (
       !replay ||
       !this.db

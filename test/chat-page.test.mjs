@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Store } from "../dist/store.js";
 import { fixture, textResult } from "./helpers.mjs";
 
 test("chat pages merge only authorized accounts before resolving names", async (t) => {
@@ -80,4 +85,49 @@ test("unread pages keep ties and late matches across authorized chats", (t) => {
     [b, "21@lid"],
   ]);
   assert.equal(store.searchChats([b, a], 50, 0, "", true).at(-2).account, a);
+});
+
+test("unread pages survive deferred indexing and track changes after reopen", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "essoria-unread-")),
+    open = () => new Store(join(dir, "test.sqlite"), Buffer.alloc(32)),
+    store = open();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = (s) =>
+    s.searchChats(["b", "a"], 2, 0, "", true).map((c) => c.jid);
+  store.db.exec("DROP INDEX chat_unread");
+  store.transaction(() => {
+    for (let i = 0; i < 500; i++) store.saveChat("a", i + "@lid", "A", i, 1);
+    store.saveChat("b", "b@lid", "B", 499, 1);
+    store.saveChat("other", "hidden@lid", "Hidden", 501, 1);
+  });
+  const pages = store.db.prepare("PRAGMA page_count").get().page_count;
+  store.close();
+  const { exec } = DatabaseSync.prototype;
+  t.mock.method(
+    DatabaseSync.prototype,
+    "exec",
+    function (sql) {
+      exec.call(this, "PRAGMA max_page_count=" + pages);
+      return exec.call(this, sql);
+    },
+    { times: 1 },
+  );
+  const warning = t.mock.method(console, "warn", () => {});
+  const limited = open();
+  assert.equal(warning.mock.callCount(), 1);
+  assert.deepEqual(page(limited), ["499@lid", "b@lid"]);
+  limited.close();
+
+  const recovered = open();
+  assert.ok(
+    recovered.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='chat_unread'")
+      .get(),
+  );
+  assert.deepEqual(page(recovered), ["499@lid", "b@lid"]);
+  recovered.saveChat("a", "499@lid", null, 500, 0);
+  assert.deepEqual(page(recovered), ["b@lid", "498@lid"]);
+  recovered.saveChat("a", "499@lid", null, 500, 2);
+  assert.deepEqual(page(recovered), ["499@lid", "b@lid"]);
+  recovered.close();
 });
