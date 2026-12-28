@@ -188,28 +188,34 @@ export class MetaInbox {
   }
   purge() {
     const now = Date.now();
-    // Seek each route's first expiry in the summary index. Fall back to the
-    // original sweep if indexing was deferred or there are more than 64 routes.
     const db = this.store.db;
-    if (
-      !db
+    const routes = `WITH RECURSIVE routes(key) AS (
+      SELECT MIN(route) FROM meta_catalog
+      UNION ALL
+      SELECT (SELECT MIN(route) FROM meta_catalog WHERE route>key)
+      FROM routes WHERE key IS NOT NULL
+    )`;
+    // A broad sweep costs less when many routes or rows are due.
+    const probe =
+      db
         .prepare("SELECT 1 FROM sqlite_master WHERE name='meta_catalog_expiry'")
-        .get() ||
+        .get() &&
       db
         .prepare(
-          `WITH RECURSIVE routes(key,n) AS (
-            SELECT MIN(route),1 FROM meta_catalog
-            UNION ALL
-            SELECT (SELECT MIN(route) FROM meta_catalog WHERE route>key),n+1
-            FROM routes WHERE key IS NOT NULL AND n<=64
-          )
-          SELECT 1 FROM routes WHERE key IS NOT NULL AND (n>64 OR EXISTS(
-            SELECT 1 FROM meta_catalog WHERE route=key AND expires<=?
-          )) LIMIT 1`,
+          `${routes}
+        SELECT COUNT(*) AS n,SUM((SELECT COUNT(*) FROM (
+          SELECT 1 FROM meta_catalog WHERE route=key AND expires<=? LIMIT 65
+        ))) AS due FROM (SELECT key FROM routes WHERE key IS NOT NULL LIMIT 65)`,
         )
-        .get(now)
-    )
+        .get(now);
+    if (!probe || Number(probe.n) > 64 || Number(probe.due) > 64)
       db.prepare("DELETE FROM meta_catalog WHERE expires<=?").run(now);
+    else if (probe.due)
+      // Recompute all keys in the delete snapshot, even if routes changed after the probe.
+      db.prepare(
+        `${routes} DELETE FROM meta_catalog
+        WHERE route IN (SELECT key FROM routes) AND expires<=?`,
+      ).run(now);
     this.store.db
       .prepare("DELETE FROM meta_messages WHERE stamp<=?")
       .run(now - expiry);
