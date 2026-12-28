@@ -33,6 +33,11 @@ import {
   type EventBatch,
 } from "./driver.js";
 
+type SeatSweep = {
+  version?: string;
+  starts: number;
+  seats: Map<string, string[]>;
+};
 type Runtime = {
   socket?: SocketPort;
   creds: any;
@@ -176,13 +181,7 @@ export class Sessions {
     message: StoredMessage,
     newChat: boolean,
   ) => void;
-  canRun?: (
-    id: string,
-    sweep?: {
-      version?: string;
-      seats: Map<string, string[]>;
-    },
-  ) => boolean;
+  canRun?: (id: string, sweep?: SeatSweep) => boolean;
   beforePairing?: (id: string) => void;
   async resume(): Promise<void> {
     await this.reconcileAccess(true, true);
@@ -190,10 +189,9 @@ export class Sessions {
   // Pause idle sockets without logging the phone out. Remember only already
   // linked sessions that opted into autostart. A manual pause always wins.
   async reconcileAccess(allowResume: boolean, startup = false): Promise<void> {
-    // Reuse only the seat order during this synchronous pass. An awaited
-    // pause or start can change ownership, even when the plan is unchanged.
+    // Only the seat order is reusable, and only for this pass.
     const seats = new Map<string, string[]>();
-    const sweep = { seats };
+    const sweep = { seats, starts: 0 };
     const state = this.store.db.prepare(
       "SELECT state FROM accounts WHERE id=? AND autostart=1",
     );
@@ -231,25 +229,30 @@ export class Sessions {
           await this.pause(id, this.hasLinkedSession(id));
         }
       } else if (allowResume && (startup || row.state === "paused")) {
-        seats.clear();
-        await this.start(id).catch(() => {});
+        if (!startup) seats.clear();
+        await this.startAccount(id, startup ? sweep : undefined).catch(() =>
+          seats.clear(),
+        );
       }
     }
   }
   start(nameOrId: string): Promise<Account> {
+    return this.startAccount(nameOrId);
+  }
+  private startAccount(nameOrId: string, sweep?: SeatSweep): Promise<Account> {
     const account = this.store.account(nameOrId),
       pending = this.starting.get(account.id);
     this.checkRemoval(account.id);
-    if (this.canRun && !this.canRun(account.id))
+    if (this.canRun && !this.canRun(account.id, sweep))
       return Promise.reject(new Error("La cuenta no tiene acceso activo."));
     if (pending) return pending;
-    const work = this.connect(account).finally(() =>
+    const work = this.connect(account, sweep).finally(() =>
       this.starting.delete(account.id),
     );
     this.starting.set(account.id, work);
     return work;
   }
-  private async connect(account: Account): Promise<Account> {
+  private async connect(account: Account, sweep?: SeatSweep): Promise<Account> {
     if (this.stopped) throw new Error("Service is shutting down");
     this.store.assertLease();
     const old = this.active.get(account.id);
@@ -273,11 +276,12 @@ export class Sessions {
       attempts: old?.attempts ?? 0,
     };
     this.active.set(account.id, rt);
-    this.store.updateAccount(account.id, {
+    const updated = this.store.updateAccount(account.id, {
       state: "connecting",
       autoStart: true,
       lastError: null,
     });
+    if (sweep && updated) sweep.starts++;
     const guard = () => {
       this.store.assertLease();
       if (this.active.get(account.id) !== rt || rt.closed)
