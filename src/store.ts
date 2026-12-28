@@ -377,7 +377,7 @@ export class Store {
       : this.db.prepare("SELECT * FROM accounts ORDER BY name").all();
     return rows.map((r) => this.accountFromRow(r));
   }
-  updateAccount(id: string, patch: Partial<Account>): void {
+  updateAccount(id: string, patch: Partial<Account>): boolean {
     const fields: Record<string, string> = {
       selfJid: "self_jid",
       label: "label",
@@ -390,8 +390,8 @@ export class Store {
       lastError: "last_error",
     };
     const entries = Object.entries(patch).filter(([k]) => fields[k]);
-    if (!entries.length) return;
-    this.db
+    if (!entries.length) return false;
+    const result = this.db
       .prepare(
         `UPDATE accounts SET ${entries.map(([k]) => fields[k] + "=?").join(",")} WHERE id=?`,
       )
@@ -401,6 +401,7 @@ export class Store {
         ) as any[]),
         id,
       );
+    return result.changes === 1;
   }
   private aliasLookup?: StatementSync;
   canonical(account: string, jid: string): string {

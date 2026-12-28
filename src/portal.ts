@@ -146,15 +146,16 @@ export class Portal {
     this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
     const seatVersion = store.db.prepare(
-      "SELECT data_version || ':' || total_changes() AS version FROM pragma_data_version",
+      "SELECT data_version || ':' || (total_changes()-?) AS version FROM pragma_data_version",
     );
     sessions.canRun = (id, sweep) => {
       const u = this.customerForAccount(id);
       if (!u) return true;
       if (!sweep || !u.id || store.db.isTransaction)
         return this.authorizedFor(u, [id]);
-      // Check other connections and local writes, including synchronous hooks.
-      const version = String(seatVersion.get()!.version);
+      // Discount only confirmed connecting-state updates. Trigger effects,
+      // other local writes and commits from other connections invalidate.
+      const version = String(seatVersion.get(sweep.starts)!.version);
       if (sweep.version !== version) {
         sweep.seats.clear();
         sweep.version = version;
