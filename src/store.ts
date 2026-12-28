@@ -582,9 +582,9 @@ export class Store {
     );
   }
   // Seek past an entire conversation in message_chat, even when its history
-  // is large. Only the probe stops after a page. The actual read stays complete
+  // is large. Only the probe stops early. The actual read stays complete
   // if another writer adds threads between the two statements.
-  private static readonly inboxKeys = `WITH RECURSIVE keys(account,chat) AS (
+  private static readonly inboxKeys = `WITH RECURSIVE keys(account,chat) AS NOT MATERIALIZED (
     SELECT account,MIN(chat) FROM messages WHERE account=?
     UNION ALL
     SELECT account,(SELECT MIN(m.chat) FROM messages m
@@ -593,14 +593,18 @@ export class Store {
   )`;
   private inboxProbe?: StatementSync;
   private sparseInbox(account: string) {
-    // With less than a full page plus its lookahead, the ordered scan has
-    // to visit every chat. Keep both index probes bounded.
+    // Probe farther into large syncs only if recent chats have no messages.
     this.inboxProbe ??= this.db.prepare(`
       ${Store.inboxKeys}
       SELECT 1 WHERE
         EXISTS (SELECT 1 FROM chats WHERE account=? LIMIT 1 OFFSET 512)
-        AND NOT EXISTS (SELECT 1 FROM keys WHERE chat IS NOT NULL LIMIT 1 OFFSET 50)`);
-    return this.inboxProbe.get(account, account);
+        AND (NOT EXISTS (SELECT 1 FROM keys WHERE chat IS NOT NULL LIMIT 1 OFFSET 50)
+          OR (NOT EXISTS (
+            SELECT 1 FROM (SELECT account,jid FROM chats WHERE account=? ORDER BY ts DESC,jid LIMIT 2048) c
+            WHERE EXISTS (SELECT 1 FROM messages WHERE account=c.account AND chat=c.jid)
+          ) AND EXISTS (SELECT 1 FROM chats WHERE account=? LIMIT 1 OFFSET 8192)
+          AND NOT EXISTS (SELECT 1 FROM keys WHERE chat IS NOT NULL LIMIT 1 OFFSET 512)))`);
+    return this.inboxProbe.get(account, account, account, account);
   }
   searchChats(
     accounts: string[],

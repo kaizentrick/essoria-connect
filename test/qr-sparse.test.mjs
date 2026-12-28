@@ -113,4 +113,24 @@ test("long QR histories preserve the page boundary between 50 and 51 distinct th
   );
   assert.equal(next[50].jid, thread(9));
   assert.deepEqual(list(50), next.slice(50));
+
+  // Newer chat metadata arrives before its messages during a partial sync.
+  store.transaction(() => {
+    for (let i = 801; i <= 9000; i++)
+      store.saveChat(account, thread(i), null, 300);
+  });
+  assert.deepEqual(list(), next);
+  assert.deepEqual(list(50), next.slice(50));
+  store.transaction(() => {
+    for (let i = 51; i <= 512; i++) {
+      if (i !== 99) add(i, "more" + i);
+    }
+  });
+  const tail = list(500);
+  assert.equal(tail.length, 12);
+  add(513, "boundary");
+  assert.deepEqual(list(501), tail);
+  add(9000, "recent");
+  assert.equal(list()[0].jid, thread(9000));
+  assert.deepEqual(list(502), tail);
 });
