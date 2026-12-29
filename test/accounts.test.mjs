@@ -14,6 +14,7 @@ import { generateKeyPair, SignJWT } from "jose";
 import { initialize, loadConfig } from "../dist/config.js";
 import { identityOptions, safeDestination } from "../dist/identity.js";
 import { Service } from "../dist/service.js";
+import { portalOptions } from "../dist/portal.js";
 import { fakeDriver } from "./helpers.mjs";
 
 const origin = "https://essoria.example",
@@ -94,8 +95,8 @@ async function fixture(t, options = {}) {
     });
   const post = (p, body, c) => req("/api/app/" + p, body, c);
   const get = (p, c) => req(p, null, c);
-  const request = async (purpose, address = email, to) => {
-    const r = await post("email/request", { purpose, email: address, to });
+  const request = async (purpose, address = email, to, ref) => {
+    const r = await post("email/request", { purpose, email: address, to, ref });
     assert.equal(r.status, 202);
     return mail.at(-1)?.text.match(/#([\w-]{43})/)?.[1];
   };
@@ -141,6 +142,145 @@ async function fixture(t, options = {}) {
     proof: () => createHash("sha256").update(verifier).digest("base64url"),
   };
 }
+
+test("brand invitations are opt-in, exact, and limited to new registrations", async (t) => {
+  const ref = "kaizentrick";
+  const options = portalOptions({
+    ESSORIA_SIGNUP_OPEN: "true",
+    ESSORIA_TRIAL_PARTNERS: "kaizentrick, studio-2",
+  });
+  const f = await fixture(t, { ...options, mailer: undefined });
+  const page = async (query) => (await f.get("/registro" + query)).text();
+  const offer = await page("?ref=kaizentrick");
+  assert.match(offer, /KaizenTrick tienes 30 días de prueba sin tarjeta/);
+  assert.match(offer, /name="ref" value="kaizentrick"/);
+  for (const query of [
+    "",
+    "?ref=unknown",
+    "?ref=kaizentrick&ref=studio-2",
+    "?ref=%22%3Cscript%3E",
+  ]) {
+    const normal = await page(query);
+    assert.match(normal, /siete días sin tarjeta/);
+    assert.doesNotMatch(normal, /name="ref"|30 días de prueba/);
+  }
+  assert.doesNotMatch(
+    await (await f.get("/api/app/config")).text(),
+    /kaizentrick|studio-2/i,
+  );
+  assert.equal(
+    (await f.post("register", { ...form, ref: "unknown" })).status,
+    400,
+  );
+  assert.equal(
+    (await f.post("register", { ...form, ref, trialDays: 365 })).status,
+    400,
+  );
+  const created = await f.post("register", { ...form, ref });
+  assert.equal(created.status, 201);
+  const me = await (await f.get("/api/app/me", session(created))).json();
+  assert.equal(me.billing.trialDays, 30);
+  assert.equal(me.billing.numberLimit, 1);
+  assert.equal(me.usage.monthlyLimit, 100);
+  assert.equal(me.billing.enabled, false);
+  assert.doesNotMatch(JSON.stringify(me), /kaizentrick|studio-2/i);
+  assert.equal(
+    (await f.post("register", { ...form, ref: "studio-2" })).status,
+    400,
+  );
+  const [user] = f.service.portal.operatorUsers().users;
+  assert.equal(user.referral, ref);
+  assert.equal(user.trialUntil - user.created, 30 * 86400000);
+  assert.equal(
+    (await f.post("register", { ...form, email: "normal@example.test" }))
+      .status,
+    201,
+  );
+  const [normal] = f.service.portal.operatorUsers().users;
+  assert.equal(normal.referral, null);
+  assert.equal(normal.trialUntil - normal.created, 7 * 86400000);
+});
+
+test("email enrolment binds the invitation to the one-use link across devices", async (t) => {
+  const f = await fixture(t, { trialPartners: ["studio-2", "kaizentrick"] });
+  const token = await f.request("register", email, "/app/agentes", "studio-2");
+  const data = {
+    purpose: "register",
+    token,
+    name: form.name,
+    password,
+    acceptedTerms: true,
+  };
+  assert.equal(
+    (await f.post("email/consume", { ...data, ref: "kaizentrick" })).status,
+    400,
+  );
+  const created = await f.post("email/consume", data);
+  assert.equal((await created.json()).to, "/app/agentes");
+  assert.equal((await f.post("email/consume", data)).status, 400);
+  assert.equal(f.mail.length, 2);
+  for (const m of f.mail) {
+    assert.match(m.text, /30 días de prueba sin tarjeta/);
+    assert.doesNotMatch(m.html, /studio-2/);
+  }
+  const [user] = f.service.portal.operatorUsers().users;
+  assert.equal(user.referral, "studio-2");
+  assert.equal(user.trialUntil - user.created, 30 * 86400000);
+});
+
+test("Google preserves the invitation privately and cannot reassign it on subsequent logins", async (t) => {
+  const f = await fixture(t, { trialPartners: ["kaizentrick", "studio-2"] });
+  const intent = await f.start({ ref: "kaizentrick" });
+  assert.doesNotMatch(intent.url.href, /kaizentrick/);
+  const callback = await intent.finish();
+  const pending = session(callback, "essoria_enroll");
+  assert.equal(
+    (await (await f.get("/api/app/google/pending", pending)).json()).trialDays,
+    30,
+  );
+  const profile = { name: "Taller", acceptedTerms: true };
+  assert.equal((await f.post("google/complete", profile, pending)).status, 201);
+  const [initial] = f.service.portal.operatorUsers().users;
+  assert.equal(initial.referral, "kaizentrick");
+  assert.equal(initial.trialUntil - initial.created, 30 * 86400000);
+  assert.ok(session(await (await f.start({ ref: "studio-2" })).finish()));
+  assert.deepEqual(f.service.portal.operatorUsers().users, [initial]);
+  f.setClaims({ sub: "another", email: "other@example.test" });
+  assert.equal(
+    (await (await f.start({ ref: "kaizentrick" })).finish()).headers.get(
+      "location",
+    ),
+    "/registro?google=correo&ref=kaizentrick",
+  );
+});
+
+test("inactive brands and closed signup never grant a promotion", async (t) => {
+  const ref = "kaizentrick";
+  const f = await fixture(t);
+  assert.doesNotMatch(
+    await (await f.get("/registro?ref=" + ref)).text(),
+    /name="ref"/,
+  );
+  assert.equal(
+    (await f.post("email/request", { email, purpose: "register", ref })).status,
+    400,
+  );
+  const closed = await fixture(t, { signupOpen: false, trialPartners: [ref] });
+  assert.doesNotMatch(
+    await (await closed.get("/registro?ref=" + ref)).text(),
+    /id="auth-form"|30 días de prueba/,
+  );
+  assert.equal(
+    (await closed.post("email/request", { email, purpose: "register", ref }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await (await closed.start({ ref })).finish()).headers.get("location"),
+    "/solicitar-acceso",
+  );
+  assert.equal(closed.service.portal.operatorUsers().users.length, 0);
+});
 
 test("verified signup requires one-use mailbox proof and explicit consent before allocating capacity", async (t) => {
   const f = await fixture(t);

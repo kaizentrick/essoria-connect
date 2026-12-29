@@ -3,6 +3,7 @@ import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
 import { hash, type Store } from "./store.js";
+import { plan } from "./plan.js";
 
 export const actions = ["register", "login", "reset"] as const;
 export type Action = (typeof actions)[number];
@@ -19,6 +20,7 @@ type Letter = {
   to: string;
   template: Template;
   token?: string;
+  trialDays?: number;
   issued: number;
 };
 export type Message = {
@@ -56,7 +58,7 @@ const copy: Record<Template, [string, string, string, string, string]> = {
   register: [
     "Confirma tu correo para crear tu cuenta de Essoria",
     "Confirma tu correo",
-    "Elige un nombre y una contraseña para activar tus siete días de prueba. No necesitas tarjeta.",
+    "Elige un nombre y una contraseña para activar tu cuenta.",
     "Continuar el registro",
     "/confirmar",
   ],
@@ -77,7 +79,7 @@ const copy: Record<Template, [string, string, string, string, string]> = {
   welcome: [
     "Te damos la bienvenida a Essoria",
     "Tu espacio está listo",
-    "Ya puedes vincular tu primer número desde Instancias. Después elige qué puede consultar cada agente. Tienes siete días de prueba sin tarjeta.",
+    "Ya puedes vincular tu primer número desde Instancias. Después elige qué puede consultar cada agente.",
     "Abrir mi espacio",
     "/app/conexiones",
   ],
@@ -141,7 +143,12 @@ export function supportReply(id: string, to: string, text: string): Message {
 }
 export function renderLetter(origin: string, letter: Letter): Message {
   const { template, to, token, issued } = letter;
-  const [subject, heading, detail, label, path] = copy[template];
+  const [subject, heading, body, label, path] = copy[template];
+  const detail =
+    template === "register" || template === "welcome"
+      ? body +
+        ` Tienes ${letter.trialDays ?? plan.trialDays} días de prueba sin tarjeta.`
+      : body;
   const url = origin + path + (token ? "#" + token : "");
   const help = origin + "/contacto";
   const timestamp =
@@ -239,7 +246,7 @@ export class Outbox {
       .prepare("DELETE FROM mail_outbox WHERE id=? AND state='queued'")
       .run(id);
   }
-  enqueue(to: string, template: Template, token?: string) {
+  enqueue(to: string, template: Template, token?: string, trialDays?: number) {
     if (!this.send) return;
     const id = randomUUID(),
       issued = Date.now();
@@ -247,7 +254,7 @@ export class Outbox {
       "auth-mail",
       hash(to),
       id,
-      { to, template, token, issued },
+      { to, template, token, issued, trialDays },
       issued + (token ? 15 * 60000 : 86400000),
     );
     this.store.db

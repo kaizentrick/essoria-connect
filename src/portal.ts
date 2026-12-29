@@ -26,6 +26,7 @@ import {
   amountLabel,
   plan,
   maxQuantity,
+  trialDays,
   isSubscriptionOpen,
   validQuantity,
 } from "./plan.js";
@@ -34,6 +35,7 @@ export type PortalOptions = IdentityOptions & {
   meta?: MetaConfig;
   diagnostics?: Diagnostics;
   signupOpen: boolean;
+  trialPartners?: string[];
   commercialReady: boolean;
   maxCustomers?: number;
   maxNumbers?: number;
@@ -47,6 +49,7 @@ export type PortalOptions = IdentityOptions & {
 };
 export const portalOptions = (env = process.env): PortalOptions => ({
   signupOpen: env.ESSORIA_SIGNUP_OPEN === "true",
+  trialPartners: env.ESSORIA_TRIAL_PARTNERS?.split(",").map((s) => s.trim()),
   commercialReady: env.ESSORIA_COMMERCIAL_READY === "true",
   maxCustomers: Number(env.ESSORIA_MAX_CUSTOMERS?.trim() || 25),
   maxNumbers: Number(env.ESSORIA_MAX_QR_SLOTS ?? 0),
@@ -108,6 +111,8 @@ export class Portal {
       );
     store.transaction(() => {
       const fields = store.db.prepare("PRAGMA table_info(customers)").all();
+      if (!fields.some((c) => c.name === "referral"))
+        store.db.exec("ALTER TABLE customers ADD COLUMN referral TEXT");
       for (const field of ["paid_from", "billing_quantity", "cancel_at"])
         if (!fields.some((c) => c.name === field))
           store.db.exec(
@@ -504,6 +509,7 @@ export class Portal {
         })),
         billing: {
           ...plan,
+          trialDays: trialDays(u.referral),
           maxQuantity: this.capacity.maximum(u.id),
           metaAvailable: this.meta.allowed(u),
           ...(ownerAccess && {
@@ -790,7 +796,7 @@ export class Portal {
     const [created, row] = before?.split(".").map(Number) ?? [];
     const records = this.store.db
       .prepare(
-        `SELECT rowid, id, name, email, created, account, owner_access,
+        `SELECT rowid, id, name, email, created, referral, account, owner_access,
           trial_until, billing_state, stripe_subscription, paid_from, paid_until,
           billing_quantity, cancel_at
          FROM customers WHERE (created, rowid) < (?, ?)
@@ -813,6 +819,7 @@ export class Portal {
         name: u.name,
         email: u.email,
         created: u.created,
+        referral: u.referral,
         trialUntil: u.trial_until,
         billing: {
           ...billing,

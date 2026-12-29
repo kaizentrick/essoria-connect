@@ -674,7 +674,7 @@ function billingBlock() {
   const threshold = active && limit > 0 && remaining <= Math.ceil(limit * 0.2);
   const trial = b.trial && active;
   const usageNote = trial
-    ? "Tu saldo se comparte entre todos tus canales habilitados durante los siete días de prueba."
+    ? "Tu saldo se comparte entre todos tus canales habilitados durante la prueba."
     : "Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger.";
   const quotaTitle = trial
     ? "Envíos de prueba disponibles"

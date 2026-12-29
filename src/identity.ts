@@ -133,6 +133,7 @@ type GoogleState = {
   verifier: string;
   to: string;
   session?: string;
+  ref?: string;
 };
 export class GoogleLogin {
   constructor(
@@ -143,7 +144,7 @@ export class GoogleLogin {
   private get redirect() {
     return this.origin + "/auth/google/callback";
   }
-  start(res: Response, to: string, session?: string) {
+  start(res: Response, to: string, session?: string, ref?: string) {
     const verifier = opaque(),
       nonce = opaque();
     const state = beginFlow(this.store, this.origin, res, "google", {
@@ -151,6 +152,7 @@ export class GoogleLogin {
       nonce,
       to: safeDestination(to),
       session,
+      ref,
     });
     const params = new URLSearchParams({
       client_id: this.conf.clientId,
@@ -221,6 +223,7 @@ export class GoogleLogin {
       email,
       authority,
       session: intent.session,
+      ref: intent.ref,
       to: intent.to,
     };
   }

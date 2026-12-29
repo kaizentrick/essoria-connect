@@ -1,4 +1,5 @@
 import { icon, type Availability } from "./home.js";
+import { isTrialPartner, plan, trialDays } from "./plan.js";
 
 export const signInPages = {
   entrar: [
@@ -23,7 +24,7 @@ export const signInPages = {
   ],
   confirmar: [
     "Ya casi estás.",
-    "Completa tu perfil para comenzar la prueba de siete días.",
+    "Completa tu perfil para comenzar la prueba sin tarjeta.",
     "Crear mi cuenta",
   ],
   restablecer: [
@@ -33,7 +34,7 @@ export const signInPages = {
   ],
   "alta-google": [
     "Completa tu perfil.",
-    "Elige cómo te identificará Essoria. Tu prueba dura siete días y no requiere tarjeta.",
+    "Elige cómo te identificará Essoria. Tu prueba no requiere tarjeta.",
     "Crear mi cuenta",
   ],
 } as const;
@@ -47,7 +48,11 @@ const terms =
 const google = `<button type="button" id="google-signin" disabled><span aria-hidden="true"><img src="/assets/platforms/google-signin.png" width="40" height="40" alt=""></span>Continuar con Google</button>
 <div class="signin-divider">o con tu correo</div>`;
 
-export function signInBody(mode: LoginPage, state: Availability) {
+export function signInBody(
+  mode: LoginPage,
+  state: Availability,
+  source?: unknown,
+) {
   const [title, info, submit] = signInPages[mode];
   const register = mode === "registro",
     login = mode === "entrar",
@@ -59,14 +64,25 @@ export function signInBody(mode: LoginPage, state: Availability) {
   const email = register || login || recovery;
   const action = register && state.mail ? "Continuar con correo" : submit;
   const full = (enroll || register) && state.qrAvailable?.() === false;
+  const ref =
+    register && isTrialPartner(source, state.trialPartners)
+      ? source
+      : undefined;
+  const duration = ref ? ` de ${trialDays(ref)} días` : "";
+  const intro = full
+    ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar.`
+    : ref
+      ? `Con la invitación de ${ref === "kaizentrick" ? "KaizenTrick" : ref} tienes ${trialDays(ref)} días de prueba sin tarjeta al crear tu cuenta. Incluye un número de WhatsApp por QR y ${plan.trialSendRequests} solicitudes de envío en total. Los canales oficiales de Meta siguen en prueba privada.`
+      : info;
   return `<div class="auth-layout sign-in"><div>
-    <h1>${title}</h1><p class="lead">${full ? "Ahora mismo no hay plazas QR libres. Los siete días de prueba empiezan al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar." : info}</p>
+    <h1>${title}</h1><p class="lead">${intro}</p>
     ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}
     ${register && !full ? '<a class="text-link" href="/guias/whatsapp-qr-o-api">Riesgos de la conexión QR no oficial</a>' : ""}
     ${register ? `<p class="access-note">${icon("lock")} Tu cuenta es privada. Tú decides qué conectar.</p>` : recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} El enlace es de un solo uso y dura 15 minutos.</p>` : ""}
     </div>
     <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}">
       <div id="signin-fields">
+        ${ref ? `<input type="hidden" name="ref" value="${ref}">` : ""}
         ${(login || register) && state.google ? google : ""}
         ${mode === "alta-google" ? '<p class="google-identity" id="google-identity">Comprobando tu cuenta…</p>' : ""}
         ${enroll ? nameField : ""}

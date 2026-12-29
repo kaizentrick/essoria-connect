@@ -287,6 +287,7 @@ export class Service {
     this.app.use(
       siteRouter(config, {
         signupOpen: options.signupOpen,
+        trialPartners: options.trialPartners,
         qrAvailable: this.portal.capacity.limit
           ? () => this.portal.capacity.status()!.available > 0
           : undefined,

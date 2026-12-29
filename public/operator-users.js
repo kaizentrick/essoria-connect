@@ -123,6 +123,7 @@ function userDetails(user, states) {
   const body = el("div", "user-detail");
   const account = el("dl", "user-facts");
   account.append(field("Fecha de registro", date(user.created, true)));
+  if (user.referral) account.append(field("Enlace de registro", user.referral));
   account.append(
     field(
       "Acceso",
@@ -242,7 +243,12 @@ const normalize = (text) =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const digits = (text) => text.replace(/\D/g, "");
 function matches(user, query) {
-  if (!query || normalize(user.name + " " + user.email).includes(query))
+  if (query.startsWith("ref=")) return user.referral === query.slice(4);
+  if (
+    !query ||
+    user.referral?.includes(query) ||
+    normalize(user.name + " " + user.email).includes(query)
+  )
     return true;
   const phone = digits(query);
   if (!phone || !/^[+\d\s().-]+$/.test(query)) return false;

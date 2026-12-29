@@ -24,7 +24,8 @@ test("the first 20 registrations stay readable while older users load", async (t
   t.after(() => delete globalThis.document);
   const users = Array.from({ length: 50 }, (_, i) => ({
     email: `u${i}@example.test`,
-    name: "Persona " + i,
+    name: i === 30 ? "KaizenTrick" : "Persona " + i,
+    referral: i === 25 ? "kaizentrick" : null,
     billing: {},
     numbers: [],
     officialPhones: [],
@@ -73,6 +74,13 @@ test("the first 20 registrations stay readable while older users load", async (t
   search.oninput();
   assert.notEqual(rows.children[0], closed);
   assert.equal(rows.childElementCount, 11);
+  search.value = "KaizenTrick";
+  search.oninput();
+  assert.equal(rows.childElementCount, 2);
+  search.value = "ref=kaizentrick";
+  search.oninput();
+  assert.equal(rows.childElementCount, 1);
+  assert.match(byId("users-status").textContent, /^1 de 51 /);
 
   directory.clear();
   assert.equal(rows.childElementCount, 0);
