@@ -17,6 +17,21 @@ export const plan = {
   trialSendRequests: 100,
 } as const;
 
+export const referralDays = 30;
+export const trialDays = (referral?: string | null) =>
+  referral ? referralDays : plan.trialDays;
+
+export function isTrialPartner(
+  ref: unknown,
+  partners?: string[],
+): ref is string {
+  return (
+    typeof ref === "string" &&
+    /^[a-z0-9][a-z0-9-]{0,39}$/.test(ref) &&
+    !!partners?.includes(ref)
+  );
+}
+
 export function monthlyTotal(quantity: number) {
   if (!validQuantity(quantity))
     throw new Error("Cantidad de instancias fuera del rango permitido.");

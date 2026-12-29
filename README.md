@@ -6,7 +6,7 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 
 ## Qué incluye
 
-- Registro, acceso, prueba de siete días y eliminación de la cuenta.
+- Registro, acceso, prueba de siete días o 30 días con invitación de marca y eliminación de la cuenta.
 - Una cuenta de empresa puede vincular varios números. En OAuth se seleccionan los números que cada agente puede leer y responder. El portal permite revocar cada conexión.
 - `essoria_search` busca cuentas, chats, contactos y mensajes. Hay 21 herramientas para WhatsApp por QR y nueve para las bandejas oficiales de Meta. Permiten consultar el historial disponible, abrir y enviar fotos, audio, videos y documentos y comprobar el estado de un envío. El catálogo se filtra según los permisos.
 - MCP 2026-07-28 en `/mcp`, compatibilidad con clientes anteriores, OAuth con PKCE y puente stdio. Cada agente recibe una autorización revocable.
@@ -29,6 +29,12 @@ Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reuti
 El panel se genera en `src/workspace.ts` y se actualiza desde `public/workspace.js`. En **Instancias** puedes buscar por nombre o teléfono, actualizar el estado y usar el lápiz del detalle para cambiar el nombre sin reconectar el dispositivo. **Agentes** muestra los permisos y permite revocarlos. **Conexiones** permite administrar los canales oficiales y abrir cada instancia QR. En **Mensajes** eliges una cuenta para consultar sus conversaciones disponibles. En los chats de WhatsApp QR puedes responder con texto y descargar adjuntos disponibles. Las plantillas son exclusivas de WhatsApp Business. En **Mi cuenta** puedes consultar el saldo y los ajustes de seguridad, elegir cuántas instancias contratar, gestionar pagos y cancelar la renovación. El **Dashboard** de administración se abre en `/dashboard` con la clave del operador.
 
 Durante la prueba privada de Meta, `/acceso-meta` recoge un correo y el consentimiento. En **Dashboard → Soporte → Acceso temprano a Meta** puedes revisar las solicitudes. La invitación a la prueba se gestiona por separado. En **Usuarios** puedes consultar la última [copia diaria en R2](docs/deployment.md#recuperación-local-y-r2) si está configurada.
+
+## Invitaciones de marca
+
+Con el registro abierto, habilita `ESSORIA_TRIAL_PARTNERS=kaizentrick` en el servidor para ofrecer 30 días en total a nuevas cuentas desde `/registro?ref=kaizentrick`. Para varias marcas, separa los códigos por comas. Cada código admite de 1 a 40 caracteres entre letras minúsculas ASCII, dígitos y guiones. Debe empezar por una letra o un dígito. Si omites la variable o el enlace no contiene un código válido se ofrece la prueba normal de siete días.
+
+En **Dashboard → Usuarios**, busca `ref=kaizentrick` para contar solo las altas de esa marca. Revisa **Enlace de registro** en cada ficha. El código identifica el enlace utilizado, incluso si alguien lo reenvía. No acredita visitas al sitio de la marca. La promoción no se acumula, no modifica cuentas existentes y mantiene un número QR, 100 solicitudes de envío en total y cero cobros automáticos. Al deshabilitar una marca se conservan los plazos ya concedidos.
 
 ## Ejecutar en tu servidor
 

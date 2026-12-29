@@ -88,6 +88,7 @@ const auth = byId("auth-form");
 if (auth) {
   const mode = auth.dataset.mode,
     mail = auth.dataset.mail === "true",
+    ref = auth.elements.ref?.value,
     query = new URLSearchParams(location.search),
     pending = query.get("oauth"),
     submit = auth.querySelector("button[type=submit]"),
@@ -129,6 +130,7 @@ if (auth) {
     await request("/api/app/email/request", {
       email: email.value.trim(),
       purpose,
+      ref,
       to,
     });
     acknowledge(
@@ -159,7 +161,8 @@ if (auth) {
   } else if (mode === "alta-google") {
     request("/api/app/google/pending")
       .then((v) => {
-        byId("google-identity").textContent = "Google · " + v.email;
+        byId("google-identity").textContent =
+          "Google · " + v.email + " · " + v.trialDays + " días de prueba";
         busy(false);
       })
       .catch(() => {
@@ -192,7 +195,7 @@ if (auth) {
     notice("Contraseña guardada. Inicia sesión con tu nueva contraseña.");
   google?.addEventListener("click", () =>
     run(async () => {
-      const { url } = await request("/api/app/google/start", { to });
+      const { url } = await request("/api/app/google/start", { to, ref });
       location.assign(url);
     }),
   );

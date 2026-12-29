@@ -5,17 +5,18 @@ export const metaHistoryAccess =
   "Con un permiso independiente, el agente puede consultar en Instagram y Messenger mensajes disponibles en Meta, incluso anteriores a la conexión o de más de 30 días. Essoria consulta el contenido anterior a la vinculación directamente en Meta. Las referencias temporales para recorrerlo vencen en un máximo de 15 minutos. En WhatsApp Business, el permiso incluye el historial que la aplicación haya compartido con Essoria, si está disponible.";
 
 export const privacy = {
-  updated: "2026-12-26",
+  updated: "2026-12-29",
   title: "Aviso de privacidad",
   description:
     "Cómo utilizamos, protegemos y eliminamos tus datos de Essoria, Google y los canales de Meta.",
   body: `<div class="document-opening"><h1>Privacidad en Essoria.</h1>
-  <p>Versión del 26 de diciembre de 2026 · México</p></div>
+  <p>Versión del 29 de diciembre de 2026 · México</p></div>
   <article class="reading-copy">
     <h2>Quién es responsable</h2>
     <p>KaizenTrick, S.A.P.I. de C.V., con domicilio en Blvd. Palmas Hills 1, Villa de las Palmas, C.P. 52787, Naucalpan de Juárez, Estado de México, México, es responsable de Essoria. Puedes <a href="/contacto">contactarnos aquí</a> o escribir a <a href="mailto:contacto@kaizentrick.com">contacto@kaizentrick.com</a>.</p>
     <h2>Cuenta y acceso</h2>
     <p>Usamos tu nombre, correo, registros de sesión y, si tienes contraseña, su huella protegida, para abrir y proteger tu espacio. Purelymail entrega confirmaciones, avisos de acceso y enlaces de recuperación. Estos enlaces caducan en 15 minutos y solo pueden utilizarse una vez.</p>
+    <p>Si te registras con una invitación, guardamos el código de la marca junto a tu cuenta para aplicar la promoción y saber qué enlace utilizaste. Usar el enlace no da a la marca acceso a tu cuenta ni a tus conversaciones.</p>
     <p>Si eliges Google, recibimos un identificador de cuenta y tu correo verificado para autenticarte o vincular tu cuenta con tu autorización. No pedimos acceso a tus mensajes de Gmail, Drive ni contactos. Respetamos la <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">política de datos de Google</a>, incluidos sus requisitos de uso limitado. Puedes desvincular Google en Mi cuenta y <a href="https://myaccount.google.com/connections" rel="noopener">retirar el acceso en Google</a>.</p>
     <h2>Soporte</h2>
     <p>Si nos escribes por el formulario, guardamos tu correo, consulta, folio, fechas, estado y las respuestas del equipo para atender tu solicitud y darle seguimiento. Solo el operador puede consultar la bandeja. Las respuestas se envían a la dirección que indicaste mediante Purelymail. Verificamos tu identidad antes de tratar datos privados de una cuenta. Puedes solicitar la eliminación de tu consulta con el folio.</p>

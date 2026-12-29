@@ -12,7 +12,7 @@ La empresa contrata una sola suscripción mensual. El precio final se muestra en
 
 ## Acceso y consumo
 
-- La prueba comienza al crear la cuenta. Dura siete días, sin tarjeta ni renovación automática. Incluye una instancia QR y 100 solicitudes de envío en total entre los canales disponibles.
+- La prueba comienza al crear la cuenta y dura siete días, o 30 días en total con un enlace de marca habilitado. No requiere tarjeta ni se renueva automáticamente. Incluye una instancia QR y 100 solicitudes de envío en total entre los canales disponibles.
 - La primera compra requiere confirmación en Stripe Checkout. Al activarse el pago termina la prueba y comienza el período mensual de la empresa.
 - Cada instancia admite un número QR. En el plan pagado no hay tope mensual de envíos QR. Durante la prueba y en el plan pagado, el intervalo mínimo es de 3 segundos y el máximo es de 120 solicitudes en una hora móvil por número. Texto y archivos comparten el ritmo. Un envío rechazado por frecuencia no se pone en cola. La vinculación QR es no oficial, puede sufrir restricciones y no admite campañas masivas.
 - Hasta cinco conexiones de agente por empresa. Una conexión puede acceder a varios números seleccionados. Volver a autorizar el mismo cliente sustituye su autorización anterior.
@@ -49,6 +49,7 @@ Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, e
 | `ESSORIA_STRIPE_WEBHOOK_SECRET` | Firma del destino correspondiente a la misma cuenta y modo |
 | `ESSORIA_COMMERCIAL_READY` | Permitir compras y cambios de cantidad únicamente con `true` |
 | `ESSORIA_SIGNUP_OPEN` | Abrir el registro de nuevos clientes de forma independiente |
+| `ESSORIA_TRIAL_PARTNERS` | Códigos de marcas con prueba de 30 días separados por comas. Vacío por defecto |
 
 La clave de la aplicación necesita escribir clientes, sesiones de Checkout, suscripciones y portal. Requiere leer la cuenta, productos, precios, facturas y pagos de factura, cargos y Payment Intents. No necesita emitir reembolsos, editar datos bancarios ni iniciar transferencias. Limita el modo de pruebas a una instalación de loopback con datos aislados.
 

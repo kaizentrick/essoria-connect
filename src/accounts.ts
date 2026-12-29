@@ -4,7 +4,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { z } from "zod";
-import { plan } from "./plan.js";
+import { isTrialPartner, trialDays } from "./plan.js";
 import type { Request, Response } from "express";
 import type { Portal } from "./portal.js";
 import { hash } from "./store.js";
@@ -72,8 +72,9 @@ type Link = {
   user?: string;
   salt?: string;
   to: string;
+  ref?: string;
 };
-type Enrollment = { subject: string; email: string; to: string };
+type Enrollment = { subject: string; email: string; to: string; ref?: string };
 type Route = (
   method: "post" | "get",
   path: string,
@@ -93,6 +94,10 @@ export class Accounts {
     const { store, options, config, router } = portal,
       { db } = store;
     const origin = config.publicUrl;
+    const ref = z
+      .string()
+      .refine((s) => isTrialPartner(s, options.trialPartners))
+      .optional();
     this.outbox = new Outbox(
       store,
       origin,
@@ -120,10 +125,15 @@ export class Accounts {
       if (this.outbox.enabled)
         throw new Error("Confirma tu dirección desde la página de registro.");
       portal.rate(req, "register", 5, 86400000);
-      const v = profile.extend({ email, password }).strict().parse(req.body);
+      const v = profile
+        .extend({ email, password, ref })
+        .strict()
+        .parse(req.body);
       const salt = opaque(),
         pwd = await passwordHash(v.password, salt);
-      store.transaction(() => this.create(v.email, v.name, salt, pwd, res));
+      store.transaction(() =>
+        this.create(v.email, v.name, salt, pwd, res, v.ref),
+      );
       res.status(201).json({ ok: true });
     });
     route("post", "/api/app/login", async (req, res) => {
@@ -166,6 +176,7 @@ export class Accounts {
         .object({
           email,
           purpose: z.enum(actions),
+          ref,
           to: z.string().max(250).optional(),
         })
         .strict()
@@ -187,11 +198,12 @@ export class Accounts {
             purpose,
             email: v.email,
             to: safeDestination(v.to),
+            ref: purpose === "register" ? v.ref : undefined,
             user: u ? String(u.id) : undefined,
             salt: u ? String(u.salt) : undefined,
           };
           store.put("auth-link", addr, hash(key), link, now + 15 * 60000);
-          this.outbox.enqueue(v.email, purpose, key);
+          this.outbox.enqueue(v.email, purpose, key, trialDays(link.ref));
         }
       });
       res.status(202).json({ ok: true });
@@ -241,7 +253,7 @@ export class Accounts {
           return "/entrar?cambio=1";
         }
         if (v.purpose === "register")
-          this.create(link.email, v.name, salt, digest, res);
+          this.create(link.email, v.name, salt, digest, res, link.ref);
         else this.enter(link.user!, link.email, res);
         return link.to;
       });
@@ -255,6 +267,7 @@ export class Accounts {
       const v = z
         .object({
           link: z.boolean().optional(),
+          ref,
           to: z.string().max(250).optional(),
         })
         .strict()
@@ -265,6 +278,7 @@ export class Accounts {
           res,
           safeDestination(v.to),
           v.link ? hash(cookie(req, "essoria_session")!) : undefined,
+          v.link ? undefined : v.ref,
         ),
       });
     });
@@ -311,7 +325,11 @@ export class Accounts {
         if (lookup(google.email))
           return void res.redirect(303, "/entrar?google=vincular");
         if (!google.authority)
-          return void res.redirect(303, "/registro?google=correo");
+          return void res.redirect(
+            303,
+            "/registro?google=correo" +
+              (google.ref ? "&ref=" + google.ref : ""),
+          );
         if (!options.signupOpen)
           return void res.redirect(303, "/solicitar-acceso");
         const key = opaque();
@@ -320,7 +338,12 @@ export class Accounts {
           "auth-enroll",
           hash(google.email),
           hash(key),
-          { email: google.email, subject: google.subject, to: google.to },
+          {
+            email: google.email,
+            subject: google.subject,
+            to: google.to,
+            ref: google.ref,
+          },
           Date.now() + loginStateTTL,
         );
         res.cookie("essoria_enroll", key, secureCookie(origin, loginStateTTL));
@@ -346,16 +369,24 @@ export class Accounts {
       if (!intent || !this.google) throw invalid();
       return { id, intent };
     };
-    route("get", "/api/app/google/pending", (req, res) =>
-      res.json({ email: pending(req).intent.email }),
-    );
+    route("get", "/api/app/google/pending", (req, res) => {
+      const { intent } = pending(req);
+      res.json({ email: intent.email, trialDays: trialDays(intent.ref) });
+    });
     route("post", "/api/app/google/complete", (req, res) => {
       portal.rate(req, "register", 5, 86400000);
       const { name } = profile.strict().parse(req.body);
       const { intent, id } = pending(req);
       store.transaction(() => {
         store.remove("auth-enroll", hash(intent.email), id);
-        const created = this.create(intent.email, name, opaque(), "", res);
+        const created = this.create(
+          intent.email,
+          name,
+          opaque(),
+          "",
+          res,
+          intent.ref,
+        );
         db.prepare("INSERT INTO google_identity VALUES(?,?,?)").run(
           intent.subject,
           created,
@@ -404,10 +435,15 @@ export class Accounts {
     salt: string,
     pwd: string,
     res: Response,
+    referral?: string,
   ) {
     const { store, options } = this.portal,
       { db } = store;
     if (!options.signupOpen) throw closed();
+    if (referral && !isTrialPartner(referral, options.trialPartners))
+      throw new Error(
+        "Esta invitación ya no está activa. Vuelve a la página de registro.",
+      );
     if (db.prepare("SELECT id FROM customers WHERE email=?").get(email))
       throw new Error(
         "No se pudo crear la cuenta. Si ya tienes acceso, inicia sesión.",
@@ -424,9 +460,10 @@ export class Accounts {
       );
     const id = randomUUID(),
       a = store.createAccount("Cuenta-" + id.slice(0, 12)),
+      days = trialDays(referral),
       now = Date.now();
     db.prepare(
-      "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version) VALUES(?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version,referral) VALUES(?,?,?,?,?,?,?,?,?,?)",
     ).run(
       id,
       email,
@@ -435,12 +472,13 @@ export class Accounts {
       salt,
       a.id,
       now,
-      now + plan.trialDays * 86400000,
-      "2026-12-24",
+      now + days * 86400000,
+      "2026-12-29",
+      referral ?? null,
     );
     this.invalidate(email);
     this.portal.newSession(id, res);
-    this.outbox.enqueue(email, "welcome");
+    this.outbox.enqueue(email, "welcome", undefined, days);
     this.portal.options.diagnostics?.track({
       event: "account",
       outcome: "created",

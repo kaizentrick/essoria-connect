@@ -4,6 +4,7 @@ import { amountLabel, money, plan, maxQuantity } from "./plan.js";
 // The public website uses only the availability flags supplied by the server.
 export type Availability = {
   signupOpen: boolean;
+  trialPartners?: string[];
   paidPlan: boolean;
   google?: boolean;
   mail?: boolean;
