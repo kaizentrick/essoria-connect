@@ -370,7 +370,7 @@ test("disconnect and Essoria account removal retire local and remote subscriptio
   );
 });
 
-test("one seven-day trial balances QR, Messenger, Instagram and Cloud API together across retries and number replacement", async (t) => {
+test("trial shares only the official allowance across Messenger, Instagram and Cloud API, independently of QR", async (t) => {
   const f = await fixture(t);
   const [page, ig] = (await f.connect()).channels;
   const cloud = await f.connect("existing");
@@ -380,16 +380,18 @@ test("one seven-day trial balances QR, Messenger, Instagram and Cloud API togeth
   const { account, billing } = await me();
   assert.equal(billing.metaAvailable, true);
   assert.equal(billing.numberLimit, 1);
-  assert.equal(billing.trialSendRequests, 100);
+  assert.equal(billing.trialSendRequests, null);
+  assert.equal(billing.officialSendRequests, 5000);
   // Simulate accepted sends from earlier in the same trial.
   const u = f.service.store.db
     .prepare("SELECT * FROM customers WHERE email=?")
     .get(email);
-  for (let i = 0; i < 96; i++) f.service.portal.reserveReply(u);
+  for (let i = 0; i < 4997; i++) f.service.portal.reserveReply(u);
   const check = () => f.service.portal.checkSend(account.id, "qr-test");
   check();
   check();
-  assert.equal((await me()).usage.requests, 97);
+  assert.equal((await me()).billing.qrUsed, 1);
+  assert.equal((await me()).usage.requests, 4997);
   await f.hook(fb());
   await f.hook(fb("instagram", "99001", "ig.trial"));
   await f.hook(
@@ -419,14 +421,17 @@ test("one seven-day trial balances QR, Messenger, Instagram and Cloud API togeth
       assert.equal((await f.api("send", request)).status, 200);
   }
   assert.equal(f.replyCount(), 3);
-  assert.deepEqual((await me()).usage, { requests: 100, monthlyLimit: 100 });
+  assert.deepEqual((await me()).usage, { requests: 5000, monthlyLimit: 5000 });
   for (const request of replies) {
     const blocked = await f.api("send", {
       ...request,
       requestId: randomUUID(),
     });
     assert.equal(blocked.status, 429);
-    assert.match((await blocked.json()).error, /100 solicitudes/);
+    assert.match(
+      (await blocked.json()).error,
+      /5000 respuestas de los canales oficiales/,
+    );
     assert.equal((await f.api("send", request)).status, 200);
   }
   assert.equal(f.replyCount(), 3);
@@ -440,11 +445,9 @@ test("one seven-day trial balances QR, Messenger, Instagram and Cloud API togeth
   });
   assert.equal(next.status, 201);
   const replacement = (await next.json()).id;
-  assert.throws(
-    () => f.service.portal.checkSend(replacement, "new-qr"),
-    /100 solicitudes/,
-  );
-  assert.equal((await me()).usage.requests, 100);
+  f.service.portal.checkSend(replacement, "new-qr");
+  assert.equal((await me()).billing.qrUsed, 2);
+  assert.equal((await me()).usage.requests, 5000);
   const fresh = await f.hook(
     fb("page", "12345", "msg2", "Otro mensaje", Date.now() + 1),
   );
@@ -480,5 +483,5 @@ test("a QR trial seat does not limit the number of separately authorized Meta ac
     await f.call("/api/app/me", f.session)
   ).json();
   assert.equal(billing.numberLimit, 1);
-  assert.equal(usage.monthlyLimit, 100);
+  assert.equal(usage.monthlyLimit, 5000);
 });

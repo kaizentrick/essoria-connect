@@ -113,9 +113,7 @@ function quota(u) {
 function usageLines({ billing: b, usage: u }) {
   const meter = quota(u);
   if (u.cycle === "month") return [meter + " por QR", "Este mes · UTC"];
-  if (u.cycle === "subscription")
-    return [format(b.qrUsed) + " por QR", meter + " oficiales"];
-  return [meter, "Solicitudes de prueba"];
+  return [format(b.qrUsed) + " por QR", meter + " oficiales"];
 }
 function userDetails(user, states) {
   const b = user.billing,
@@ -142,14 +140,10 @@ function userDetails(user, states) {
       account.append(field("Cancelación programada", date(b.cancelAt, true)));
     if (b.quantity)
       account.append(field("Instancias contratadas", format(b.quantity)));
-    account.append(
-      field(
-        "Solicitudes por QR",
-        format(b.qrUsed) + (b.paid ? " · Sin tope mensual" : ""),
-      ),
-    );
-    account.append(field("Respuestas oficiales", quota(u)));
-  } else if (u.cycle === "month") {
+  } else if (b.trial || b.state === "trialing") {
+    account.append(field("Fin de la prueba", date(trialEnd(user), true)));
+  }
+  if (u.cycle === "month") {
     account.append(
       field(
         "Solicitudes por QR del mes UTC",
@@ -157,9 +151,13 @@ function userDetails(user, states) {
       ),
     );
   } else {
-    if (b.trial || b.state === "trialing")
-      account.append(field("Fin de la prueba", date(trialEnd(user), true)));
-    account.append(field("Solicitudes de prueba", quota(u)));
+    account.append(
+      field(
+        "Solicitudes por QR",
+        format(b.qrUsed) + (b.accessActive ? " · Sin tope mensual" : ""),
+      ),
+      field("Respuestas oficiales", quota(u)),
+    );
   }
   const numbers = el("div", "user-numbers");
   numbers.append(el("h3", "", "Números de WhatsApp"));

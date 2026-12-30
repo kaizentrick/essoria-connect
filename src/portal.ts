@@ -120,7 +120,9 @@ export class Portal {
               field +
               " INTEGER NOT NULL DEFAULT 0",
           );
-      // Migrate existing trial usage once. Do not modify the immutable per-request ledger.
+      const qrRequests = `(SELECT COUNT(*) FROM send_usage s WHERE s.account=c.account OR s.account IN
+            (SELECT account FROM company_numbers n WHERE n.customer=c.id)) +
+           COALESCE((SELECT SUM(requests) FROM removed_number_usage r WHERE r.customer=c.id),0)`;
       if (!store.get("meta", "", "trial-meter-v1")) {
         const hasInbox = store.db
           .prepare(
@@ -130,12 +132,24 @@ export class Portal {
         store.db
           .exec(`INSERT OR IGNORE INTO billing_usage(user_id,cycle,requests)
           SELECT c.id,'trial',
-           (SELECT COUNT(*) FROM send_usage s WHERE s.account=c.account OR s.account IN
-            (SELECT account FROM company_numbers n WHERE n.customer=c.id)) +
-           ${hasInbox ? "(SELECT COUNT(*) FROM meta_messages m WHERE m.customer=c.id AND m.outgoing=1) +" : ""}
-           COALESCE((SELECT SUM(requests) FROM removed_number_usage r WHERE r.customer=c.id),0)
+           ${qrRequests}
+           ${hasInbox ? "+ (SELECT COUNT(*) FROM meta_messages m WHERE m.customer=c.id AND m.outgoing=1)" : ""}
           FROM customers c WHERE c.owner_access=0 AND c.stripe_subscription IS NULL`);
         store.put("meta", "", "trial-meter-v1", true);
+      }
+      if (!store.get("meta", "", "trial-meter-v2")) {
+        // The old trial meter combined both channels. Keep its total, including
+        // removed numbers, without counting QR requests from paid periods twice.
+        store.db.exec(`INSERT INTO billing_usage(user_id,cycle,requests)
+          SELECT c.id,'qr/trial',MIN(b.requests,MAX(0,${qrRequests} -
+            COALESCE((SELECT SUM(requests) FROM billing_usage p
+              WHERE p.user_id=c.id AND p.cycle GLOB 'qr/*'),0)))
+          FROM customers c JOIN billing_usage b ON b.user_id=c.id
+          WHERE b.cycle='trial' AND b.requests>0;
+          UPDATE billing_usage AS b SET requests=b.requests-q.requests
+          FROM billing_usage q WHERE b.cycle='trial' AND q.cycle='qr/trial'
+            AND b.user_id=q.user_id AND q.requests>0`);
+        store.put("meta", "", "trial-meter-v2", true);
       }
     });
     this.capacity = new QrCapacity(
@@ -767,7 +781,7 @@ export class Portal {
     return {
       numberLimit: this.numberLimit(u),
       paid: u.owner_access !== 1 && paid,
-      qrUsed: paid ? this.cycleUsage(u, "qr/") : undefined,
+      qrUsed: u.owner_access === 1 ? undefined : this.cycleUsage(u, "qr/"),
       trial:
         u.owner_access !== 1 &&
         !u.paid_from &&
@@ -829,11 +843,6 @@ export class Portal {
             billing.paid && validQuantity(u.billing_quantity)
               ? amountLabel(u.billing_quantity)
               : null,
-          // Preserve the last cycle's QR count after the paid term lapses.
-          qrUsed:
-            cycle === "subscription"
-              ? (billing.qrUsed ?? this.cycleUsage(u, "qr/"))
-              : undefined,
         },
         usage: { ...this.usageStatus(u), cycle },
         numbers: this.numbers(u).map((a) => {
@@ -1236,7 +1245,7 @@ export class Portal {
   requestLimit(u: any): number | null {
     if (u.owner_access === 1) return null;
     if (!this.entitled(u)) return 0;
-    return this.isPaid(u) ? plan.officialSendRequests : plan.trialSendRequests;
+    return plan.officialSendRequests;
   }
   private usageCycle(u: any) {
     return u.paid_from && u.stripe_subscription
@@ -1302,8 +1311,7 @@ export class Portal {
         return;
       if (u.owner_access !== 1) {
         this.reservePace(u, account);
-        if (this.isPaid(u)) this.bump(u, "qr/");
-        else this.reserveReply(u);
+        this.bump(u, "qr/");
       }
       db.prepare("INSERT INTO send_usage VALUES(?,?,?,?)").run(
         account,
@@ -1321,22 +1329,13 @@ export class Portal {
       )
       .run(u.id, prefix + this.usageCycle(u));
   }
-  // Called in the same transaction that accepts the unique QR/Meta operation.
-  // Authorized review passes share the trial allowance, never the owner's.
+  // Called in the same transaction that accepts a unique official reply.
   reserveReply(u: any) {
     if (u.owner_access === 1) return;
-    const paid = this.isPaid(u);
-    const limit = paid ? plan.officialSendRequests : plan.trialSendRequests;
-    if (this.companyUsage(u) >= limit)
+    if (this.companyUsage(u) >= plan.officialSendRequests)
       throw Object.assign(
         new Error(
-          paid
-            ? "Alcanzaste las " +
-                limit +
-                " respuestas de los canales oficiales de este período. Puedes seguir recibiendo mensajes."
-            : "Agotaste las " +
-                limit +
-                " solicitudes de prueba compartidas entre tus canales.",
+          `Alcanzaste las ${plan.officialSendRequests} respuestas de los canales oficiales de este período. Puedes seguir recibiendo mensajes.`,
         ),
         { status: 429 },
       );

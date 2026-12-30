@@ -21,7 +21,7 @@ test("monthly usage stays isolated when a full database defers indexing and retr
   portal.checkSend(extra, "one");
   db.prepare("INSERT INTO send_usage VALUES(?,?,'2000-01',0)").run(main, "old");
   portal.checkSend(other, "one");
-  db.exec("UPDATE billing_usage SET requests=7 WHERE user_id='trial'");
+  for (let i = 0; i < 7; i++) portal.reserveReply(user.get("trial"));
   db.exec("DROP INDEX usage_month; VACUUM");
   const pages = db.prepare("PRAGMA page_count").get().page_count,
     index = db.prepare(

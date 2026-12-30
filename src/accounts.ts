@@ -473,7 +473,7 @@ export class Accounts {
       a.id,
       now,
       now + days * 86400000,
-      "2026-12-29",
+      "2026-12-30",
       referral ?? null,
     );
     this.invalidate(email);

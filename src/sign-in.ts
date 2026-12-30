@@ -1,6 +1,8 @@
 import { icon, type Availability } from "./home.js";
 import { isTrialPartner, plan, trialDays } from "./plan.js";
 
+const trialTerms = `Incluye un número de WhatsApp por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Los canales oficiales de Meta siguen en prueba privada.`;
+
 export const signInPages = {
   entrar: [
     "Inicia sesión.",
@@ -9,7 +11,7 @@ export const signInPages = {
   ],
   registro: [
     "Crea tu cuenta.",
-    "Prueba Essoria siete días sin tarjeta con un número de WhatsApp por QR. Los canales oficiales de Meta siguen en prueba privada.",
+    `Prueba Essoria siete días sin tarjeta. ${trialTerms}`,
     "Crear mi cuenta",
   ],
   recuperar: [
@@ -78,7 +80,7 @@ export function signInBody(
   const intro = full
     ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar.`
     : ref
-      ? `Con la invitación de ${inviter} tienes ${trialDays(ref)} días de prueba sin tarjeta al crear tu cuenta. Incluye un número de WhatsApp por QR y ${plan.trialSendRequests} solicitudes de envío en total. Los canales oficiales de Meta siguen en prueba privada.`
+      ? `Con la invitación de ${inviter} tienes ${trialDays(ref)} días de prueba sin tarjeta al crear tu cuenta. ${trialTerms}`
       : info;
   return `<div class="auth-layout sign-in"><div>
     <h1>${title}</h1><p class="lead">${intro}</p>

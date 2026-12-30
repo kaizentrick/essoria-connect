@@ -153,6 +153,17 @@ test("brand invitations are opt-in, exact, and limited to new registrations", as
   const page = async (query) => (await f.get("/registro" + query)).text();
   const offer = await page("?ref=kaizentrick");
   assert.match(offer, /KaizenTrick tienes 30 días de prueba sin tarjeta/);
+  for (const url of [
+    "/registro",
+    "/precios",
+    "/terminos",
+    "/guias/dos-numeros-whatsapp",
+  ]) {
+    const html = await (await f.get(url)).text();
+    assert.match(html, /sin tope mensual|no tienen tope mensual/);
+    assert.doesNotMatch(html, /100 solicitudes|null solicitudes/);
+  }
+  assert.match(offer, /QR sin tope mensual de envíos/);
   assert.match(offer, /name="ref" value="kaizentrick"/);
   for (const query of [
     "",
@@ -181,7 +192,8 @@ test("brand invitations are opt-in, exact, and limited to new registrations", as
   const me = await (await f.get("/api/app/me", session(created))).json();
   assert.equal(me.billing.trialDays, 30);
   assert.equal(me.billing.numberLimit, 1);
-  assert.equal(me.usage.monthlyLimit, 100);
+  assert.equal(me.billing.trialSendRequests, null);
+  assert.equal(me.usage.monthlyLimit, 5000);
   assert.equal(me.billing.enabled, false);
   assert.doesNotMatch(JSON.stringify(me), /kaizentrick|studio-2/i);
   assert.equal(
@@ -201,6 +213,38 @@ test("brand invitations are opt-in, exact, and limited to new registrations", as
   assert.equal(normal.trialUntil - normal.created, 7 * 86400000);
 });
 
+test("standard and invited accounts can send past 100 by QR until expiry, with paid pacing and a separate official allowance", async (t) => {
+  const f = await fixture(t, { trialPartners: ["kaizentrick"] });
+  const me = async (cookie) => (await f.get("/api/app/me", cookie)).json();
+  const cookies = [
+    await f.joinUser(email),
+    await f.joinUser("invited@example.test", "kaizentrick"),
+  ];
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  for (const [index, cookie] of cookies.entries()) {
+    const { account, billing } = await me(cookie);
+    assert.equal(billing.trialDays, index ? 30 : 7);
+    assert.equal(billing.numberLimit, 1);
+    const send = (id) => f.service.portal.checkSend(account.id, String(id));
+    for (let i = 1; i <= 120; i++) {
+      send(i);
+      send(i);
+      t.mock.timers.tick(3000);
+    }
+    assert.throws(() => send(121), /Espera/);
+    t.mock.timers.tick(3600000 - 120 * 3000);
+    send(121);
+    assert.throws(() => send(122), /Espera/);
+    const after = await me(cookie);
+    assert.equal(after.billing.qrUsed, 121);
+    assert.deepEqual(after.usage, { requests: 0, monthlyLimit: 5000 });
+    f.db
+      .prepare("UPDATE customers SET trial_until=0 WHERE account=?")
+      .run(account.id);
+    assert.throws(() => send(122), /acceso activo/);
+  }
+});
+
 test("social invitations name Essoria and preserve each enabled source for the operator", async (t) => {
   const trialPartners = [
     "essoria-facebook",
@@ -216,6 +260,7 @@ test("social invitations name Essoria and preserve each enabled source for the o
       /invitación de Essoria tienes 30 días de prueba sin tarjeta/,
     );
     assert.ok(offer.includes(`name="ref" value="${ref}"`));
+    assert.match(offer, /QR sin tope mensual de envíos/);
     const email = ref + "@example.test";
     assert.ok(await f.joinUser(email, ref));
     const user = f.service.portal
