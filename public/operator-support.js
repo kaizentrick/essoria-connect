@@ -15,7 +15,7 @@ const date = new Intl.DateTimeFormat("es-MX", {
   hourCycle: "h23",
 });
 
-export function createSupportInbox(getKey, unauthorized) {
+export function createSupportInbox(getHeaders, unauthorized) {
   const rows = el("support-rows"),
     status = el("support-status"),
     badge = el("support-count"),
@@ -143,8 +143,7 @@ export function createSupportInbox(getKey, unauthorized) {
     request = new AbortController();
     const { signal } = request;
     const options = {
-      headers: { Authorization: "Bearer " + getKey() },
-      credentials: "omit",
+      headers: getHeaders(),
       cache: "no-store",
       redirect: "error",
       signal,

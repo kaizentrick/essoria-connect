@@ -10,12 +10,16 @@ import { initialize, loadConfig } from "../dist/config.js";
 import { fakeDriver, fixture } from "./helpers.mjs";
 import { AgentEvents } from "../dist/events.js";
 import { topic } from "../public/product.js";
-export async function portalFixture(t, { signupOpen = true, ...limits } = {}) {
+export async function portalFixture(
+  t,
+  { signupOpen = true, publicUrl, ...limits } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-portal-"));
   initialize(dir);
   const config = loadConfig({
       WA_DATA_DIR: dir,
       WA_PORT: "0",
+      WA_PUBLIC_URL: publicUrl,
       WA_AUTO_START: "false",
     }),
     fake = fakeDriver(),
@@ -2106,6 +2110,119 @@ const operatorGet = (
     headers: { Authorization: "Bearer " + token, ...headers },
   });
 
+test("the dashboard restores only a live operator session in its own tab", async (t) => {
+  const f = await portalFixture(t);
+  const { config } = f.service;
+  const { cookie: customer } = await f.register("directory@example.test");
+  const path = "/api/operator/session";
+  const login = (origin = config.publicUrl) =>
+    fetch(f.base + path, {
+      method: "POST",
+      headers: { Origin: origin, Authorization: "Bearer " + config.adminToken },
+    });
+  assert.equal((await login("https://other.example")).status, 403);
+  const response = await login();
+  assert.equal(response.status, 200);
+  const set = response.headers.get("set-cookie");
+  assert.match(set, /HttpOnly/);
+  assert.match(set, /SameSite=Strict/);
+  assert.match(set, /Path=\/api\/operator;/);
+  const { tab, tools } = await response.json();
+  assert.ok(
+    tab && !set.includes(config.adminToken) && tab !== config.adminToken,
+  );
+  assert.ok(tools.includes("whatsapp_account_list"));
+  assert.ok(!tools.includes("whatsapp_message_send"));
+  const headers = {
+    Cookie: set.split(";")[0],
+    "X-Essoria-Dashboard": tab,
+    Origin: config.publicUrl,
+  };
+  const request = (url, method = "GET", extra, body) =>
+    fetch(f.base + url, {
+      method,
+      headers: { ...headers, ...extra },
+      body: body && JSON.stringify(body),
+    });
+  const users = "/api/operator/users";
+  for (const extra of [
+    { Cookie: customer },
+    { "X-Essoria-Dashboard": "" },
+    { "X-Essoria-Dashboard": "different-tab" },
+    { Authorization: "Bearer invalid" },
+    { Origin: "https://other.example" },
+    { "Sec-Fetch-Site": "cross-site" },
+  ]) {
+    const denied = await request(users, "GET", extra);
+    assert.ok([401, 403].includes(denied.status));
+    assert.doesNotMatch(await denied.text(), /directory@example/);
+  }
+  assert.equal((await f.get(users, headers.Cookie)).status, 401);
+  assert.equal((await request("/api/tools/list")).status, 401);
+  assert.equal((await request("/mcp", "POST")).status, 401);
+  for (let reload = 0; reload < 2; reload++) {
+    const restored = await request(path);
+    assert.equal(restored.headers.get("set-cookie"), null);
+    assert.deepEqual(await restored.json(), { operator: true, tools });
+    assert.equal((await (await request(users)).json()).users.length, 1);
+    assert.equal(
+      (await request("/api/operator/support?summary=1")).status,
+      200,
+    );
+  }
+  const call = (name) =>
+    request(
+      "/api/operator/tools",
+      "POST",
+      { "Content-Type": "application/json" },
+      { name, arguments: {} },
+    );
+  assert.equal((await call("whatsapp_account_list")).status, 200);
+  assert.equal((await call("whatsapp_message_send")).status, 403);
+  assert.equal(
+    (await request(path, "DELETE", { Origin: "https://other.example" })).status,
+    403,
+  );
+  const logout = await request(path, "DELETE");
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get("set-cookie"), /Expires=Thu, 01 Jan 1970/);
+  assert.equal((await request(path)).status, 401);
+  assert.equal((await request(users)).status, 401);
+  assert.equal((await f.get("/api/app/me", customer)).status, 200);
+});
+
+test("operator sessions expire and stop working when the admin key changes", async (t) => {
+  const {
+    base,
+    service: { config },
+  } = await portalFixture(t, { publicUrl: "https://dashboard.example" });
+  const url = base + "/api/operator/session";
+  const session = async () => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Origin: config.publicUrl,
+        Authorization: "Bearer " + config.adminToken,
+      },
+    });
+    const set = response.headers.get("set-cookie");
+    assert.ok(set.includes("; Secure"));
+    const headers = {
+      Cookie: set.split(";")[0],
+      "X-Essoria-Dashboard": (await response.json()).tab,
+    };
+    return () => fetch(url, { headers });
+  };
+  const first = await session();
+  assert.equal((await first()).status, 200);
+  config.adminToken += "rotated";
+  assert.equal((await first()).status, 401);
+  const second = await session();
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 8 * 3600_000);
+  assert.equal((await second()).status, 401);
+});
+
 test("the private dashboard detects late and failed backups without returning operational secrets", async (t) => {
   const f = await portalFixture(t);
   const dir = join(f.service.config.dataDir, "maintenance");
@@ -2169,8 +2286,18 @@ test("only the direct operator credential can read the directory, never delegate
   for (const token of [delegated, "delegated-owner"]) {
     const list = await operatorGet(f, "/api/tools/list", token);
     assert.equal(list.status, 200);
-    assert.equal((await list.json()).operator, undefined);
+    const access = await list.json();
+    assert.equal(access.operator, undefined);
     assert.equal((await operatorGet(f, path, token)).status, 403);
+    const session = await fetch(f.base + "/api/operator/session", {
+      method: "POST",
+      headers: {
+        Origin: f.service.config.publicUrl,
+        Authorization: "Bearer " + token,
+      },
+    });
+    assert.equal(session.headers.get("set-cookie"), null);
+    assert.deepEqual(await session.json(), access);
   }
   const tools = await (await operatorGet(f, "/api/tools/list")).json();
   assert.equal(tools.operator, true);

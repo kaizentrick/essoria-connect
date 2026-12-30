@@ -51,9 +51,13 @@ persistent session manager. `src/cli.ts stdio` is a protocol bridge to that
 service. Standard MCP clients do not need an OpenAI, Anthropic, Google or other
 model API key here.
 
-The dashboard keeps its access key in memory, uses same-origin requests and
-checks response generation/expiry before displaying a QR. It contains no message
-composer, campaign editor or bot configuration.
+The dashboard exchanges the direct operator key for an in-memory server session.
+Reloads require both a strict HttpOnly cookie scoped to `/api/operator` and a
+random value in the current history entry. The session only covers the directory,
+support and the five instance operations used by the dashboard. MCP and the
+general tools API still require their own bearer authorization. Account keys and
+OAuth grants stay in page memory and cannot create operator sessions.
+The dashboard checks response generation and expiry before displaying a QR.
 
 History synchronization is incremental and bounded by the linked-device
 protocol. `latest_batch_received` means a latest history batch was observed, not

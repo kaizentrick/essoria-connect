@@ -33,14 +33,16 @@ test("the first 20 registrations stay readable while older users load", async (t
   }));
   const next = Promise.withResolvers(),
     pending = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async (url) => {
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.headers["X-Essoria-Dashboard"], "test");
+    assert.notEqual(options.credentials, "omit");
     if (!url.includes("?before=")) return Response.json({ users, next: "1.1" });
     pending.resolve();
     return next.promise;
   });
   const directory = createUserDirectory({}, assert.fail);
   directory.clear();
-  const loading = directory.load("test");
+  const loading = directory.load({ "X-Essoria-Dashboard": "test" });
   await pending.promise;
   const rows = byId("user-rows");
   assert.equal(rows.childElementCount, 20);

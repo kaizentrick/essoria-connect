@@ -342,7 +342,7 @@ export function createUserDirectory(states, unauthorized) {
     filter.value = "all";
     page = 0;
   }
-  async function load(key) {
+  async function load(headers) {
     const expanded = new Set(
       Array.from(
         rows.querySelectorAll("details[open] .user-identity small"),
@@ -364,10 +364,9 @@ export function createUserDirectory(states, unauthorized) {
           "/api/operator/users" +
             (next ? "?before=" + encodeURIComponent(next) : ""),
           {
-            headers: { Authorization: "Bearer " + key },
+            headers,
             signal,
             cache: "no-store",
-            credentials: "omit",
             redirect: "error",
           },
         );
