@@ -12,6 +12,10 @@ export type Availability = {
   qrAvailable?: () => boolean;
 };
 export const brand = "/assets/brand/essoria/v2";
+export const socialProfiles = {
+  LinkedIn: "https://www.linkedin.com/company/essoriaapp/",
+  Facebook: "https://www.facebook.com/profile.php?id=61598437822036",
+};
 const platforms = "/assets/platforms";
 const symbols = {
   link: '<path d="M10 13a4.5 4.5 0 0 0 6.4 0l3.5-3.5a4.5 4.5 0 0 0-6.4-6.4l-2 2M14 11a4.5 4.5 0 0 0-6.4 0l-3.5 3.5a4.5 4.5 0 0 0 6.4 6.4l2-2"/>',
@@ -82,7 +86,14 @@ export function header(path: string, state: Availability) {
 }
 export const footer = `<footer class="end"><div class="wrap">
   <div class="footer-links">
-    <div class="imprint"><a href="/" aria-label="Essoria, inicio">${logo()}</a><p>Un producto de KaizenTrick.</p></div>
+    <div class="imprint"><a href="/" aria-label="Essoria, inicio">${logo()}</a><p>Un producto de KaizenTrick.</p>
+      <p>${Object.entries(socialProfiles)
+        .map(
+          ([name, url]) =>
+            `<a class="text-link" rel="me noreferrer" href="${url}">${name}</a>`,
+        )
+        .join(" &nbsp; ")}</p>
+    </div>
     ${[
       [0, 1, 2, 3],
       [4, 10, 6, 7],

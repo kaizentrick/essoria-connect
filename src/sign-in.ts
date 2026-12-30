@@ -69,10 +69,16 @@ export function signInBody(
       ? source
       : undefined;
   const duration = ref ? ` de ${trialDays(ref)} días` : "";
+  const inviter =
+    ref === "kaizentrick"
+      ? "KaizenTrick"
+      : ref?.startsWith("essoria-")
+        ? "Essoria"
+        : ref;
   const intro = full
     ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar.`
     : ref
-      ? `Con la invitación de ${ref === "kaizentrick" ? "KaizenTrick" : ref} tienes ${trialDays(ref)} días de prueba sin tarjeta al crear tu cuenta. Incluye un número de WhatsApp por QR y ${plan.trialSendRequests} solicitudes de envío en total. Los canales oficiales de Meta siguen en prueba privada.`
+      ? `Con la invitación de ${inviter} tienes ${trialDays(ref)} días de prueba sin tarjeta al crear tu cuenta. Incluye un número de WhatsApp por QR y ${plan.trialSendRequests} solicitudes de envío en total. Los canales oficiales de Meta siguen en prueba privada.`
       : info;
   return `<div class="auth-layout sign-in"><div>
     <h1>${title}</h1><p class="lead">${intro}</p>

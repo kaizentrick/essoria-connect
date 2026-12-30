@@ -837,6 +837,15 @@ test("public guides are linked, readable without scripts and scoped to public me
         assert.equal(last.name, "Essoria");
         assert.equal(last["@type"], "Service");
         assert.equal(last.provider.name, "KaizenTrick");
+        assert.equal(last.provider.url, "https://kaizentrick.com/");
+        assert.equal(last.provider.sameAs, undefined);
+        assert.deepEqual(last.sameAs, [
+          "https://www.linkedin.com/company/essoriaapp/",
+          "https://www.facebook.com/profile.php?id=61598437822036",
+        ]);
+        for (const profile of last.sameAs)
+          assert.ok(html.includes(`href="${profile}"`));
+        assert.equal((await get(new URL(last.logo).pathname)).status, 200);
         continue;
       }
       assert.equal(last["@type"], "TechArticle");
