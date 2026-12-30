@@ -891,9 +891,13 @@ test("public guides are linked, readable without scripts and scoped to public me
         assert.deepEqual(last.sameAs, [
           "https://www.linkedin.com/company/essoriaapp/",
           "https://www.facebook.com/profile.php?id=61598437822036",
+          "https://www.instagram.com/essoriaapp/",
         ]);
-        for (const profile of last.sameAs)
+        const hub = await (await get("/linktree")).text();
+        for (const profile of last.sameAs) {
           assert.ok(html.includes(`href="${profile}"`));
+          assert.ok(hub.includes(`href="${profile}"`));
+        }
         assert.equal((await get(new URL(last.logo).pathname)).status, 200);
         continue;
       }
