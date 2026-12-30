@@ -722,23 +722,19 @@ function billingBlock() {
     ${(buying || change) && (b.maxQuantity < min || (add && b.maxQuantity < initial)) ? '<a class="billing-link" href="/contacto">Solicitar más espacio</a>' : ""}
     ${
       canOrder
-        ? `<details class="billing-order"${add ? " open" : ""}>
-      <summary>${buying ? "Contratar plan" : "Cambiar instancias"}</summary>
+        ? `${change ? `<details class="billing-order"${add ? " open" : ""}><summary>Cambiar instancias</summary>` : ""}
       <form id="billing-form" class="billing-form">
       <div class="billing-choice">
         <label for="instance-quantity">Instancias</label>
         <div class="quantity-picker">
          <button type="button" data-step="-1" aria-label="Quitar una instancia">−</button>
-         <input type="number" inputmode="numeric" required min="${min}" max="${b.maxQuantity}" step="1" id="instance-quantity" aria-describedby="price-hint" value="${Math.min(b.maxQuantity, initial)}">
+         <input type="number" inputmode="numeric" required min="${min}" max="${b.maxQuantity}" step="1" id="instance-quantity" aria-describedby="monthly-total" value="${Math.min(b.maxQuantity, initial)}">
          <button type="button" data-step="1" aria-label="Añadir una instancia">+</button>
         </div>
       </div>
       <div class="billing-total"><span>${change ? "Nueva mensualidad" : "Total mensual"}</span><output id="monthly-total" for="instance-quantity" aria-live="polite"></output></div>
-      <p class="plan-info" id="price-hint">${formatPrice(1)} la primera · ${formatCents(b.extraPrice)} por adicional · <a href="/precios" target="_blank" rel="noopener">Precios</a></p>
-      ${trial && buying ? '<p class="plan-info">Al confirmar el pago termina la prueba.</p>' : change ? '<p class="plan-info">Stripe mostrará el ajuste proporcional antes de confirmar.</p>' : ""}
-      <label class="plan-info" id="renewal-label"><input type="checkbox" id="renewal-consent" required autocomplete="off"> <span>Acepto la renovación automática por <strong id="renewal-amount"></strong> al mes. Puedo cancelarla en Mi cuenta.</span></label>
       <button id="checkout" type="submit" disabled>${buying ? "Continuar a Stripe" : "Revisar cambio en Stripe"} ${icon("next")}</button>
-    </form></details>`
+    </form>${change ? "</details>" : ""}`
         : ""
     }
     ${
@@ -770,8 +766,7 @@ function bindBilling() {
   const form = byId("billing-form"),
     qty = byId("instance-quantity");
   if (form) {
-    const consent = byId("renewal-consent"),
-      checkout = byId("checkout");
+    const checkout = byId("checkout");
     let quotedQuantity;
     const update = () => {
       const q = qty.valueAsNumber,
@@ -783,13 +778,9 @@ function bindBilling() {
             ? "Solo queda una instancia para tu cuenta"
             : "Puedes contratar hasta " + qty.max + " instancias en total"
           : "Elige una cantidad válida";
-      consent.checked = false;
-      consent.disabled =
+      checkout.disabled =
         !valid || (me.billing.paid && q === me.billing.quantity);
-      quotedQuantity = consent.disabled ? null : q;
-      byId("renewal-label").hidden = consent.disabled;
-      byId("renewal-amount").textContent = valid ? formatPrice(q) : "";
-      checkout.disabled = true;
+      quotedQuantity = checkout.disabled ? null : q;
       for (const el of form.querySelectorAll("button[data-step]"))
         el.disabled =
           valid &&
@@ -805,13 +796,7 @@ function bindBilling() {
         update();
       };
     qty.oninput = update;
-    qty.onchange = () => {
-      // A blur can fire between pointerdown and click on the consent label.
-      if (qty.valueAsNumber !== quotedQuantity) update();
-    };
-    consent.onchange = () => {
-      checkout.disabled = consent.disabled || !consent.checked;
-    };
+    qty.onchange = update;
     form.onsubmit = (e) => {
       e.preventDefault();
       if (checkout.disabled || !form.reportValidity()) return;
@@ -821,9 +806,7 @@ function bindBilling() {
         b.subscribed ? "/api/app/billing/portal" : "/api/app/checkout",
         {
           quantity: quotedQuantity,
-          renewal: {
-            accepted: consent.checked,
-            version: b.renewalVersion,
+          quote: {
             currency: b.currency,
             monthlyCents: monthlyCents(quotedQuantity),
             next: b.subscribed ? b.paidUntil : null,

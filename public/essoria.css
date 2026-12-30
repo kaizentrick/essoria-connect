@@ -1723,26 +1723,6 @@ dialog .app-form {
 .quantity-picker {
   font-variant-numeric: tabular-nums;
 }
-.billing-overview .plan-info {
-  font-size: 0.9rem;
-  color: var(--secondary);
-  line-height: 1.52;
-}
-.billing-overview .plan-info a {
-  color: var(--brand-ink);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-#renewal-label {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 9px;
-  align-items: start;
-  cursor: pointer;
-}
-#renewal-label input {
-  margin-top: 2px;
-}
 .billing-form {
   display: grid;
   justify-items: start;
@@ -1754,11 +1734,6 @@ dialog .app-form {
 .billing-choice,
 .billing-total {
   width: 100%;
-}
-.billing-total {
-  padding: 10px 0 13px;
-  margin: 5px 0 2px;
-  border-bottom: 1px solid var(--line);
 }
 .quantity-picker {
   display: inline-flex;
@@ -1799,8 +1774,8 @@ dialog .app-form {
   transform: none;
   background: var(--tint);
 }
-.billing-form #checkout {
-  margin-top: 8px;
+.billing-overview > .billing-form {
+  margin-top: 18px;
 }
 .billing-overview .control-row {
   margin-top: 18px;
@@ -1839,8 +1814,7 @@ dialog .app-form {
 }
 @media (max-width: 580px) {
   .billing-choice {
-    align-items: flex-start;
-    gap: 10px;
+    gap: 8px;
   }
   .billing-form #checkout,
   .billing-overview .control-row button {
@@ -1851,17 +1825,6 @@ dialog .app-form {
   }
   .billing-total output {
     font-size: 1.4rem;
-  }
-  .quantity-picker {
-    display: flex;
-    width: 100%;
-    justify-content: space-between;
-  }
-  .quantity-picker input {
-    flex: 1;
-  }
-  .quantity-picker button {
-    width: 54px;
   }
 }
 

@@ -23,7 +23,7 @@ La empresa contrata una sola suscripción mensual. El precio final se muestra en
 
 ## Consentimiento y avisos de renovación
 
-Antes de contratar o cambiar la cantidad, la persona confirma el importe mensual. El servidor valida la versión, cantidad, moneda, importe y la próxima renovación disponible. Guarda la constancia en `billing_consents` con una huella de la sesión. Gestionar o cancelar no exige volver a aceptar.
+Essoria muestra las instancias y el total mensual. El servidor comprueba cantidad, importe, moneda y el período vigente. Stripe Checkout presenta la autorización del cobro mensual junto al botón de suscripción. El portal de Stripe confirma los cambios de cantidad y sus ajustes. Abrir una sesión o regresar al sitio no activa el plan. Se conserva el histórico de `billing_consents` sin registrar nuevas aceptaciones locales.
 
 En la cuenta de producción de Stripe, en **Billing → Suscripciones y correos**, configura el aviso de próxima renovación para **7 días antes**. Comprueba el ajuste al cambiar de cuenta o proveedor. Stripe gestiona los avisos de las suscripciones elegibles. Consulta su [documentación de correos](https://docs.stripe.com/billing/revenue-recovery/customer-emails) y comprueba el historial del cliente antes de confirmar un envío.
 

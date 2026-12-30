@@ -4,7 +4,6 @@ import { z } from "zod";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Request } from "express";
 import type { Portal, PortalOptions } from "./portal.js";
-import { hash } from "./store.js";
 import {
   amountLabel,
   isSubscriptionOpen,
@@ -52,31 +51,21 @@ type Attempt = {
 type Hold = { id: string; reason: string };
 export class InvalidWebhook extends Error {}
 
-const renewalVersion = "2026-12-26";
-const renewal = z.strictObject({
-  accepted: z.literal(true),
-  version: z.literal(renewalVersion),
+const priceQuote = z.strictObject({
   currency: z.literal(plan.currency),
   monthlyCents: z.int().positive(),
   next: z.int().positive().nullable(),
 });
-function confirmRenewal(
-  quantity: number,
-  consent: unknown,
-  next: number | null,
-) {
+function checkQuote(quantity: number, value: unknown, next: number | null) {
   if (!validQuantity(quantity))
     throw new Error("Elige una cantidad válida de números.");
-  const quote = renewal.safeParse(consent);
+  const quote = priceQuote.safeParse(value);
   if (
     !quote.success ||
     quote.data.monthlyCents !== monthlyTotal(quantity) ||
     quote.data.next !== next
   )
-    throw new Error(
-      "Actualiza la página, revisa el importe y acepta la renovación mensual.",
-    );
-  return { accepted: Date.now(), quantity, next };
+    throw new Error("Actualiza la página para ver el importe vigente.");
 }
 
 export class Billing {
@@ -127,7 +116,6 @@ export class Billing {
     );
     return {
       ...plan,
-      renewalVersion,
       mode,
       maxQuantity: this.options.maxNumbers || maxQuantity,
       enabled: ready,
@@ -313,6 +301,14 @@ export class Billing {
             cancel_url: this.accountUrl + "?checkout=cancelled#facturacion",
             metadata,
             subscription_data: { metadata },
+            // Retrying a pre-deploy attempt must send the original Stripe parameters.
+            ...(a.identifier.startsWith("essoria-plan-") && {
+              custom_text: {
+                submit: {
+                  message: `Al suscribirte autorizas el cobro de ${amountLabel(a.quantity)} al mes hasta que canceles en Mi cuenta. [Condiciones](https://essoria.app/terminos)`,
+                },
+              },
+            }),
             integration_identifier: a.identifier,
             locale: "es",
           },
@@ -330,7 +326,7 @@ export class Billing {
         .prepare("UPDATE billing_attempts SET session=? WHERE id=?")
         .run(session.id, a.id);
     // A Dashboard default, customer adjustment or unforeseen currency conversion
-    // must never send a buyer to a price different from the approved quote.
+    // must never send a buyer to a price different from the displayed quote.
     if (
       session.status === "open" &&
       (session.currency !== plan.currency ||
@@ -361,29 +357,9 @@ export class Billing {
     return finished(sub.status);
   }
 
-  // Records approval to proceed to Stripe, never proof of a payment.
-  private approvedLink(
-    user: string,
-    approval: ReturnType<typeof confirmRenewal>,
-    session: { id: string; url: string | null },
-  ) {
+  private stripeUrl(session: { id: string; url: string | null }) {
     if (!session.url || !session.id)
       throw new Error("Stripe no devolvió una página de pago.");
-    this.portal.store.db
-      .prepare(
-        `INSERT INTO billing_consents(user_id,session_hash,accepted,version,quantity,monthly_cents,currency,renews)
-       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,session_hash,version) DO NOTHING`,
-      )
-      .run(
-        user,
-        hash(session.id),
-        approval.accepted,
-        renewalVersion,
-        approval.quantity,
-        monthlyTotal(approval.quantity),
-        plan.currency,
-        approval.next,
-      );
     return session.url;
   }
   private requireQuantity(u: any, quantity: number) {
@@ -393,11 +369,11 @@ export class Billing {
       );
     this.portal.capacity.checkOrder(u.id, quantity);
   }
-  async checkout(user: any, quantity = 1, consent?: unknown): Promise<string> {
+  async checkout(user: any, quantity = 1, quote?: unknown): Promise<string> {
     return this.forUser(user.id, async (u) => {
       if (u.owner_access === 1)
         throw new Error("Tu acceso de propietario ya está activo.");
-      const approval = confirmRenewal(quantity, consent, null);
+      checkQuote(quantity, quote, null);
       const stripe = await this.verified();
       if (isSubscriptionOpen(u))
         throw new Error(
@@ -454,7 +430,7 @@ export class Billing {
             previous.price === this.options.stripePrice &&
             old.url
           )
-            return this.approvedLink(u.id, approval, old);
+            return this.stripeUrl(old);
           const expired = await stripe.checkout.sessions.expire(old.id);
           if (expired.status !== "expired")
             throw new Error("El pedido anterior sigue pendiente.");
@@ -466,7 +442,7 @@ export class Billing {
           (this.portal.capacity.limit ? "essoria-qr-" : "essoria-checkout-") +
           randomUUID(),
         identifier =
-          "essoria-subscribe-" +
+          "essoria-plan-" +
           Array.from(randomBytes(8), (b) =>
             String.fromCharCode(97 + (b % 26)),
           ).join(""),
@@ -494,7 +470,7 @@ export class Billing {
       const session = await this.openSession(stripe, u, this.attempt(u.id)!);
       if (session.status !== "open")
         throw new Error("Stripe no devolvió una página de pago.");
-      return this.approvedLink(u.id, approval, session);
+      return this.stripeUrl(session);
     });
   }
 
@@ -502,15 +478,13 @@ export class Billing {
     user: any,
     quantity?: number,
     cancel = false,
-    consent?: unknown,
+    quote?: unknown,
   ): Promise<string> {
     return this.forUser(user.id, async (u) => {
       const changing = quantity !== undefined;
       let undoReservation: (() => void) | undefined;
       if (cancel && changing) throw new Error("Elige una sola operación.");
-      const approval = changing
-        ? confirmRenewal(quantity, consent, u.paid_until)
-        : null;
+      if (changing) checkQuote(quantity, quote, u.paid_until);
       const stripe = await this.verified(changing);
       if (!u.stripe_customer || u.owner_access === 1)
         throw new Error("Todavía no tienes una suscripción de pago.");
@@ -587,9 +561,7 @@ export class Billing {
       }
       try {
         const session = await stripe.billingPortal.sessions.create(params);
-        return approval
-          ? this.approvedLink(u.id, approval, session)
-          : session.url;
+        return this.stripeUrl(session);
       } catch (error) {
         undoReservation?.();
         throw error;
