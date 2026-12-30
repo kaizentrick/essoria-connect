@@ -192,13 +192,15 @@ button:disabled {
   transform: none;
 }
 button.secondary,
+.button.secondary,
 button.danger-outline {
   background: var(--panel, white);
   color: var(--ink);
   border-color: var(--border, #c3c9ce);
   box-shadow: var(--soft-shadow);
 }
-button.secondary:hover {
+button.secondary:hover,
+.button.secondary:hover {
   background: var(--muted);
   border-color: var(--border, #c3c9ce);
 }
@@ -430,9 +432,6 @@ summary:hover {
 .workspace-footer a:hover {
   color: var(--brand-ink);
 }
-.workspace-footer p {
-  margin-top: 8px;
-}
 .mobile-resource {
   display: none;
 }
@@ -510,8 +509,7 @@ summary:hover {
 }
 
 /* Instance directory */
-.start-card,
-.billing-usage {
+.start-card {
   background:
     radial-gradient(
       ellipse at right bottom,
@@ -530,8 +528,7 @@ summary:hover {
   padding: 32px 36px;
   margin-bottom: 22px;
 }
-.start-card::before,
-.billing-usage::before {
+.start-card::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -548,20 +545,10 @@ summary:hover {
   position: relative;
   max-width: 61%;
 }
-.step {
-  font-weight: 600;
-  font-size: 0.82rem;
-  color: var(--brand-ink);
-}
 .start-card h2 {
   font-size: clamp(1.45rem, 2.3vw, 2rem);
   margin: 7px 0 10px;
   letter-spacing: -0.044em;
-}
-.start-card p {
-  max-width: 420px;
-  line-height: 1.58;
-  color: var(--subtle, #515c64);
 }
 .start-card a {
   margin-top: 20px;
@@ -1108,10 +1095,7 @@ dd {
 .connect-section > h2 {
   font-size: 1.45rem;
   letter-spacing: -0.04em;
-}
-.connect-section > p {
-  margin: 8px 0 24px;
-  max-width: 65ch;
+  margin-bottom: 20px;
 }
 .agent-guides {
   padding-inline: 22px;
@@ -1192,45 +1176,55 @@ dd {
 /* Account */
 .billing-heading {
   justify-content: space-between;
-  gap: 16px;
+  gap: 6px;
   flex-wrap: wrap;
 }
+@media (max-width: 345px) {
+  .billing-heading > h2 > .icon {
+    display: none;
+  }
+}
 .billing-usage {
-  position: relative;
-  isolation: isolate;
-  border-radius: 15px;
-  padding: 24px 26px;
-  margin: 22px 0 18px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 16px;
+  margin-top: 22px;
 }
-.billing-usage::before {
-  z-index: -1;
-}
-.billing-usage h3 {
-  font-size: 0.96rem;
-  color: var(--subtle, #515c64);
-}
-.billing-usage strong {
-  display: block;
-  font-size: 2.35rem;
-  letter-spacing: -0.06em;
-  line-height: 1.22;
-  margin: 6px 0;
-}
-.billing-usage strong small {
-  display: inline;
+.billing-usage dt,
+.billing-usage small {
+  font-size: 0.86rem;
   font-weight: 500;
-  font-size: 1rem;
-  color: var(--subtle, #515c64);
-  letter-spacing: -0.02em;
+  color: var(--secondary);
+  letter-spacing: normal;
 }
-.billing-usage p,
-.billing-note,
-.plan-info,
-.plan-details {
-  font-size: 0.92rem;
+.billing-usage dd {
+  margin: 4px 0 0;
+  font-size: clamp(1.16rem, 3vw, 1.54rem);
+  line-height: 1.28;
+  letter-spacing: -0.036em;
+  font-weight: 600;
 }
-.billing-usage p {
-  color: var(--subtle, #515c64);
+.billing-usage small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.8rem;
+}
+.billing-link,
+.billing-order {
+  margin-top: 16px;
+}
+.billing-link {
+  display: inline-flex;
+  align-items: center;
+}
+.billing-link,
+.billing-order summary {
+  color: var(--brand-ink);
+  min-height: 44px;
+  font-weight: 570;
+}
+.billing-order summary {
+  padding-top: 8px;
 }
 #usage-meter {
   appearance: none;
@@ -1253,20 +1247,6 @@ dd {
 }
 #usage-meter::-moz-progress-bar {
   background: var(--tinted-action, var(--brand-ink));
-}
-.plan-details {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.billing-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--subtle, #515c64);
 }
 .settings-row button {
   flex: none;
@@ -1495,10 +1475,6 @@ dialog .app-form {
     font-size: 1.57rem;
     max-width: 70%;
   }
-  .start-card p {
-    max-width: 78%;
-    font-size: 0.93rem;
-  }
   .stack-art {
     width: 29%;
     right: 1.5%;
@@ -1557,7 +1533,7 @@ dialog .app-form {
   #pairing-qr {
     width: min(100%, 260px);
   }
-  .settings-row {
+  .settings-row:not(.google-account) {
     align-items: flex-start;
     flex-direction: column;
     gap: 16px;
@@ -1568,12 +1544,6 @@ dialog .app-form {
   .agent-next small {
     margin-left: 0;
     margin-top: 8px;
-  }
-  .billing-usage {
-    padding: 18px;
-  }
-  .plan-details {
-    gap: 5px 14px;
   }
   .workspace-footer nav {
     gap: 10px 16px;
@@ -1594,10 +1564,6 @@ dialog .app-form {
   .start-card h2 {
     font-size: 1.45rem;
     max-width: 67%;
-  }
-  .start-card p {
-    max-width: 100%;
-    margin-top: 16px;
   }
   .stack-art {
     width: 124px;
@@ -1731,7 +1697,6 @@ dialog .app-form {
 }
 
 /* Account billing */
-.billing-tally,
 .billing-total,
 .billing-choice {
   display: flex;
@@ -1739,11 +1704,6 @@ dialog .app-form {
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
-}
-.billing-tally b {
-  font-size: 1.15rem;
-  letter-spacing: -0.04em;
-  font-weight: 560;
 }
 .billing-choice label,
 .billing-total output {
@@ -1763,9 +1723,7 @@ dialog .app-form {
 .quantity-picker {
   font-variant-numeric: tabular-nums;
 }
-.billing-choice p,
-.billing-overview .plan-info,
-.official-balance p {
+.billing-overview .plan-info {
   font-size: 0.9rem;
   color: var(--secondary);
   line-height: 1.52;
@@ -1774,9 +1732,6 @@ dialog .app-form {
   color: var(--brand-ink);
   text-decoration: underline;
   text-underline-offset: 0.2em;
-}
-.billing-overview > .plan-info {
-  margin-top: 12px;
 }
 #renewal-label {
   display: grid;
@@ -1792,8 +1747,8 @@ dialog .app-form {
   display: grid;
   justify-items: start;
   gap: 10px;
-  margin: 20px 0 0;
-  padding-top: 22px;
+  margin: 4px 0 0;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 .billing-choice,
@@ -1873,13 +1828,6 @@ dialog .app-form {
   display: inline;
   color: var(--secondary);
 }
-.official-balance p {
-  grid-column: 1/-1;
-}
-.billing-overview .quota-notice {
-  color: var(--warning-ink, #875212);
-  margin-top: 8px;
-}
 .billing-feedback:not(:empty) {
   background: var(--muted);
   border: 1px solid var(--line);
@@ -1890,10 +1838,6 @@ dialog .app-form {
   color: var(--ink);
 }
 @media (max-width: 580px) {
-  .billing-tally {
-    gap: 0 12px;
-    margin-bottom: 8px;
-  }
   .billing-choice {
     align-items: flex-start;
     gap: 10px;
@@ -1964,12 +1908,6 @@ dialog .app-form {
 }
 #avisos .settings-row:last-child {
   margin-bottom: 0;
-}
-#avisos small {
-  display: block;
-  max-width: 54ch;
-  margin-top: 4px;
-  color: var(--body);
 }
 #relink-mail {
   flex: none;

@@ -57,7 +57,6 @@ export const workspaceFooter = `<footer class="workspace-footer">
   <nav aria-label="Información">
     <a href="/docs" class="mobile-resource">Guía de conexión</a><a href="/contacto" class="mobile-resource">Soporte</a>
     <a href="/estado">Estado</a><a href="/seguridad">Seguridad</a>
-    <a href="/privacidad">Privacidad</a><a href="/terminos">Términos</a>
+    <a href="/privacidad">Privacidad</a><a href="/terminos">Términos</a><a href="/eliminacion-de-datos">Eliminar datos</a>
   </nav>
-  <p>La conexión por QR utiliza un servicio no oficial. Essoria no está afiliada a WhatsApp ni a Meta.</p>
 </footer>`;

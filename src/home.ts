@@ -105,7 +105,7 @@ export const footer = `<footer class="end"><div class="wrap">
       )
       .join("")}
   </div>
-  <div class="footnote"><span>© ${new Date().getFullYear()} Essoria</span><p>La conexión QR de WhatsApp utiliza un servicio no oficial. Essoria no está afiliada a WhatsApp ni a Meta.</p></div>
+  <div class="footnote"><span>© ${new Date().getFullYear()} Essoria</span></div>
 </div></footer>`;
 
 // Routes are drawn in the same coordinate space as the tiles. The short
@@ -187,11 +187,11 @@ export function pricing(state: Availability, calculator = false) {
     <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Essoria Inicio</h2></div>
     <p class="amount"><strong>$${plan.price / 100}</strong> USD / mes</p>
     <p>Primera instancia. Cada adicional cuesta ${money(plan.extraPrice)} al mes.</p>
-    ${state.paidPlan ? "" : "<p>Precio propuesto. Aún no se realizan cobros.</p>"}
+    ${state.paidPlan ? "" : "<p>Precio propuesto</p>"}
     ${startLink(state)}</div>
     <div class="plan-list">
       <ul>${["Un WhatsApp por QR en cada instancia", "Envíos por QR sin tope mensual", "Hasta 5 conexiones de agente por empresa", "Una sola suscripción para todos tus números"].map((s) => `<li>${icon("check")}${s}</li>`).join("")}</ul>
-      <p>Por número, deja ${plan.qrIntervalSeconds} segundos entre envíos y hasta ${plan.qrHourlyRequests} por hora. No se permiten campañas masivas. Tu agente de IA se paga por separado.${calculator && state.qrAvailable ? " Confirmamos la disponibilidad antes de abrir el pago." : ""}</p>
+      <p>Servicio de IA por separado. <a href="/terminos#envios">Condiciones de envío</a></p>
       ${
         calculator
           ? `<div class="plan-calculator" data-base="${plan.price}" data-extra="${plan.extraPrice}">

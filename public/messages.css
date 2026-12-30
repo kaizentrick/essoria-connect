@@ -168,11 +168,7 @@ body:is([data-route="/app/mensajes"], [data-route="/app/canales"])
 }
 .mc-provider h2 {
   font-size: 1.36rem;
-  margin-top: 17px;
-}
-.mc-provider p {
-  margin-bottom: 14px;
-  max-width: 43ch;
+  margin: 17px 0 14px;
 }
 .mc-provider > button,
 .mc-provider > .mc-actions {
@@ -211,18 +207,6 @@ body:is([data-route="/app/mensajes"], [data-route="/app/canales"])
 .brand-stack img + img {
   margin-left: -6px;
 }
-.mc-explain {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  padding: 22px 4px;
-  max-width: 78ch;
-}
-.mc-explain .icon {
-  color: var(--brand-ink);
-  margin-top: 2px;
-}
-.mc-explain p,
 .mc-group p {
   font-size: 0.915rem;
 }
@@ -230,26 +214,12 @@ body:is([data-route="/app/mensajes"], [data-route="/app/canales"])
   margin-bottom: 22px;
   min-width: 0;
 }
-.mc-option {
-  display: flex;
-  gap: 20px;
-  align-items: center;
-}
 .mc-grid + .mc-group {
   margin-top: 22px;
 }
 .mc-group:last-of-type {
   margin-bottom: 0;
 }
-.mc-option p {
-  margin-top: 6px;
-  max-width: 66ch;
-}
-.mc-option .button {
-  flex: none;
-  margin-left: auto;
-}
-.mc-option .button,
 .mc-provider button {
   max-width: 100%;
 }
@@ -715,14 +685,6 @@ body:is([data-route="/app/mensajes"], [data-route="/app/canales"])
   .mc-account {
     flex-wrap: wrap;
   }
-  .mc-option {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 14px;
-  }
-  .mc-option .button {
-    margin-left: 0;
-  }
   .mc-account .mc-actions {
     margin-left: 0;
   }
@@ -732,9 +694,6 @@ body:is([data-route="/app/mensajes"], [data-route="/app/canales"])
   }
   .mc-provider h2 {
     margin-top: 8px;
-  }
-  .mc-provider p {
-    max-width: 60ch;
   }
 }
 @media (max-width: 760px) {
@@ -778,9 +737,6 @@ body:is([data-route="/app/mensajes"], [data-route="/app/canales"])
   #mc-entry button {
     padding-inline: 10px;
     font-size: 0.86rem;
-  }
-  .mc-head p {
-    font-size: 0.95rem;
   }
   .mc-view p {
     font-size: 0.93rem;

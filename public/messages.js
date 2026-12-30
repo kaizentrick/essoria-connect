@@ -47,11 +47,6 @@ const warnings = {
   proveedor:
     "No pudimos consultar tus activos en Meta. Revisa los permisos de la aplicación.",
 };
-const description = {
-  inbox: "Responde a quienes escriben a tu negocio.",
-  channels: "Administra tus canales de Meta y tus números de WhatsApp por QR.",
-  templates: "Gestiona las plantillas de servicio de WhatsApp Business.",
-};
 
 // Compare the live nodes, including their text and attributes, without retaining a copy of the log.
 export function updateLog(el, next) {
@@ -298,40 +293,32 @@ export async function messages({
     $("mc-view").innerHTML = `
       ${
         state.pending.length
-          ? `<section class="mc-group mc-pending"><div class="mc-between"><h2>Elige lo que quieres conectar</h2><button class="mc-text" data-do="discard">Descartar</button></div>
-      <p>Al conectar, Essoria consultará los chats que Meta permita recuperar. Podrás retirar cada canal cuando quieras.</p>${state.pending.map((a) => connectCard(a, true)).join("")}</section>`
+          ? `<section class="mc-group mc-pending"><div class="mc-between"><h2>Cuentas por vincular</h2><button class="mc-text" data-do="discard">Descartar</button></div>
+      <p>Al vincular, compartirás el historial disponible.</p>${state.pending.map((a) => connectCard(a, true)).join("")}</section>`
           : ""
       }
       ${state.channels.length ? `<section class="mc-group"><h2>Cuentas de Meta</h2>${state.channels.map((a) => connectCard(a, false)).join("")}</section>` : ""}
-      ${!can && !me.billing.accessActive ? '<div class="access-info">El acceso está pausado. Aún puedes retirar tus conexiones. <a href="/app/cuenta#facturacion">Revisar mi plan</a></div>' : ""}
+      ${!can && !me.billing.accessActive ? '<div class="access-info">Acceso pausado. <a href="/app/cuenta#facturacion">Revisar mi plan</a></div>' : ""}
       ${
         can
           ? `<div class="mc-grid">
         <section class="mc-provider">
           ${stack(["messenger", "instagram"])}
-          <h2>Messenger e Instagram</h2><p>Conecta tu página de Facebook y su cuenta profesional de Instagram para consultar y responder mensajes.</p>
+          <h2>Messenger e Instagram</h2>
           <button data-do="pages">Continuar con Facebook ${icon("next")}</button>
         </section>
         <section class="mc-provider">
           ${stack(["whatsapp"])}
-          <h2>WhatsApp Business</h2><p>Elige un número de Cloud API o registra uno nuevo. Los mensajes anteriores requieren que WhatsApp Business permita compartir el historial.</p>
+          <h2>WhatsApp Business</h2>
           <div class="mc-actions"><button data-do="existing">Conectar cuenta ${icon("next")}</button><a href="/app/whatsapp">Registrar número</a></div>
         </section>
       </div>`
-          : metaUnavailable
+          : metaUnavailable && me.billing.metaAvailable
             ? metaError()
-            : !me.billing.metaAvailable
-              ? `<section class="mc-group mc-option">
-         ${stack(["messenger", "instagram", "whatsapp"])}
-         <div><h2>Canales oficiales de Meta</h2>
-         <p>Messenger, Instagram y WhatsApp Business están en prueba privada. Puedes solicitar acceso para tu negocio.</p></div>
-         <a class="button" href="/acceso-meta">Solicitar acceso temprano ${icon("next")}</a>
-       </section>`
-              : ""
+            : ""
       }
       <section class="mc-group">
         <div class="mc-between"><h2>WhatsApp por QR</h2><a class="mc-manage" href="${setup ? esc(instanceUrl(me.numbers[0])) : "/app/conexiones"}">${setup ? "Abrir instancia" : "Ver instancias"} ${icon("next")}</a></div>
-        <p>${qr.length ? "" : "Vincula un teléfono en Instancias. "}La conexión por QR es una alternativa no oficial.</p>
         ${qr
           .map(
             (c) => `<div class="mc-account">
@@ -344,8 +331,7 @@ export async function messages({
           </div></div>`,
           )
           .join("")}
-      </section>
-      <div class="mc-explain">${icon("shield")}<p>Tú decides qué canales puede leer cada agente y si puede responder. <a href="/app/agentes">Gestionar agentes</a> · <a href="/eliminacion-de-datos">Cómo borrar los datos</a></p></div>`;
+      </section>`;
   }
   function metaError() {
     return '<div class="access-info">No pudimos consultar las conexiones de Meta. <a href="">Volver a intentar</a></div>';
@@ -371,7 +357,7 @@ export async function messages({
       ["inbox", "Bandeja"],
       ["templates", "Plantillas"],
     ];
-    root.innerHTML = `<div class="section-bar mc-head"><div><h1>${managing ? "Conexiones" : "Mensajes"}</h1><p>${description[tab]}</p></div>
+    root.innerHTML = `<div class="section-bar mc-head"><div><h1>${managing ? "Conexiones" : "Mensajes"}</h1></div>
     ${
       managing
         ? ready()
@@ -380,7 +366,7 @@ export async function messages({
         : `<div class="mc-tools">${showTemplates ? `<nav class="mc-tabs" aria-label="Opciones de mensajes">${tabs.map(([id, title]) => `<button data-do="tab" data-tab="${id}" ${id === tab ? 'aria-current="page"' : ""}>${title}</button>`).join("")}</nav>` : ""}
     <a class="mc-manage" href="/app/canales">Conexiones ${icon("next")}</a></div>`
     }</div>
-    ${!managing && metaUnavailable ? metaError() : ""}
+    ${!managing && metaUnavailable && me.billing.metaAvailable ? metaError() : ""}
     ${!managing && state.pending.length ? '<div class="access-info">Hay cuentas de Meta pendientes de confirmar. <a href="/app/canales">Revisar selección</a></div>' : ""}
     <div id="mc-view" class="mc-view"></div>`;
     if (tab === "channels") {
@@ -431,7 +417,6 @@ export async function messages({
       if (empty) {
         $("mc-view").innerHTML =
           `<section class="empty"><h2>${esc(numberName(empty))}</h2>
-          <p>Vincula este teléfono para empezar a recibir mensajes.</p>
           <a class="button" href="${esc(instanceUrl(empty))}">Vincular con QR</a>
           ${ready() ? '<a href="/app/mensajes">Ver mis canales</a>' : ""}
         </section>`;
@@ -440,7 +425,6 @@ export async function messages({
       const paused = !me.billing.accessActive && !state.enabled;
       $("mc-view").innerHTML = `<section class="empty">
         <h2>${paused ? "Tu acceso está pausado" : chosen ? "Canal no disponible" : "Conecta tu primera cuenta"}</h2>
-        <p>${paused ? "Revisa tu plan para volver a consultar tus conversaciones." : chosen ? "Este canal no está disponible en tu cuenta." : "Vincula tu WhatsApp por QR o consulta el acceso a los canales de Meta."}</p>
         ${paused ? '<a class="button" href="/app/cuenta#facturacion">Revisar mi plan</a>' : ready() ? '<a class="button" href="/app/mensajes">Ver mis canales</a>' : '<a class="button" href="/app/canales">Ver conexiones</a>'}
       </section>`;
       return;
@@ -526,7 +510,7 @@ export async function messages({
     </button>`,
         )
         .join("") ||
-      `<p class="mc-list-empty" role="status">${search.trim() ? "No encontramos conversaciones con ese nombre o número." : "Los mensajes nuevos aparecerán aquí."}</p>`
+      `<p class="mc-list-empty" role="status">${search.trim() ? "Sin resultados" : "Sin conversaciones"}</p>`
     }
     ${pageOffset || more ? `<div class="mc-page">${pageOffset ? '<button class="mc-text" data-do="newer">Recientes</button>' : ""}${more ? '<button class="mc-text" data-do="older">Anteriores</button>' : ""}</div>` : ""}`;
     el.scrollTop = before;
@@ -549,7 +533,7 @@ export async function messages({
       item = threads.find((t) => t.thread === key);
     $("mc-inbox").classList.toggle("mc-active", !!item);
     if (!item) {
-      room.innerHTML = `<div class="mc-zero"><div>${profile(c, 48)}</div><h2>${esc(c.name)}</h2><p>${c.status === "PENDING" ? "Completa el registro del número en Conexiones." : c.expires <= Date.now() || c.connection === "relink" ? "Vuelve a vincular esta cuenta en Conexiones." : "Selecciona un chat para consultar los mensajes disponibles de " + names[c.kind] + "."}</p></div>`;
+      room.innerHTML = `<div class="mc-zero"><div>${profile(c, 48)}</div><h2>${esc(c.name)}</h2><p>${c.status === "PENDING" ? "Completar registro en Conexiones" : c.expires <= Date.now() || c.connection === "relink" ? "Volver a vincular en Conexiones" : "Selecciona una conversación"}</p></div>`;
     } else {
       room.innerHTML = `<header class="mc-room-head">
         <button class="mc-icon mc-back" data-do="back" aria-label="Volver a conversaciones">${icon("back")}</button>${platform(c.kind, 28)}

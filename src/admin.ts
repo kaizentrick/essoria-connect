@@ -8,7 +8,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <meta name="robots" content="noindex">
     <title>Dashboard · Essoria</title>
     <link rel="icon" href="${brand}/mark-light.svg">
-    <link rel="stylesheet" href="/assets/essoria.css?v=4.5">
+    <link rel="stylesheet" href="/assets/essoria.css?v=4.6">
     <link rel="stylesheet" href="/admin.css?v=3.1">
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.4">
     <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
@@ -26,7 +26,6 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
       <h1>Dashboard</h1>
       <p id="notice" role="status" class="app-notice"></p>
       <form id="login" class="app-form block" method="post">
-        <p>Ingresa con tu clave de operador.</p>
         <label>Clave de acceso<input id="access-key" type="password" autocomplete="current-password" required></label>
         <button>Entrar</button>
         <a href="/entrar">Iniciar sesión como cliente</a>
@@ -88,7 +87,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
             <h2 id="pairing-title"></h2>
             <p id="pairing-state" role="status"></p>
             <img id="qr" alt="Código QR de vinculación" hidden>
-            <p>En WhatsApp, abre Dispositivos vinculados y pulsa Vincular un dispositivo. Mantén el código en privado.</p>
+            <p>WhatsApp → Dispositivos vinculados → Vincular un dispositivo</p>
             <button id="close-pairing" class="secondary">Cerrar</button>
           </section>
           <div id="accounts"></div>
