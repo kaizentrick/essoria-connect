@@ -331,7 +331,15 @@ export async function messages({
           </div></div>`,
           )
           .join("")}
-      </section>`;
+      </section>
+      ${
+        !can && !me.billing.metaAvailable && me.billing.accessActive
+          ? `<section class="mc-group" aria-label="Canales de Meta"><div class="mc-between">
+              ${stack(["instagram", "messenger", "whatsapp"])}
+              <button class="mc-text" data-do="request-meta" aria-label="Solicitar acceso a Instagram, Messenger y WhatsApp Business">Solicitar acceso ${icon("next")}</button>
+            </div></section>`
+          : ""
+      }`;
   }
   function metaError() {
     return '<div class="access-info">No pudimos consultar las conexiones de Meta. <a href="">Volver a intentar</a></div>';
@@ -1083,6 +1091,22 @@ export async function messages({
     if (op === "register") return register(key);
     if (op === "cancel") return change("channels");
     notice("");
+    if (op === "request-meta") {
+      if (
+        !(await confirmAction(
+          "Instagram, Messenger y WhatsApp Business",
+          "El equipo de Essoria usará el correo de tu cuenta para revisar tu solicitud y responderte.",
+          "Enviar solicitud",
+        ))
+      )
+        return;
+      await request("/api/app/contact", { topic: "meta", consent: true });
+      if (!signal.aborted) {
+        button.closest(".mc-group").remove();
+        notice("Solicitud recibida. Te responderemos por correo.");
+      }
+      return;
+    }
     if (op === "pages" || op === "existing") {
       const { url } = await api("start", { flow: op });
       if (new URL(url).origin !== "https://www.facebook.com")

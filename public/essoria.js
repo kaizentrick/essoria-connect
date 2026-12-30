@@ -237,11 +237,9 @@ if (contact) {
       const r = await request("/api/app/contact", v);
       const title = document.createElement("strong");
       title.textContent =
-        contact.dataset.purpose === "meta"
-          ? "Recibimos tu solicitud para probar los canales de Meta."
-          : contact.dataset.purpose === "access"
-            ? "Recibimos tu solicitud de acceso."
-            : "Recibimos tu consulta.";
+        contact.dataset.purpose === "access"
+          ? "Recibimos tu solicitud de acceso."
+          : "Recibimos tu consulta.";
       status.replaceChildren(
         title,
         document.createElement("br"),
