@@ -5,12 +5,12 @@ export const metaHistoryAccess =
   "Con un permiso independiente, el agente puede consultar en Instagram y Messenger mensajes disponibles en Meta, incluso anteriores a la conexión o de más de 30 días. Essoria consulta el contenido anterior a la vinculación directamente en Meta. Las referencias temporales para recorrerlo vencen en un máximo de 15 minutos. En WhatsApp Business, el permiso incluye el historial que la aplicación haya compartido con Essoria, si está disponible.";
 
 export const privacy = {
-  updated: "2026-12-29",
+  updated: "2026-12-30",
   title: "Aviso de privacidad",
   description:
     "Cómo utilizamos, protegemos y eliminamos tus datos de Essoria, Google y los canales de Meta.",
   body: `<div class="document-opening"><h1>Privacidad en Essoria.</h1>
-  <p>Versión del 29 de diciembre de 2026 · México</p></div>
+  <p>Versión del 30 de diciembre de 2026 · México</p></div>
   <article class="reading-copy">
     <h2>Quién es responsable</h2>
     <p>KaizenTrick, S.A.P.I. de C.V., con domicilio en Blvd. Palmas Hills 1, Villa de las Palmas, C.P. 52787, Naucalpan de Juárez, Estado de México, México, es responsable de Essoria. Puedes <a href="/contacto">contactarnos aquí</a> o escribir a <a href="mailto:contacto@kaizentrick.com">contacto@kaizentrick.com</a>.</p>
@@ -22,7 +22,7 @@ export const privacy = {
     <p>Si nos escribes por el formulario, guardamos tu correo, consulta, folio, fechas, estado y las respuestas del equipo para atender tu solicitud y darle seguimiento. Solo el operador puede consultar la bandeja. Las respuestas se envían a la dirección que indicaste mediante Purelymail. Verificamos tu identidad antes de tratar datos privados de una cuenta. Puedes solicitar la eliminación de tu consulta con el folio.</p>
     <p>Si solicitas acceso temprano a los canales de Meta, usaremos tu correo para evaluar tu solicitud y contactarte sobre la prueba privada. La solicitud no da acceso a tus cuentas de Meta.</p>
     <h2>Pagos y uso del plan</h2>
-    <p>Al iniciar una suscripción enviamos a <a href="https://stripe.com/mx/privacy">Stripe</a> tu nombre, correo, un identificador interno y la cantidad de instancias. Introduces los datos de pago en Stripe. Essoria conserva las referencias del cliente y la suscripción, el estado de facturación y las fechas del período. Al contratar o cambiar la cantidad guardamos la fecha de aceptación, la versión del consentimiento, las instancias, el importe mensual, la moneda, la próxima renovación disponible y una huella de la sesión. No recibimos el número completo de la tarjeta ni su código de seguridad. Los registros que deban conservarse por obligaciones fiscales o para resolver disputas pueden subsistir al cierre de la cuenta.</p>
+    <p>Al iniciar una suscripción enviamos a <a href="https://stripe.com/mx/privacy">Stripe</a> tu nombre, correo, un identificador interno y la cantidad de instancias. Introduces los datos de pago en Stripe. Essoria conserva las referencias del cliente y la suscripción, el estado de facturación y las fechas del período. La suscripción y los cambios de cantidad se confirman en Stripe. Guardamos la cantidad contratada, las referencias de los intentos de pago y las constancias de aceptación de versiones anteriores, si las hay. No recibimos el número completo de la tarjeta ni su código de seguridad. Los registros que deban conservarse por obligaciones fiscales o para resolver disputas pueden subsistir al cierre de la cuenta.</p>
     <p>Para evitar duplicados y aplicar los límites guardamos los identificadores de solicitudes, fechas y contadores. El control de frecuencia del QR usa un identificador protegido del número y la hora de las solicitudes. No enviamos mensajes, contactos ni datos de vinculación a Stripe.</p>
     <h2>Mensajes de negocio en Meta</h2>
     <p>Si habilitas la bandeja de Messenger, Instagram profesional o WhatsApp Business Platform, recibimos identificadores de autorización, nombres de negocios, páginas, cuentas y números que elijas, sus credenciales de acceso y las plantillas de WhatsApp que consultes o crees. Los usamos para mostrar tus activos, conectar los elegidos y gestionar su suscripción a mensajes.</p>

@@ -615,33 +615,33 @@ export class Portal {
     route("post", "/api/app/checkout", async (req, res) => {
       const u = this.user(req);
       this.rate(req, "checkout", 10, 3600000);
-      const { quantity, renewal } = z
+      const { quantity, quote } = z
         .object({
           quantity: z.number().int().min(1).max(maxQuantity).default(1),
-          renewal: z.unknown().optional(),
+          quote: z.unknown().optional(),
         })
         .strict()
         .parse(req.body);
-      res.json({ url: await this.billing.checkout(u, quantity, renewal) });
+      res.json({ url: await this.billing.checkout(u, quantity, quote) });
     });
     route("post", "/api/app/billing/portal", async (req, res) => {
       const u = this.user(req);
       this.count("billing-portal:" + u.id, 15, 60000);
-      const { quantity, cancel, renewal } = z
+      const { quantity, cancel, quote } = z
         .object({
           quantity: z.number().int().min(1).max(maxQuantity).optional(),
           cancel: z.literal(true).optional(),
-          renewal: z.unknown().optional(),
+          quote: z.unknown().optional(),
         })
         .strict()
         .refine((action) => !(action.cancel && action.quantity !== undefined))
         .refine(
           (action) =>
-            action.quantity !== undefined || action.renewal === undefined,
+            action.quantity !== undefined || action.quote === undefined,
         )
         .parse(req.body);
       res.json({
-        url: await this.billing.customerPortal(u, quantity, cancel, renewal),
+        url: await this.billing.customerPortal(u, quantity, cancel, quote),
       });
     });
     route("post", "/api/app/billing/refresh", async (req, res) => {
