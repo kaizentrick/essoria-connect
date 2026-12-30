@@ -2,7 +2,7 @@ import { MediaLimitError } from "./media.js";
 import { monitoring } from "./monitoring.js";
 import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { metaOptions } from "./meta-graph.js";
-import { identityOptions } from "./identity.js";
+import { cookie, identityOptions, opaque } from "./identity.js";
 import { z } from "zod";
 import { eventCapabilities, eventExtension, eventMethods } from "./events.js";
 import {
@@ -18,7 +18,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Config } from "./config.js";
-import { Store } from "./store.js";
+import { Store, hash } from "./store.js";
 import { Sessions } from "./sessions.js";
 import { Access, oauthScope, type Principal } from "./access.js";
 import { Tools, instructions, toolMetadata } from "./mcp.js";
@@ -510,14 +510,101 @@ export class Service {
         .status(405)
         .json({ error: "Use MCP Streamable HTTP POST" }),
     );
-    this.app.get("/api/tools/list", requireAuth, (_req, res) =>
+    const listTools = (_req: Request, res: Response) =>
       res.json({
         tools: this.tools.visible(res.locals.principal).map((t) => t.name),
         ...(res.locals.operator && { operator: true }),
-      }),
+      });
+    this.app.get("/api/tools/list", requireAuth, listTools);
+
+    // A dashboard cookie alone must never grant access to another tab or to MCP.
+    const dashboardSessions = new Map<
+      string,
+      { tab: string; principal: Principal; expires: number }
+    >();
+    const dashboardTools = [
+      "whatsapp_account_list",
+      "whatsapp_account_create",
+      "whatsapp_account_disconnect",
+      "whatsapp_pairing_start",
+      "whatsapp_pairing_get",
+    ];
+    const sessionPath = "/api/operator/session";
+    const cookieName = "essoria_operator";
+    const cookieOptions = {
+      path: "/api/operator",
+      httpOnly: true,
+      sameSite: "strict" as const,
+      secure: config.publicUrl.startsWith("https:"),
+    };
+    const sameOrigin = (req: Request) =>
+      (!req.get("Sec-Fetch-Site") ||
+        req.get("Sec-Fetch-Site") === "same-origin") &&
+      (req.headers.origin === config.publicUrl ||
+        (req.method === "GET" && req.headers.origin === undefined));
+    this.app.post(sessionPath, requireAuth, (req, res) => {
+      if (!sameOrigin(req)) return void res.sendStatus(403);
+      if (!res.locals.operator) return void listTools(req, res);
+      const now = Date.now();
+      for (const [id, session] of dashboardSessions)
+        if (session.expires <= now) dashboardSessions.delete(id);
+      const previous = cookie(req, cookieName);
+      if (previous) dashboardSessions.delete(hash(previous));
+      const id = opaque(),
+        tab = opaque();
+      dashboardSessions.set(hash(id), {
+        tab,
+        principal: res.locals.principal,
+        expires: now + 8 * 3600_000,
+      });
+      res.cookie(cookieName, id, cookieOptions);
+      res.json({ operator: true, tools: dashboardTools, tab });
+    });
+    const dashboardAuth = (req: Request, res: Response, next: () => void) => {
+      if (!sameOrigin(req)) return void res.sendStatus(403);
+      const id = cookie(req, cookieName);
+      const session = id && dashboardSessions.get(hash(id));
+      if (
+        req.headers.authorization !== undefined ||
+        !session ||
+        session.expires <= Date.now() ||
+        session.tab !== req.get("X-Essoria-Dashboard") ||
+        !this.access.resolve(session.principal)
+      )
+        return void res.sendStatus(401);
+      res.locals.operator = true;
+      res.locals.principal = session.principal;
+      next();
+    };
+    this.app.get(sessionPath, dashboardAuth, (_req, res) =>
+      res.json({ operator: true, tools: dashboardTools }),
+    );
+    this.app.delete(sessionPath, dashboardAuth, (req, res) => {
+      dashboardSessions.delete(hash(cookie(req, cookieName)!));
+      res.clearCookie(cookieName, cookieOptions).sendStatus(204);
+    });
+    this.app.post(
+      "/api/operator/tools",
+      dashboardAuth,
+      express.json({ limit: "8kb" }),
+      async (req, res) => {
+        if (!dashboardTools.includes(req.body?.name))
+          return void res.sendStatus(403);
+        res.json(
+          await this.tools.execute(
+            req.body.name,
+            req.body.arguments,
+            res.locals.principal,
+          ),
+        );
+      },
     );
     const operator = [
-      requireAuth,
+      (req: Request, res: Response, next: () => void) =>
+        req.headers.authorization === undefined &&
+        req.get("X-Essoria-Dashboard")
+          ? dashboardAuth(req, res, next)
+          : requireAuth(req, res, next),
       (_req: Request, res: Response, next: () => void) => {
         if (!res.locals.operator)
           return void res

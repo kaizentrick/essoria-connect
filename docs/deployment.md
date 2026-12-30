@@ -161,7 +161,8 @@ Abre `/dashboard` e introduce la clave del operador en **Clave de acceso**. La s
 - La prueba comparte solicitudes entre canales. El plan pagado separa las solicitudes QR y las respuestas oficiales de su ciclo. Para propietarios se muestra el consumo QR del mes UTC, incluido el de instancias eliminadas.
 - Los números QR pausados pueden seguir vinculados. Un teléfono anterior de una sesión desvinculada no se cuenta como vínculo activo. Los números de WhatsApp Business Platform se identifican por separado, con el último estado guardado.
 - La consulta requiere la clave directa de operador. Las sesiones web de cliente, el acceso permanente de propietario de una empresa, las claves de agente y los permisos OAuth no dan acceso al directorio. Las acciones sobre conexiones siguen en **Instancias**.
-- La búsqueda se hace en el navegador. Cierra sesión al terminar para retirar los datos de la vista y descartar la clave de la sesión.
+- Al recargar la misma pestaña, el panel recupera la sesión de operador y la sección abierta. La clave no se guarda en el navegador. La sesión dura hasta ocho horas y termina al cerrar sesión, cambiar la clave o reiniciar el servicio. Usa **Cerrar sesión** al terminar.
+- La búsqueda se hace en el navegador. Los filtros, borradores y códigos QR se descartan al recargar.
 
 ## Procedimiento de publicación en Kaizen Core
 

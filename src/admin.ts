@@ -13,7 +13,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.4">
     <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
-    <script src="/admin.js?v=3.7" type="module"></script>
+    <script src="/admin.js?v=3.8" type="module"></script>
     ${themeHead}
   </head>
   <body>
@@ -25,7 +25,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
       </header>
       <h1>Dashboard</h1>
       <p id="notice" role="status" class="app-notice"></p>
-      <form id="login" class="app-form block" method="post">
+      <form id="login" class="app-form block" method="post" hidden>
         <label>Clave de acceso<input id="access-key" type="password" autocomplete="current-password" required></label>
         <button>Entrar</button>
         <a href="/entrar">Iniciar sesión como cliente</a>
@@ -173,10 +173,12 @@ footer{color:var(--body);font-size:.86rem;margin-top:28px}
 `;
 
 export const adminJs = `
-import { createUserDirectory } from "/assets/operator-users.js?v=1.6";
-import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
+import { createUserDirectory } from "/assets/operator-users.js?v=1.7";
+import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
 (() => {
-  let key = "",
+  const sessionPath = "/api/operator/session";
+  let auth = null,
+    signingIn = null,
     allowed = new Set(),
     selected = null,
     timer = null,
@@ -185,20 +187,26 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
     controller = null;
   const el = (id) => document.getElementById(id),
     notice = (text) => (el("notice").textContent = text);
-  async function call(name, args = {}) {
-    const r = await fetch("/api/tools/call", {
+  async function call(name, args = {}, signal) {
+    const current = auth;
+    if (!current) throw new Error("Tu acceso terminó.");
+    const r = await fetch(current.Authorization ? "/api/tools/call" : "/api/operator/tools", {
       method: "POST",
-      headers: {
-        Authorization: "Bearer " + key,
-        "Content-Type": "application/json",
-      },
+      headers: { ...current, "Content-Type": "application/json" },
+      redirect: "error",
+      signal,
       body: JSON.stringify({ name, arguments: args }),
     });
+    if (current === auth && (r.status === 401 || r.status === 403)) {
+      unauthorized();
+      throw new Error(el("notice").textContent);
+    }
     if (!r.ok)
       throw new Error(
         "Acceso denegado o servicio no disponible (" + r.status + ")",
       );
     const value = await r.json();
+    if (current !== auth) throw new Error("La sesión cambió.");
     if (value.isError) throw new Error(value.content[0].text);
     return value;
   }
@@ -211,13 +219,16 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
     error:"Requiere atención",identity_mismatch:"Número diferente",replaced:"Conexión reemplazada"
   };
   function unauthorized() {
+    history.replaceState(null, "");
     clearSession();
     notice("Tu acceso terminó. Vuelve a ingresar con tu clave.");
   }
   const directory = createUserDirectory(states, unauthorized);
-  const support = createSupportInbox(() => key, unauthorized);
+  const support = createSupportInbox(() => auth, unauthorized);
   function showSection(section) {
-    if (!key || (section !== "instances" && el("operator-nav").hidden)) return;
+    if (!auth || (section !== "instances" && el("operator-nav").hidden)) return;
+    if (!el("operator-nav").hidden && history.state?.section !== section)
+      history.replaceState({tab: auth["X-Essoria-Dashboard"], section}, "");
     notice("");
     for (const id of ["users", "instances", "support"]) {
       el(id).hidden = section !== id;
@@ -227,7 +238,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
       stopPair();
       el("accounts").replaceChildren();
     }
-    if (section === "users") void directory.load(key);
+    if (section === "users") void directory.load(auth);
     else directory.clear();
     if (section === "instances") void refresh().catch(e => notice(e.message));
     if (!el("operator-nav").hidden) support.load();
@@ -238,7 +249,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
   el("refresh-users").onclick = () => showSection("users");
   async function refresh() {
     const rows = data(await call("whatsapp_account_list")).accounts;
-    if (!key || el("instances").hidden) return;
+    if (!auth || el("instances").hidden) return;
     el("accounts").replaceChildren();
     if(!rows.length) el("accounts").textContent="No hay instancias disponibles para esta clave.";
     for (const a of rows) {
@@ -330,21 +341,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
     const request = new AbortController();
     controller = request;
     try {
-      const r = await fetch("/api/tools/call", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + key,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          name: "whatsapp_pairing_get",
-          arguments: { account: local.id },
-        }),
-        signal: request.signal,
-      });
-      if (!r.ok) throw new Error("No se pudo consultar el código QR.");
-      const result = await r.json();
-      if (result.isError) throw new Error(result.content[0].text);
+      const result = await call("whatsapp_pairing_get", { account: local.id }, request.signal);
       const d = data(result);
       if (seq !== sequence || selected?.id !== local.id) return;
       const image = result.content.find((c) => c.type === "image");
@@ -374,33 +371,66 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
       if (controller === request) controller = null;
     }
   }
-  el("login").onsubmit = async (e) => {
-    e.preventDefault();
-    const submit=el("login").querySelector("button");
-    if (submit.disabled) return;
-    submit.disabled=true;
-    key = el("access-key").value.trim();
-    el("access-key").value = "";
+  const submitLogin = el("login").querySelector("button");
+  async function signIn(key) {
+    const saved = history.state;
+    const restoring = key === undefined;
+    if (restoring && !saved?.tab) {
+      el("login").hidden = false;
+      return;
+    }
+    if (restoring) {
+      el("login").hidden = true;
+      notice("Recuperando sesión…");
+    }
+    const request = new AbortController();
+    signingIn = request;
+    submitLogin.disabled = true;
+    const headers = restoring
+      ? { "X-Essoria-Dashboard": saved.tab }
+      : { Authorization: "Bearer " + key };
     try {
-      const r = await fetch("/api/tools/list", {
-        headers: { Authorization: "Bearer " + key },
-        cache: "no-store", credentials: "omit", redirect: "error",
+      const r = await fetch(sessionPath, {
+        method: restoring ? "GET" : "POST",
+        headers, cache: "no-store", redirect: "error", signal: request.signal,
       });
-      if (!r.ok) throw new Error("La clave de acceso no es válida.");
+      if (request.signal.aborted) return;
+      if (r.status === 401 || r.status === 403) {
+        if (restoring) return unauthorized();
+        throw new Error("La clave de acceso no es válida.");
+      }
+      if (!r.ok) throw new Error();
       const access = await r.json();
-      if (!key) return;
+      if (request.signal.aborted) return;
+      auth = access.tab ? { "X-Essoria-Dashboard": access.tab } : headers;
       allowed = new Set(access.tools);
       el("operator-nav").hidden = access.operator !== true;
       el("workspace").hidden = false;
       el("operator-exit").hidden = false;
       el("login").hidden = true;
       el("create").hidden = !allowed.has("whatsapp_account_create");
-      showSection(access.operator === true ? "users" : "instances");
+      const section = restoring && ["instances", "support"].includes(saved.section)
+        ? saved.section : "users";
+      showSection(access.operator ? section : "instances");
     } catch (e) {
-      key = "";
-      allowed.clear();
-      notice(e.message);
-    } finally { submit.disabled=false; }
+      if (request.signal.aborted) return;
+      clearSession();
+      notice(restoring ? "No pudimos recuperar la sesión. Recarga la página para reintentar."
+        : e.message || "No se pudo iniciar sesión. Vuelve a intentarlo.");
+    } finally {
+      if (signingIn === request) {
+        signingIn = null;
+        submitLogin.disabled = false;
+      }
+    }
+  }
+  el("login").onsubmit = (e) => {
+    e.preventDefault();
+    if (submitLogin.disabled) return;
+    history.replaceState(null, "");
+    const key = el("access-key").value.trim();
+    el("access-key").value = "";
+    void signIn(key);
   };
   el("create").onsubmit = async (e) => {
     e.preventDefault();
@@ -416,7 +446,8 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
     } finally { submit.disabled=false; }
   };
   function clearSession(){
-    key = "";
+    signingIn?.abort();
+    auth = null;
     allowed.clear();
     directory.clear();
     support.clear();
@@ -435,7 +466,21 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
     el("login").hidden=false;
     notice("");
   }
-  el("operator-exit").onclick=()=>{clearSession(); location.reload()};
+  el("operator-exit").onclick = async () => {
+    const headers = auth;
+    history.replaceState(null, "");
+    clearSession();
+    if (!headers?.["X-Essoria-Dashboard"]) return;
+    submitLogin.disabled = true;
+    try {
+      const r = await fetch(sessionPath, {
+        method: "DELETE", headers, keepalive: true, redirect: "error",
+      });
+      if (!r.ok && r.status !== 401) throw new Error();
+    } catch {
+      notice("No pudimos confirmar el cierre de sesión en el servidor.");
+    } finally { submitLogin.disabled = false; }
+  };
   el("refresh").onclick=async()=>{
     el("refresh").disabled=true;
     try {await refresh();notice("Estados actualizados.")}
@@ -443,6 +488,10 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.1";
     finally{el("refresh").disabled=false}
   };
   window.addEventListener("pagehide",clearSession);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void signIn();
+  });
+  void signIn();
   el("close-pairing").onclick = stopPair;
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && selected) void poll();
