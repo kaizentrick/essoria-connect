@@ -562,8 +562,39 @@ test("open registration leads to the trial and keeps commercial billing separate
   );
   assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
   const agents = await (await f.get("/agentes")).text();
-  for (const [, id] of home.matchAll(/href="\/agentes#([^"]+)"/g))
-    assert(agents.includes('id="' + id + '"'));
+  const hero = home.match(/<section class="hero".*?<\/section>/s)[0];
+  assert.match(hero, /href="\/acceso-meta"/);
+  for (const channel of ["whatsapp", "instagram", "facebook"])
+    assert.ok(hero.includes("/platforms/" + channel + ".svg"));
+  for (const id of [
+    "openai",
+    "claude",
+    "muse",
+    "grok",
+    "codex",
+    "gemini",
+    "cursor",
+  ]) {
+    assert.ok(home.includes('href="/agentes#cliente-' + id + '"'), id);
+    assert.ok(agents.includes('id="cliente-' + id + '"'), id);
+  }
+  assert.ok(
+    agents.includes(
+      "gemini mcp add --transport http essoria https://essoria.app/mcp",
+    ),
+  );
+  const config = agents.match(
+    /id="cliente-cursor".*?class="guide-value">([^<]+)/s,
+  )[1];
+  assert.equal(
+    JSON.parse(config).mcpServers.essoria.url,
+    "https://essoria.app/mcp",
+  );
+  const integrations = await (await f.get("/integraciones")).text();
+  assert.equal(integrations.match(/href="\/acceso-meta"/g).length, 3);
+  const list = await (await f.get("/llms.txt")).text();
+  assert.match(list, /\/agentes\)/);
+  assert.match(list, /\/acceso-meta\)/);
   for (const [, asset] of home.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
     assert.equal((await f.get(asset)).status, 200, asset);
   const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];

@@ -171,6 +171,7 @@
     "path": "marks/",
     "files": [
       "claude-text.svg",
+      "cursor.svg",
       "grok-text.svg",
       "grok.svg",
       "mcp.svg",

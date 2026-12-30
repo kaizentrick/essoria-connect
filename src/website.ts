@@ -35,6 +35,7 @@ import {
 import express from "express";
 import { fileURLToPath } from "node:url";
 import type { Config } from "./config.js";
+const socialCard = brand + "/social-card.png?v=2";
 const guideList = `<div class="agent-guides">${[
   [
     "codex",
@@ -42,6 +43,7 @@ const guideList = `<div class="agent-guides">${[
     "Codex",
     "Ejecuta este comando en la terminal. Si ya agregaste Essoria, usa codex mcp login essoria para renovar los permisos. Abre el enlace, elige los canales y después inicia un chat nuevo.",
     "codex mcp add essoria --url https://essoria.app/mcp",
+    "Copiar comando",
   ],
   [
     "muse",
@@ -49,6 +51,7 @@ const guideList = `<div class="agent-guides">${[
     "Muse",
     "Envía este mensaje a Muse. Abre el enlace que te responda e inicia sesión en Essoria.",
     "Conecta Essoria como servidor MCP en https://essoria.app/mcp y envíame el enlace OAuth para elegir mis canales y permisos de mensajería.",
+    "Copiar mensaje",
   ],
   [
     "openai",
@@ -71,13 +74,29 @@ const guideList = `<div class="agent-guides">${[
     "En Conectores, añade un servidor MCP personalizado con esta URL, elige OAuth y pulsa Conectar.",
     "https://essoria.app/mcp",
   ],
+  [
+    "gemini",
+    "gemini.svg",
+    "Gemini CLI",
+    "Ejecuta el comando en tu proyecto. Abre Gemini CLI y escribe /mcp auth essoria para autorizar la conexión en el navegador.",
+    "gemini mcp add --transport http essoria https://essoria.app/mcp",
+    "Copiar comando",
+  ],
+  [
+    "cursor",
+    "marks/cursor.svg",
+    "Cursor",
+    "Usa esta configuración en .cursor/mcp.json. Si ya tienes otros servidores, añade solo la entrada essoria dentro de mcpServers. Conecta el servidor en Cursor e inicia sesión en Essoria.",
+    '{"mcpServers":{"essoria":{"url":"https://essoria.app/mcp"}}}',
+    "Copiar configuración",
+  ],
 ]
   .map(
-    ([id, image, name, help, value]) =>
+    ([id, image, name, help, value, action = "Copiar URL"]) =>
       `<details id="cliente-${id}">
         <summary><img class="agent-logo" src="/assets/platforms/${image}" width="32" height="32" alt="">${name}</summary>
         <p>${help}</p>
-        <div class="guide-copy"><p class="guide-value">${value}</p><button type="button" class="secondary" data-guide-copy aria-live="polite">${id === "codex" ? "Copiar comando" : id === "muse" ? "Copiar mensaje" : "Copiar URL"}</button></div>
+        <div class="guide-copy"><p class="guide-value">${value}</p><button type="button" class="secondary" data-guide-copy aria-live="polite">${action}</button></div>
       </details>`,
   )
   .join("")}</div>`;
@@ -88,23 +107,25 @@ function publicPages(state: Availability) {
   > = {
     ...guidePages(state),
     "/": {
-      title: "Conecta WhatsApp con ChatGPT, Claude y Codex",
+      title: "Conecta WhatsApp con tu agente de IA por MCP",
+      updated: "2026-12-30",
       description:
-        "Essoria conecta WhatsApp con tu agente de IA por MCP. Busca mensajes, resume chats y prepara respuestas. El acceso por QR es no oficial.",
+        "Busca en WhatsApp con Muse, Grok, ChatGPT, Claude, Codex, Cursor o Gemini CLI. Conexión por QR no oficial. Instagram y Messenger por solicitud.",
       body: home(state, chatPreview),
     },
     "/producto": {
       title: "Cómo usar WhatsApp en ChatGPT y Claude",
-      updated: "2026-12-26",
+      updated: "2026-12-30",
       description:
         "Mira cómo ChatGPT consulta tus mensajes de WhatsApp y prueba una conversación de ejemplo en Claude con fotos y notas de voz.",
       body: product(state),
     },
     "/integraciones": {
-      title: "Integraciones y conexiones",
+      title: "WhatsApp, Instagram y Messenger para tu agente de IA",
+      updated: "2026-12-30",
       description:
-        "Consulta qué canales puedes vincular con Essoria y cómo conectar agentes mediante MCP.",
-      body: `<div class="document-opening"><p class="eyebrow">Integraciones</p><h1>Tus herramientas, conectadas.</h1><p class="lead">Empieza con WhatsApp y añade un agente compatible con el protocolo MCP.</p></div>
+        "Conecta WhatsApp por QR. Pide acceso para Instagram profesional, Messenger de Facebook o WhatsApp Business Platform.",
+      body: `<div class="document-opening"><p class="eyebrow">Integraciones</p><h1>Tus herramientas, conectadas.</h1><p class="lead">Elige los canales que quieres consultar desde tu agente de IA.</p></div>
       <div class="catalog">${[
         [
           "whatsapp",
@@ -125,26 +146,26 @@ function publicPages(state: Availability) {
         [
           "instagram",
           "Instagram",
-          "Prueba privada",
-          "Responde desde la bandeja de tu cuenta profesional vinculada a una página. El acceso público depende de la aprobación de Meta.",
+          "Por solicitud",
+          "Consulta y responde los mensajes de tu cuenta profesional vinculada a una página de Facebook.",
           "/acceso-meta",
-          "Solicitar acceso temprano",
+          "Solicitar acceso",
         ],
         [
           "facebook",
           "Messenger",
-          "Prueba privada",
-          "Recibe mensajes de tu página de Facebook y responde desde Essoria. Acceso público pendiente de aprobación de Meta.",
+          "Por solicitud",
+          "Recibe y responde mensajes de tu página de Facebook.",
           "/acceso-meta",
-          "Solicitar acceso temprano",
+          "Solicitar acceso",
         ],
         [
           "whatsapp",
           "WhatsApp Business Platform",
-          "Prueba privada",
-          "Conecta una cuenta empresarial con Cloud API para atender consultas y gestionar plantillas. Acceso público pendiente de aprobación de Meta.",
+          "Por solicitud",
+          "Conecta tu cuenta empresarial mediante la API oficial para atender consultas y gestionar plantillas.",
           "/acceso-meta",
-          "Solicitar acceso temprano",
+          "Solicitar acceso",
         ],
       ]
         .map(
@@ -156,8 +177,9 @@ function publicPages(state: Availability) {
     },
     "/agentes": {
       title: "Conecta tu agente por MCP y OAuth",
+      updated: "2026-12-30",
       description:
-        "Configura el servidor MCP de Essoria con OAuth en Codex, ChatGPT, Claude, Grok o Muse. Autoriza la lectura y el envío por separado.",
+        "Configura Essoria en Muse, Grok, ChatGPT, Claude, Codex, Gemini CLI o Cursor por MCP y OAuth. Tú eliges qué canales puede leer tu agente.",
       body: `<div class="document-opening"><p class="eyebrow">Agentes</p><h1>Elige tu agente.</h1><p class="lead">Necesitas un cliente con MCP remoto y OAuth. La disponibilidad de conectores depende de tu plan y proveedor.</p></div>${guideList}<p class="guide-note">Elige las conexiones que podrá leer el agente. Si también necesita responder, activa el permiso para los canales de Meta o el envío por QR. <a href="/docs">Guía de conexión</a> · <a href="/guias">Ejemplos por agente</a></p>`,
     },
     "/precios": {
@@ -169,11 +191,12 @@ function publicPages(state: Availability) {
     },
     "/docs": {
       title: "Cómo vincular WhatsApp y autorizar un agente de IA",
+      updated: "2026-12-30",
       description:
         "Aprende a conectar tus canales de mensajes, autorizar un agente y hacer tu primera consulta en Essoria.",
       body: `<div class="document-opening"><p class="eyebrow">Guía de conexión</p><h1>Conecta tus mensajes.</h1><p class="lead">Elige los canales que usará tu agente y decide si podrá responder.</p></div>
     <div class="document-columns"><aside><h2>Accede a Essoria</h2><p>¿Ya tienes cuenta? <a href="/entrar">Inicia sesión</a> para abrir tu espacio.</p>${startLink(state)}</aside>
-    <article><h2>Canales oficiales en prueba privada</h2><p>Puedes <a href="/acceso-meta">solicitar acceso temprano a Meta</a>. Si tu cuenta tiene acceso, abre <a href="/app/canales">Conexiones</a>. Conecta tu página de Facebook, Instagram profesional o WhatsApp Business. Puedes pasar directamente al paso 3. Essoria busca el nombre, la foto y los chats disponibles. La bandeja guarda mensajes durante un máximo de 30 días. Si activas <strong>Consultar historial disponible de Meta</strong>, tu agente podrá abrir conversaciones anteriores en Instagram y Messenger. WhatsApp Business solo incluye historial previo cuando la aplicación lo comparte.</p><h2>1. Abre tu instancia para WhatsApp por QR</h2><p>En <a href="/app/conexiones">Instancias</a>, abre tu número principal y pulsa <strong>Vincular con QR</strong>. Para añadir otro número, pulsa <strong>Nueva instancia</strong>. Puedes cambiar el nombre con el lápiz junto al título.</p><h2>2. Escanea el QR</h2><p>En WhatsApp abre Dispositivos vinculados, elige Vincular un dispositivo y apunta al código. Si caduca, espera a que aparezca el siguiente. No lo compartas con nadie. La sincronización continúa en segundo plano y depende del historial que entregue tu teléfono.</p><h2>3. Autoriza a tu agente</h2><p>Abre <a href="/agentes">Agentes</a> y sigue la guía de tu cliente. Elige una o varias conexiones, o marca <strong>Todas las conexiones actuales</strong>. Elige la duración del permiso. Para enviar, activa <strong>Permitir respuestas en Meta</strong> o <strong>Permitir también el envío por QR</strong>. Si agregas otro canal, vuelve a conectar el agente y selecciona todos los que quieras conservar.</p><h2>4. Prueba una consulta</h2><p>Pídele a tu agente que liste tus canales y resuma los mensajes más recientes de cada uno, sin enviar respuestas. También puedes pedirle que busque por nombre o por palabra y abra solo los mensajes o archivos que necesites. Sigue los pasos para <a href="/guias/whatsapp-chatgpt">ChatGPT</a>, <a href="/guias/whatsapp-claude">Claude</a> o <a href="/guias/whatsapp-codex">Codex</a>.</p><h2>Si se cierra una sesión</h2><p>Abre <a href="/app/cuenta#avisos">Avisos</a> para revisar las interrupciones y activar el correo cuando necesites volver a vincular una cuenta.</p><a href="/contacto">Necesito ayuda ${icon("next")}</a></article></div>`,
+    <article><h2>Canales de Meta por solicitud</h2><p><a href="/acceso-meta">Pide acceso a Essoria</a> para conectar Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform. Cuando habilitemos tu cuenta, abre <a href="/app/canales">Conexiones</a> y elige el canal. Puedes pasar directamente al paso 3. Essoria busca el nombre, la foto y los chats disponibles. La bandeja guarda mensajes durante un máximo de 30 días. Si activas <strong>Consultar historial disponible de Meta</strong>, tu agente podrá abrir conversaciones anteriores en Instagram y Messenger. WhatsApp Business solo incluye historial previo cuando la aplicación lo comparte.</p><h2>1. Abre tu instancia para WhatsApp por QR</h2><p>En <a href="/app/conexiones">Instancias</a>, abre tu número principal y pulsa <strong>Vincular con QR</strong>. Para añadir otro número, pulsa <strong>Nueva instancia</strong>. Puedes cambiar el nombre con el lápiz junto al título.</p><h2>2. Escanea el QR</h2><p>En WhatsApp abre Dispositivos vinculados, elige Vincular un dispositivo y apunta al código. Si caduca, espera a que aparezca el siguiente. No lo compartas con nadie. La sincronización continúa en segundo plano y depende del historial que entregue tu teléfono.</p><h2>3. Autoriza a tu agente</h2><p>Abre <a href="/agentes">Agentes</a> y sigue la guía de tu cliente. Elige una o varias conexiones, o marca <strong>Todas las conexiones actuales</strong>. Elige la duración del permiso. Para enviar, activa <strong>Permitir respuestas en Meta</strong> o <strong>Permitir también el envío por QR</strong>. Si agregas otro canal, vuelve a conectar el agente y selecciona todos los que quieras conservar.</p><h2>4. Prueba una consulta</h2><p>Pídele a tu agente que liste tus canales y resuma los mensajes más recientes de cada uno, sin enviar respuestas. También puedes pedirle que busque por nombre o por palabra y abra solo los mensajes o archivos que necesites. Sigue los pasos para <a href="/guias/whatsapp-chatgpt">ChatGPT</a>, <a href="/guias/whatsapp-claude">Claude</a> o <a href="/guias/whatsapp-codex">Codex</a>.</p><h2>Si se cierra una sesión</h2><p>Abre <a href="/app/cuenta#avisos">Avisos</a> para revisar las interrupciones y activar el correo cuando necesites volver a vincular una cuenta.</p><a href="/contacto">Necesito ayuda ${icon("next")}</a></article></div>`,
     },
 
     "/seguridad": {
@@ -189,9 +212,10 @@ function publicPages(state: Availability) {
       body: contactBody("contact"),
     },
     "/acceso-meta": {
-      title: "Acceso temprano a los canales de Meta",
+      title: "Solicita acceso a Instagram, Messenger o WhatsApp Business",
+      updated: "2026-12-30",
       description:
-        "Solicita una invitación para probar Instagram profesional, Messenger y WhatsApp Business con Essoria mientras el acceso público está en revisión.",
+        "Pide al equipo de Essoria que habilite tu cuenta para Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform.",
       body: contactBody("meta"),
     },
     "/solicitar-acceso": {
@@ -256,11 +280,11 @@ function structuredData(
             name: "Essoria",
             description,
             url,
-            serviceType: "Conexión de WhatsApp con agentes de IA mediante MCP",
+            serviceType: "Mensajería para agentes de IA mediante MCP",
             provider: organization,
             sameAs: Object.values(socialProfiles),
             logo: origin + brand + "/app-icon-512.png",
-            image: origin + brand + "/social-card.png",
+            image: origin + socialCard,
           },
         ]
       : [
@@ -307,13 +331,13 @@ function shell(
   const app = path.startsWith("/app");
   const guide = path.startsWith("/guias/");
   const url = esc(origin + path);
-  const card = esc(origin + brand + "/social-card.png");
+  const card = esc(origin + socialCard);
   const metadata =
     app || isSignIn(path)
       ? '<meta name="robots" content="noindex">'
       : `<meta property="og:title" content="${esc(title)} · Essoria">
     <meta property="og:type" content="${guide ? "article" : "website"}"><meta property="og:url" content="${url}"><meta property="og:site_name" content="Essoria">
-    <meta property="og:description" content="${esc(description)}"><meta property="og:image" content="${card}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Essoria · Conecta tu IA con WhatsApp"><meta name="twitter:card" content="summary_large_image">`;
+    <meta property="og:description" content="${esc(description)}"><meta property="og:image" content="${card}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Essoria conecta agentes de IA con WhatsApp por QR y, por solicitud, con Instagram y Messenger de Facebook."><meta name="twitter:card" content="summary_large_image">`;
   const showChats = path === "/" || path === "/producto";
   return `<!doctype html><html lang="es"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -328,7 +352,7 @@ function shell(
     ${
       app
         ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.7"><script src="/assets/workspace.js?v=5.6" type="module"></script>'
-        : `<link rel="stylesheet" href="/assets/home.css?v=${showChats ? "4.8" : "4.7"}"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
+        : `<link rel="stylesheet" href="/assets/home.css?v=4.9"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
     }
     ${showChats ? '<link rel="stylesheet" href="/assets/product.css?v=3.0"><script type="module" src="/assets/product.js?v=2.0"></script>' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.1">' : ""}
@@ -366,14 +390,14 @@ function contactBody(purpose: "contact" | "access" | "meta") {
       footer: '¿Ya tienes cuenta? <a href="/entrar">Iniciar sesión</a>',
     },
     meta: {
-      label: "Prueba privada",
-      title: "Prueba los canales de Meta.",
+      label: "Acceso por solicitud",
+      title: "Conecta tus canales de Meta.",
       intro:
-        "Conecta Instagram profesional, Messenger o WhatsApp Business con Essoria. Déjanos tu correo y te escribiremos si hay lugar en la prueba. La solicitud no activa canales ni genera cargos.",
+        "Para Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform, deja tu correo. El equipo de Essoria revisará tu solicitud.",
       href: "/integraciones",
       link: "Ver integraciones",
       request: metaAccessRequest,
-      submit: "Solicitar acceso temprano",
+      submit: "Solicitar acceso",
       footer: '<a href="/app/canales">Abrir mis conexiones</a>',
     },
   }[purpose];
@@ -538,7 +562,7 @@ export function siteRouter(
       [
         "# Essoria",
         "",
-        "> Servidor MCP para consultar mensajes y responder con autorización. WhatsApp por QR usa un cliente no oficial. Instagram, Messenger y WhatsApp Business Platform siguen en prueba privada.",
+        "> Essoria conecta Muse, Grok, ChatGPT, Claude, Codex, Cursor y Gemini CLI por MCP. WhatsApp por QR usa un cliente no oficial. Instagram profesional, Messenger de páginas de Facebook y WhatsApp Business Platform requieren solicitar acceso a Essoria.",
         "",
         "## Guías y producto",
         "",
@@ -550,6 +574,8 @@ export function siteRouter(
                 "/docs",
                 "/precios",
                 "/integraciones",
+                "/agentes",
+                "/acceso-meta",
                 "/privacidad",
                 "/seguridad",
               ].includes(path),
