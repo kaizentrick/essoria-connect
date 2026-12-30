@@ -453,7 +453,10 @@ test("official quota follows the paid period, not UTC month changes or additiona
   const f = billingFixture(t);
   await f.billing.process(f.event("evt_term1", "invoice.paid"));
   const u = f.user();
-  for (let i = 0; i < plan.officialSendRequests; i++) f.portal.reserveReply(u);
+  f.store.transaction(() => {
+    for (let i = 0; i < plan.officialSendRequests; i++)
+      f.portal.reserveReply(u);
+  });
   assert.throws(() => f.portal.reserveReply(u), /canales oficiales/);
   f.portal.checkSend(u.account, "still-qr");
   const item = f.subs.get("sub_current").items.data[0];

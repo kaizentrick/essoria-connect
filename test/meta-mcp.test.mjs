@@ -1021,7 +1021,9 @@ test("one concurrent Meta send is charged once and a spent allowance still permi
   const u = f.service.store.db
     .prepare("SELECT * FROM customers WHERE email=?")
     .get(email);
-  for (let i = 0; i < 4999; i++) f.service.portal.reserveReply(u);
+  f.service.store.transaction(() => {
+    for (let i = 0; i < 4999; i++) f.service.portal.reserveReply(u);
+  });
   const { thread, channel } = (await client.read("meta_thread_list")).items[0];
   const key = { thread, channel, requestId: randomUUID() },
     args = { ...key, text: "Una vez" };

@@ -386,7 +386,9 @@ test("trial shares only the official allowance across Messenger, Instagram and C
   const u = f.service.store.db
     .prepare("SELECT * FROM customers WHERE email=?")
     .get(email);
-  for (let i = 0; i < 4997; i++) f.service.portal.reserveReply(u);
+  f.service.store.transaction(() => {
+    for (let i = 0; i < 4997; i++) f.service.portal.reserveReply(u);
+  });
   const check = () => f.service.portal.checkSend(account.id, "qr-test");
   check();
   check();
