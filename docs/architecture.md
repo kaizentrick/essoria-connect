@@ -53,10 +53,12 @@ model API key here.
 
 The dashboard exchanges the direct operator key for an in-memory server session.
 Reloads require both a strict HttpOnly cookie scoped to `/api/operator` and a
-random value in the current history entry. The session only covers the directory,
-support and the five instance operations used by the dashboard. MCP and the
-general tools API still require their own bearer authorization. Account keys and
-OAuth grants stay in page memory and cannot create operator sessions.
+random tab value in session storage. Only this value and the section name are
+kept across reloads, with history state as a fallback if storage is unavailable.
+The session only covers the directory, support and the five instance operations
+used by the dashboard. MCP and the general tools API still require their own
+bearer authorization. Account keys and OAuth grants stay in page memory and
+cannot create operator sessions.
 The dashboard checks response generation and expiry before displaying a QR.
 
 History synchronization is incremental and bounded by the linked-device
