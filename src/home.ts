@@ -16,6 +16,7 @@ export const brand = "/assets/brand/essoria/v2";
 export const socialProfiles = {
   LinkedIn: "https://www.linkedin.com/company/essoriaapp/",
   Facebook: "https://www.facebook.com/profile.php?id=61598437822036",
+  Instagram: "https://www.instagram.com/essoriaapp/",
 };
 const platforms = "/assets/platforms";
 const symbols = {
