@@ -5,6 +5,7 @@ import { amountLabel, money, plan, maxQuantity } from "./plan.js";
 export type Availability = {
   signupOpen: boolean;
   trialPartners?: string[];
+  trialRef?: string;
   paidPlan: boolean;
   google?: boolean;
   mail?: boolean;
@@ -47,8 +48,14 @@ export const icon = (key: keyof typeof symbols) =>
   `<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[key]}</svg>`;
 export const logo = (theme = "light") =>
   `<img class="brand" alt="Essoria" width="473" height="100" src="${brand}/essoria-${theme}.svg">`;
+export const signupUrl = (state: Availability) =>
+  !state.signupOpen
+    ? "/solicitar-acceso"
+    : state.trialRef
+      ? "/registro?ref=" + encodeURIComponent(state.trialRef)
+      : "/registro";
 export const startLink = (state: Availability, extra = "") =>
-  `<a class="button primary ${extra}" href="${state.signupOpen ? "/registro" : "/solicitar-acceso"}">${state.signupOpen ? "Empezar gratis" : "Solicitar acceso"}${icon("next")}</a>`;
+  `<a class="button primary ${extra}" href="${signupUrl(state)}">${state.signupOpen ? "Empezar gratis" : "Solicitar acceso"}${icon("next")}</a>`;
 
 const links = [
   ["/producto", "Producto", "stack"],
@@ -238,7 +245,7 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
     ],
     [
       "Cómo conecto Instagram o Facebook?",
-      '<a href="/acceso-meta">Pide acceso a Essoria</a> para Instagram profesional o Messenger de tu página de Facebook. Cuando habilitemos tu cuenta, podrás vincularlos desde Conexiones.',
+      "En Conexiones puedes vincular Instagram profesional y Messenger de tu página de Facebook cuando estén habilitados en tu cuenta.",
     ],
   ]
     .map(
@@ -253,8 +260,7 @@ export function home(state: Availability, chatPreview: string) {
       <div class="hero-copy">
         <a class="pill" href="/integraciones"><img width="17" height="17" src="/assets/platforms/marks/mcp.svg" alt="">Compatible con MCP ${icon("right")}</a>
         <h1 id="headline">Conecta tu IA<br>con <span>tus chats.</span></h1>
-        <p>Escanea el QR de WhatsApp y pídele a tu agente que busque mensajes o prepare respuestas.</p>
-        <a class="meta-access" href="/acceso-meta">Pide acceso a Instagram y Messenger de Facebook</a>
+        <p>Escanea el QR de WhatsApp. Tu agente puede buscar en tus chats, preparar respuestas y enviar mensajes con tu permiso.</p>
         <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
         ${state.signupOpen ? '<small class="trial">7 días de prueba · Sin tarjeta de crédito</small>' : ""}
       </div>

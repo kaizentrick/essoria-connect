@@ -245,6 +245,7 @@ test("standard and invited accounts can send past 100 by QR until expiry, with p
 
 test("social invitations name Essoria and preserve each enabled source for the operator", async (t) => {
   const trialPartners = [
+    "essoria-linktree",
     "essoria-facebook",
     "essoria-linkedin",
     "essoria-instagram",
@@ -252,7 +253,30 @@ test("social invitations name Essoria and preserve each enabled source for the o
   ];
   const f = await fixture(t, { trialPartners });
   for (const ref of trialPartners) {
-    const offer = await (await f.get("/registro?ref=" + ref)).text();
+    const via = ref.slice("essoria-".length);
+    const page = await f.get(
+      via === "linktree" ? "/linktree" : "/linktree?via=" + via,
+    );
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("cache-control"), "no-store, no-transform");
+    assert.equal(page.headers.get("set-cookie"), null);
+    const html = await page.text();
+    assert.ok(html.includes(`rel="canonical" href="${origin}/linktree"`));
+    assert.match(html, /Probar 30 días gratis/);
+    assert.match(html, /Sin tarjeta · Cuentas nuevas/);
+    assert.doesNotMatch(html, /7 días|href="\/registro"/);
+    const [href] = [...html.matchAll(/href="(\/registro[^"]*)"/g)].map(
+      (m) => m[1],
+    );
+    assert.equal(href, "/registro?ref=" + ref);
+    for (const dest of ["/producto", "/agentes", "/contacto"]) {
+      const path = dest + "?via=" + via;
+      assert.ok(html.includes(`href="${path}"`));
+      const next = await (await f.get(path)).text();
+      assert.ok(next.includes(`href="${href}"`));
+      assert.doesNotMatch(next, /href="\/registro"/);
+    }
+    const offer = await (await f.get(href)).text();
     assert.match(offer, /Essoria · 30 días sin tarjeta/);
     assert.ok(offer.includes(`name="ref" value="${ref}"`));
     assert.doesNotMatch(
@@ -270,6 +294,34 @@ test("social invitations name Essoria and preserve each enabled source for the o
   const unknown = await (await f.get("/registro?ref=essoria-other")).text();
   assert.match(unknown, /7 días sin tarjeta/);
   assert.doesNotMatch(unknown, /name="ref"/);
+});
+
+test("profile links cannot grant a disabled offer, inject a source or reopen signup", async (t) => {
+  const trialPartners = [
+    "kaizentrick",
+    "essoria-linktree",
+    "essoria-facebook",
+    "essoria-other",
+  ];
+  const f = await fixture(t, { trialPartners });
+  for (const query of [
+    "via=linkedin",
+    "via=kaizentrick",
+    "via=other",
+    "via=facebook&via=linktree",
+    "via=%22%3E%3Cscript%3E",
+  ]) {
+    const html = await (await f.get("/linktree?" + query)).text();
+    assert.match(html, /Probar 7 días gratis/);
+    assert.doesNotMatch(html, /30 días|\?ref=|\?via=|<script>/);
+  }
+  const plain = await (await f.get("/producto")).text();
+  assert.match(plain, /href="\/registro"/);
+  assert.doesNotMatch(plain, /registro\?ref=/);
+  const closed = await fixture(t, { signupOpen: false, trialPartners });
+  const html = await (await closed.get("/linktree?via=facebook")).text();
+  assert.match(html, /href="\/solicitar-acceso"/);
+  assert.doesNotMatch(html, /días gratis|30 días|href="\/registro/);
 });
 
 test("email enrolment binds the invitation to the one-use link across devices", async (t) => {

@@ -177,13 +177,13 @@ export function guidePages(state: Availability) {
         "Compara el historial, los permisos y los riesgos antes de vincular tu negocio.",
       title: "¿WhatsApp por QR o la API oficial para tu negocio?",
       description:
-        "Si tu negocio depende del número, prioriza WhatsApp Business Platform. En Essoria puedes pedir acceso a la API oficial. El QR usa un cliente no oficial.",
+        "Si tu negocio depende del número, prioriza WhatsApp Business Platform. El QR usa un cliente no oficial.",
       body: `<h2>Qué cambia al vincular tu número</h2>
       <p>Con el QR, Essoria se conecta como dispositivo vinculado mediante Baileys. Las <a href="https://www.whatsapp.com/legal/messaging-guidelines?lang=es_LA">normas de WhatsApp</a> prohíben los clientes no oficiales. Existe riesgo de restricciones o suspensión, incluso si empiezas con permisos de lectura.</p>
-      <p>La API oficial requiere activos de empresa y permisos de Meta. Para Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform, <a href="/acceso-meta">pide acceso a Essoria</a>. Se habilitan por separado del QR.</p>
+      <p>La API oficial requiere activos de empresa y permisos de Meta. La disponibilidad de Instagram profesional, Messenger de Facebook y WhatsApp Business Platform depende de los permisos de tu cuenta.</p>
       <h2>Historial y archivos</h2>
       <p><strong>QR.</strong> El agente puede consultar grupos y chats que WhatsApp sincronice. Un dispositivo conectado puede tener un historial parcial. Los archivos anteriores pueden haber caducado.</p>
-      <p><strong>API oficial.</strong> En la prueba privada, la bandeja de Essoria conserva mensajes hasta 30 días. En WhatsApp Business el historial previo depende de que la aplicación lo comparta. No cuentes con importar todas las conversaciones de tu teléfono.</p>
+      <p><strong>API oficial.</strong> La bandeja de Essoria conserva mensajes hasta 30 días. En WhatsApp Business el historial previo depende de que la aplicación lo comparta. No cuentes con importar todas las conversaciones de tu teléfono.</p>
       <h2>Responder a un cliente</h2>
       <p>En QR el envío exige un permiso adicional. Essoria limita cada número a ${plan.qrHourlyRequests} solicitudes por hora con al menos ${plan.qrIntervalSeconds} segundos entre envíos. No se permiten campañas masivas.</p>
       <p>Por la vía oficial se aplican las <a href="https://business.whatsapp.com/policy">políticas de mensajería de WhatsApp Business</a>. Para responder desde el agente necesitas permiso y una ventana de respuesta abierta. Las tarifas de Meta se calculan por separado.</p>
@@ -202,7 +202,7 @@ export function guidePages(state: Availability) {
       updated: "2026-12-30",
       body: `<div class="document-opening"><p class="eyebrow">Guías de Essoria</p><h1>WhatsApp con tu IA.</h1><p class="lead">Elige tu agente o empieza por lo que quieres resolver con tus mensajes.</p></div>
       <div class="catalog guide-index">${guides.map((g) => `<section><h2><a href="${g.path}">${icon(g.glyph)}${g.label}${icon("next")}</a></h2><p>${g.summary}</p></section>`).join("")}</div>
-      <p class="guide-note"><a href="/agentes">Ver todos los agentes</a> · <a href="/docs">Guía de conexión</a> · <a href="/acceso-meta">Pedir acceso a Instagram y Messenger</a></p>`,
+      <p class="guide-note"><a href="/agentes">Ver todos los agentes</a> · <a href="/docs">Guía de conexión</a></p>`,
     },
     ...Object.fromEntries(
       guides.map((g) => {

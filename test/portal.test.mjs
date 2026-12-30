@@ -563,7 +563,8 @@ test("open registration leads to the trial and keeps commercial billing separate
   assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
   const agents = await (await f.get("/agentes")).text();
   const hero = home.match(/<section class="hero".*?<\/section>/s)[0];
-  assert.match(hero, /href="\/acceso-meta"/);
+  assert.match(hero, /preparar respuestas y enviar mensajes con tu permiso/);
+  assert.doesNotMatch(home, /href="\/acceso-meta"|Pide acceso/);
   for (const channel of ["whatsapp", "instagram", "facebook"])
     assert.ok(hero.includes("/platforms/" + channel + ".svg"));
   for (const id of [
@@ -590,11 +591,24 @@ test("open registration leads to the trial and keeps commercial billing separate
     JSON.parse(config).mcpServers.essoria.url,
     "https://essoria.app/mcp",
   );
-  const integrations = await (await f.get("/integraciones")).text();
-  assert.equal(integrations.match(/href="\/acceso-meta"/g).length, 3);
+  for (const path of [
+    "/integraciones",
+    "/docs",
+    "/guias",
+    "/guias/whatsapp-qr-o-api",
+    "/linktree",
+    "/sitemap.xml",
+  ]) {
+    const page = await (await f.get(path)).text();
+    assert.doesNotMatch(
+      page,
+      /\/acceso-meta|Pide acceso a Instagram|Pedir acceso a Meta/,
+      path,
+    );
+  }
   const list = await (await f.get("/llms.txt")).text();
   assert.match(list, /\/agentes\)/);
-  assert.match(list, /\/acceso-meta\)/);
+  assert.doesNotMatch(list, /\/acceso-meta\)/);
   for (const [, asset] of home.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
     assert.equal((await f.get(asset)).status, 200, asset);
   const card = home.match(/property="og:image" content="([^"]+)"/)?.[1];
@@ -679,7 +693,7 @@ test("Product keeps the local form inside Claude and renders the chat without sc
     /autocomplete="off" hidden>\s*<input id="phone-input"/,
   );
   assert.doesNotMatch(forms[0], /<img|essoria|brand/i);
-  assert.match(html, /href="\/acceso-meta"/);
+  assert.doesNotMatch(html, /href="\/acceso-meta"|Pide acceso/);
   assert.match(html, /href="#como-funciona"/);
   assert.match(html, /id="como-funciona"/);
   for (const [, asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g))
@@ -922,7 +936,8 @@ test("public guides are linked, readable without scripts and scoped to public me
   assert.match(prices, /USD 17\.50/);
   assert.match(prices, /cobros están desactivados/);
   const policy = await (await get("/guias/whatsapp-qr-o-api")).text();
-  assert.match(policy, /prueba privada/);
+  assert.match(policy, /depende de los permisos de tu cuenta/);
+  assert.doesNotMatch(policy, /prueba privada/);
   assert.match(policy, /Meta-Terms-for-WhatsApp-Business-Platform/);
   assert.match(policy, /whatsapp\/pricing\/ai-providers/);
   for (const [from, to] of Object.entries({

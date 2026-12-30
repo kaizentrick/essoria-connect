@@ -22,6 +22,7 @@ import Stripe from "stripe";
 import { Billing, InvalidWebhook } from "./billing.js";
 import { QrCapacity } from "./capacity.js";
 import { qrInbox } from "./qr-inbox.js";
+import { metaAccessRequest } from "./support.js";
 import {
   amountLabel,
   plan,
@@ -361,19 +362,42 @@ export class Portal {
     route("post", "/api/app/contact", (req, res) => {
       this.rate(req, "contact", 5, 86400000);
       const v = z
-          .object({
+        .union([
+          z.strictObject({
             email: z.email().max(200),
-            message: z.string().trim().min(20).max(4000),
+            message: z
+              .string()
+              .trim()
+              .min(20)
+              .max(4000)
+              .refine((s) => s !== metaAccessRequest),
             consent: z.literal(true),
-          })
-          .strict()
-          .parse(req.body),
-        id = randomUUID();
+          }),
+          z.strictObject({
+            topic: z.literal("meta"),
+            consent: z.literal(true),
+          }),
+        ])
+        .parse(req.body);
+      const { email, message } =
+        "topic" in v
+          ? { email: this.user(req).email, message: metaAccessRequest }
+          : v;
+      if ("topic" in v) {
+        const pending = store.db
+          .prepare(
+            `SELECT r.id FROM support_requests r LEFT JOIN support_progress p ON p.id=r.id
+           WHERE r.email=? AND r.message=? AND COALESCE(p.status,'open')!='resolved' LIMIT 1`,
+          )
+          .get(email, message);
+        if (pending) return void res.json({ id: pending.id });
+      }
+      const id = randomUUID();
       store.db
         .prepare(
           "INSERT INTO support_requests(id,email,message,created) VALUES(?,?,?,?)",
         )
-        .run(id, v.email, v.message, Date.now());
+        .run(id, email, message, Date.now());
       track?.({
         event: "support",
         source: "web",

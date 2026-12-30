@@ -258,9 +258,9 @@ export function product(state: Availability) {
     <div>
       <div class="product-logos">${["instagram", "facebook", "whatsapp"].map((logo) => `<img width="34" height="34" alt="" src="/assets/platforms/${logo}.svg">`).join("")}</div>
       <h2 id="product-meta-title">Canales oficiales de Meta</h2>
-      <p>Pide acceso para conectar Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform.</p>
+      <p>Instagram profesional, Messenger de Facebook y WhatsApp Business Platform, según los permisos de tu cuenta.</p>
     </div>
-    <a class="button secondary" href="/acceso-meta">Solicitar acceso ${icon("next")}</a>
+    <a class="button secondary" href="/integraciones">Ver integraciones ${icon("next")}</a>
   </section>
   <section class="wrap section faq" aria-labelledby="product-questions">
     <div><p class="eyebrow">Preguntas frecuentes</p><h2 id="product-questions">Antes de conectar.</h2><a class="text-link" href="/guias">Explorar las guías ${icon("next")}</a></div>

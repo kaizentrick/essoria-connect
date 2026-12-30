@@ -82,22 +82,33 @@ async function inbox(t, mailer, seed) {
   };
 }
 
-test("Meta requests need consent and are filterable by operators without granting access", async (t) => {
+test("Meta requests use the signed-in account and are filterable without granting access", async (t) => {
   const f = await inbox(t);
-  const html = await (await f.request("/acceso-meta")).text();
-  assert.match(html, /Acceso por solicitud/);
-  assert.match(html, /Solicitar acceso/);
-  assert.match(html, /name="consent" type="checkbox" required/);
-  const body = {
+  const old = await fetch(f.service.address() + "/acceso-meta", {
+    redirect: "manual",
+  });
+  assert.equal(old.status, 302);
+  assert.equal(old.headers.get("location"), "/app/canales");
+  const signup = await f.request("/api/app/register", {
     email,
-    consent: false,
-    message: html.match(/name="message" value="([^"]+)"/)[1],
-  };
-  assert.match(body.message, /Acceso temprano a Meta/);
-  assert.equal((await f.request("/api/app/contact", body)).status, 400);
-  const saved = await f.request("/api/app/contact", { ...body, consent: true });
+    name: "User Demo",
+    password: "fictional-password-123",
+    acceptedTerms: true,
+  });
+  const headers = { Cookie: signup.headers.get("set-cookie").split(";")[0] };
+  const body = { topic: "meta", consent: true };
+  assert.equal((await f.request("/api/app/contact", body)).status, 401);
+  assert.equal(
+    (await f.request("/api/app/contact", { ...body, consent: false }, headers))
+      .status,
+    400,
+  );
+  const saved = await f.request("/api/app/contact", body, headers);
   assert.equal(saved.status, 201);
   const { id } = await saved.json();
+  const repeat = await f.request("/api/app/contact", body, headers);
+  assert.equal(repeat.status, 200);
+  assert.equal((await repeat.json()).id, id);
   assert.equal((await f.contact("other@example.test")).status, 201);
   const list = await (await f.operator("?topic=meta")).json();
   assert.equal(list.counts.open, 2);
@@ -112,12 +123,23 @@ test("Meta requests need consent and are filterable by operators without grantin
   assert.equal((await f.operator("?topic=unknown")).status, 400);
   assert.equal(
     f.service.store.db.prepare("SELECT COUNT(*) AS n FROM customers").get().n,
-    0,
+    1,
   );
   assert.equal(
     f.service.store.db.prepare("SELECT COUNT(*) AS n FROM mail_outbox").get().n,
     0,
   );
+});
+
+test("the general support form cannot request Meta access for another address", async (t) => {
+  const f = await inbox(t);
+  const { metaAccessRequest } = await import("../dist/support.js");
+  for (const body of [
+    { topic: "meta", email, consent: true },
+    { email, message: " " + metaAccessRequest + " ", consent: true },
+  ])
+    assert.equal((await f.request("/api/app/contact", body)).status, 400);
+  assert.equal((await (await f.operator("?topic=meta")).json()).counts.open, 0);
 });
 
 test("support keeps existing folios and old inserts, and paginates tied timestamps under concurrent arrivals", async (t) => {

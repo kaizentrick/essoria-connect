@@ -403,16 +403,6 @@ button:disabled {
   letter-spacing: -0.02em;
   text-wrap: balance;
 }
-.meta-access {
-  display: inline-block;
-  margin-top: 12px;
-  color: var(--brand-ink);
-  font-size: 14px;
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-wrap: balance;
-}
 .hero-actions {
   display: flex;
   align-items: center;
@@ -1733,8 +1723,7 @@ button:disabled {
   .hero-copy h1 {
     animation-delay: 0.065s;
   }
-  .hero-copy > p,
-  .meta-access {
+  .hero-copy > p {
     animation-delay: 0.12s;
   }
   .hero-actions {
