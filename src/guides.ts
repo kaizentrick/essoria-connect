@@ -172,14 +172,15 @@ export function guidePages(state: Availability) {
       path: "/guias/whatsapp-qr-o-api",
       glyph: "shield",
       label: "QR y API oficial",
+      updated: "2026-12-30",
       summary:
         "Compara el historial, los permisos y los riesgos antes de vincular tu negocio.",
       title: "¿WhatsApp por QR o la API oficial para tu negocio?",
       description:
-        "Si tu negocio depende del número, prioriza WhatsApp Business Platform. En Essoria la API oficial está en prueba privada y la conexión por QR usa un cliente no oficial.",
+        "Si tu negocio depende del número, prioriza WhatsApp Business Platform. En Essoria puedes pedir acceso a la API oficial. El QR usa un cliente no oficial.",
       body: `<h2>Qué cambia al vincular tu número</h2>
       <p>Con el QR, Essoria se conecta como dispositivo vinculado mediante Baileys. Las <a href="https://www.whatsapp.com/legal/messaging-guidelines?lang=es_LA">normas de WhatsApp</a> prohíben los clientes no oficiales. Existe riesgo de restricciones o suspensión, incluso si empiezas con permisos de lectura.</p>
-      <p>La API oficial requiere activos de empresa y permisos de Meta. <strong>Instagram profesional, Messenger y WhatsApp Business Platform siguen en prueba privada en Essoria.</strong> Contratar una instancia QR no habilita esos canales.</p>
+      <p>La API oficial requiere activos de empresa y permisos de Meta. Para Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform, <a href="/acceso-meta">pide acceso a Essoria</a>. Se habilitan por separado del QR.</p>
       <h2>Historial y archivos</h2>
       <p><strong>QR.</strong> El agente puede consultar grupos y chats que WhatsApp sincronice. Un dispositivo conectado puede tener un historial parcial. Los archivos anteriores pueden haber caducado.</p>
       <p><strong>API oficial.</strong> En la prueba privada, la bandeja de Essoria conserva mensajes hasta 30 días. En WhatsApp Business el historial previo depende de que la aplicación lo comparta. No cuentes con importar todas las conversaciones de tu teléfono.</p>
@@ -193,30 +194,32 @@ export function guidePages(state: Availability) {
       <p>Revisa <a href="https://developers.facebook.com/docs/whatsapp/cloud-api/overview">Cloud API de Meta</a> o un proveedor autorizado. Consulta el estado de cada canal en <a href="/integraciones">Integraciones</a> antes de contratar.</p>`,
     },
   ] as const;
-  const updated = "2026-12-25";
   return {
     "/guias": {
       title: "Guías de WhatsApp con IA y MCP",
       description:
-        "Conecta ChatGPT, Claude o Codex a WhatsApp, busca archivos, calcula el precio por número y compara el QR con la API oficial de Meta.",
-      updated,
+        "Busca mensajes y archivos de WhatsApp con tu agente de IA, calcula el precio por número y compara el QR con la API oficial de Meta.",
+      updated: "2026-12-30",
       body: `<div class="document-opening"><p class="eyebrow">Guías de Essoria</p><h1>WhatsApp con tu IA.</h1><p class="lead">Elige tu agente o empieza por lo que quieres resolver con tus mensajes.</p></div>
       <div class="catalog guide-index">${guides.map((g) => `<section><h2><a href="${g.path}">${icon(g.glyph)}${g.label}${icon("next")}</a></h2><p>${g.summary}</p></section>`).join("")}</div>
-      <p class="guide-note">¿Es tu primera vez? Revisa <a href="/guias/whatsapp-qr-o-api">los riesgos del QR</a> y consulta la <a href="/docs">guía de conexión</a>.</p>`,
+      <p class="guide-note"><a href="/agentes">Ver todos los agentes</a> · <a href="/docs">Guía de conexión</a> · <a href="/acceso-meta">Pedir acceso a Instagram y Messenger</a></p>`,
     },
     ...Object.fromEntries(
-      guides.map((g) => [
-        g.path,
-        {
-          title: g.title,
-          description: g.description,
-          updated,
-          body: `<article class="guide-article"><header><a class="text-link" href="/guias">Guías de Essoria</a><h1>${g.title}</h1><p class="lead">${g.description}</p>
-      <p class="guide-date">Actualizado el <time datetime="${updated}">25 de diciembre de 2026</time></p></header>
+      guides.map((g) => {
+        const updated = "updated" in g ? g.updated : "2026-12-25";
+        return [
+          g.path,
+          {
+            title: g.title,
+            description: g.description,
+            updated,
+            body: `<article class="guide-article"><header><a class="text-link" href="/guias">Guías de Essoria</a><h1>${g.title}</h1><p class="lead">${g.description}</p>
+      <p class="guide-date">Actualizado el <time datetime="${updated}">${new Date(updated).toLocaleDateString("es-MX", { dateStyle: "long", timeZone: "UTC" })}</time></p></header>
       <div class="reading-copy">${g.body}</div>
       <footer><a class="text-link" href="/guias">Ver todas las guías ${icon("next")}</a>${startLink(state, "compact")}</footer></article>`,
-        },
-      ]),
+          },
+        ];
+      }),
     ),
   };
 }

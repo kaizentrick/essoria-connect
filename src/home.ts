@@ -110,13 +110,23 @@ export const footer = `<footer class="end"><div class="wrap">
 
 // Routes are drawn in the same coordinate space as the tiles. The short
 // highlights travel along the paths, while each brand retains its original art.
-const wires = [
-  "M103 128v57q0 16 14 24l161 91",
-  "M484 87v58q0 14-13 22l-121 71",
-  "M559 341l-69-40q-15-9-30 0l-98 58",
-  "M110 378l65-37q13-8 26-1l85 48",
+const satellites = [
+  ["wa", "whatsapp", "M96 118v38q0 15 13 23l120 69"],
+  ["ig", "instagram", "M54 260l132 76"],
+  ["fb", "facebook", "M96 402l130-75"],
+  ["gpt", "marks/openai", "M356 64v39q0 14-13 22l-78 45"],
+  ["muse", "muse", "M478 95l-147 85"],
+  ["grok", "marks/grok", "M576 178l-50 29q-14 8-28 0l-41-24q-13-7-26 0l-66 38"],
+  ["cl", "claude", "M485 260l-71-41q-13-8-26 0l-66 38"],
+  [
+    "codex",
+    "codex-color",
+    "M576 342l-50-29q-14-8-28 0l-41 24q-13 7-26 0l-66-38",
+  ],
+  ["gm", "gemini", "M478 425l-121-70"],
+  ["cursor", "marks/cursor", "M356 456v-36q0-14-13-22l-62-36"],
 ];
-export const art = `<div class="art" aria-hidden="true">
+export const art = `<div class="art" role="img" aria-label="Essoria conecta ChatGPT de OpenAI, Muse, Grok, Claude, Codex, Gemini CLI y Cursor con WhatsApp por QR. Instagram profesional y Messenger para páginas de Facebook requieren solicitud.">
     <div class="aura"></div><div class="matrix"></div>
     <svg class="traces" viewBox="0 0 640 520" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <g class="etch"><path d="M2 240l97 56q10 6 20 0l75-43M25 253l63 36m80-31 38-22m-67-169 170 99M385 17l-74 43q-16 9 0 18l69 40M403 399l98 56q12 7 24 0l104-61m-98-93 95-55M53 431l94-55m39 9 116 67q20 12 0 24l-42 24m236-273 90-52v-40M520 278l102-58"/><path d="M132 407l66 38m137 31 61-35m77-13 44 25m-5-231 47-27M143 185l70 40M76 182v25q0 15 14 23l74 43"/></g>
@@ -134,17 +144,12 @@ export const art = `<div class="art" aria-hidden="true">
       ]
         .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5"/>`)
         .join("")}</g>
-      ${wires.map((d) => `<path class="wire" d="${d}"/>`).join("")}
-      ${wires.map((d, i) => `<path class="signal s${i}" d="${d}" pathLength="100"/>`).join("")}
+      ${satellites.map(([, , d]) => `<path class="wire" d="${d}"/>`).join("")}
+      ${satellites.map(([, , d], i) => `<path class="signal s${i % 4}" d="${d}" pathLength="100"/>`).join("")}
     </svg>
     <div class="core-shadow"></div>
     <div class="core"><img width="1280" height="1203" fetchpriority="high" src="/assets/art/essoria-3d.webp" alt=""></div>
-    ${[
-      ["wa", "whatsapp"],
-      ["gpt", "marks/openai"],
-      ["cl", "claude"],
-      ["gm", "gemini"],
-    ]
+    ${satellites
       .map(
         ([name, source]) =>
           `<div class="satellite ${name}"><div class="tile"><img width="72" height="72" src="${platforms}/${source}.svg" alt=""></div></div>`,
@@ -155,8 +160,11 @@ export const art = `<div class="art" aria-hidden="true">
 const agents = [
   ["openai", "marks/openai", "ChatGPT"],
   ["claude", "claude", "Claude"],
+  ["codex", "codex-color", "Codex"],
   ["grok", "marks/grok", "Grok"],
   ["muse", "muse", "Muse"],
+  ["gemini", "gemini", "Gemini CLI"],
+  ["cursor", "marks/cursor", "Cursor"],
 ];
 const clients = `<section class="clients wrap" aria-labelledby="clients-title">
   <h2 id="clients-title">Conecta las herramientas que ya usas</h2>
@@ -213,24 +221,24 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
   <a class="text-link" href="/contacto">Hablar con el equipo ${icon("next")}</a></div>
   <div class="faqs">${[
     [
-      "¿Tengo que cambiar de número?",
-      "Puedes usar el que ya tienes. Escanea el QR desde tu teléfono con el código abierto en otra pantalla. La vinculación usa WhatsApp Web mediante Baileys, un método no oficial que puede requerir que vuelvas a vincularte.",
+      "Puedo usar mi número de WhatsApp?",
+      "Sí. Escanea el QR desde Dispositivos vinculados. La conexión usa WhatsApp Web mediante Baileys, un método no oficial que puede requerir volver a vincular el teléfono.",
     ],
     [
-      "¿Qué agentes puedo conectar?",
-      'Necesitas un cliente compatible con MCP y OAuth. Consulta las <a href="/agentes">guías de ChatGPT, Claude, Grok y Muse</a>. La disponibilidad de conectores depende de tu cliente y de tu plan.',
+      "Qué agentes puedo conectar?",
+      'Puedes usar Muse, Grok, ChatGPT, Claude, Codex, Gemini CLI, Cursor y otros clientes compatibles con MCP y OAuth. <a href="/agentes">Ver instrucciones</a>.',
     ],
     [
-      "¿Mi agente puede enviar mensajes?",
-      'Solo si lo autorizas. El acceso empieza en solo lectura. Si el agente solicita enviar mensajes, puedes activar ese permiso al conectarlo. Puedes revocar la conexión desde tu cuenta. <a href="/seguridad">Ver permisos</a>.',
+      "Mi agente puede enviar mensajes?",
+      'Solo si lo autorizas. El acceso empieza en solo lectura y puedes revocarlo desde tu cuenta. <a href="/seguridad">Ver permisos</a>.',
     ],
     [
-      "¿Se puede consultar todo el historial?",
-      'Tu agente puede consultar los mensajes que WhatsApp sincroniza con Essoria. Es posible que falten mensajes antiguos del teléfono. <a href="/guias/buscar-mensajes-whatsapp">Aprende a localizar mensajes y archivos</a>.',
+      "Qué parte del historial puedo consultar?",
+      'Tu agente ve los mensajes que WhatsApp sincroniza con Essoria. Pueden faltar mensajes antiguos. <a href="/guias/buscar-mensajes-whatsapp">Buscar mensajes y archivos</a>.',
     ],
     [
-      "¿Y si también uso Instagram o Facebook?",
-      '<span class="future"><img alt="" width="23" height="23" src="/assets/platforms/instagram.svg"><img alt="" width="23" height="23" src="/assets/platforms/facebook.svg"></span> Messenger e Instagram profesional están en prueba privada. La apertura al público depende de la aprobación de Meta. <a href="/integraciones">Ver integraciones</a>.',
+      "Cómo conecto Instagram o Facebook?",
+      '<a href="/acceso-meta">Pide acceso a Essoria</a> para Instagram profesional o Messenger de tu página de Facebook. Cuando habilitemos tu cuenta, podrás vincularlos desde Conexiones.',
     ],
   ]
     .map(
@@ -244,8 +252,9 @@ export function home(state: Availability, chatPreview: string) {
     <div class="wrap hero-layout">
       <div class="hero-copy">
         <a class="pill" href="/integraciones"><img width="17" height="17" src="/assets/platforms/marks/mcp.svg" alt="">Compatible con MCP ${icon("right")}</a>
-        <h1 id="headline">Conecta tu IA<br>con <span>WhatsApp.</span></h1>
-        <p>Resume conversaciones, encuentra pendientes y responde mensajes desde el agente de IA que ya usas.</p>
+        <h1 id="headline">Conecta tu IA<br>con <span>tus chats.</span></h1>
+        <p>Escanea el QR de WhatsApp y pídele a tu agente que busque mensajes o prepare respuestas.</p>
+        <a class="meta-access" href="/acceso-meta">Pide acceso a Instagram y Messenger de Facebook</a>
         <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
         ${state.signupOpen ? '<small class="trial">7 días de prueba · Sin tarjeta de crédito</small>' : ""}
       </div>
@@ -263,5 +272,5 @@ export function home(state: Availability, chatPreview: string) {
   ${guide}
   <div class="wrap home-plan" data-enter>${pricing(state)}<a class="text-link" href="/precios">Ver detalles del plan ${icon("next")}</a></div>
   ${faq}
-  <section class="closing"><div class="wrap" data-enter><h2>Lleva WhatsApp a tu IA.</h2>${startLink(state)}</div></section>`;
+  <section class="closing"><div class="wrap" data-enter><h2>Conecta tus chats.</h2>${startLink(state)}</div></section>`;
 }

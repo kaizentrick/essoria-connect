@@ -249,7 +249,7 @@ export function product(state: Availability) {
       </div>
       <ol class="steps">
         <li data-enter><span>01</span><div><h3>Vincula WhatsApp</h3><p>Escanea el QR desde Dispositivos vinculados. Tu número sigue funcionando en el teléfono. El enlace con Baileys es un método no oficial y puede implicar restricciones o la suspensión de tu número.</p><a class="text-link" href="/guias/whatsapp-qr-o-api">Comparar QR y API oficial ${icon("next")}</a></div></li>
-        <li data-enter><span>02</span><div><h3>Conecta el agente que usas</h3><p>Añade Essoria a ChatGPT, Claude, Codex u otro cliente compatible con MCP. Inicia sesión en Essoria para autorizar el acceso por OAuth.</p><a class="text-link" href="/agentes">Elegir agente ${icon("next")}</a></div></li>
+        <li data-enter><span>02</span><div><h3>Conecta el agente que usas</h3><p>Elige tu agente en las guías de conexión de Essoria. Inicia sesión para autorizar el acceso.</p><a class="text-link" href="/agentes">Elegir agente ${icon("next")}</a></div></li>
         <li data-enter><span>03</span><div><h3>Elige qué compartir</h3><p>Selecciona las cuentas que podrá consultar. Los envíos por QR y las respuestas en canales oficiales de Meta se autorizan por separado. Puedes revocar el acceso en cualquier momento.</p><a class="text-link" href="/seguridad">Revisar permisos ${icon("next")}</a></div></li>
       </ol>
     </div>
@@ -258,9 +258,9 @@ export function product(state: Availability) {
     <div>
       <div class="product-logos">${["instagram", "facebook", "whatsapp"].map((logo) => `<img width="34" height="34" alt="" src="/assets/platforms/${logo}.svg">`).join("")}</div>
       <h2 id="product-meta-title">Canales oficiales de Meta</h2>
-      <p>Instagram profesional, Messenger y WhatsApp Business están en prueba privada. Deja tu correo para solicitar una invitación.</p>
+      <p>Pide acceso para conectar Instagram profesional, Messenger de tu página de Facebook o WhatsApp Business Platform.</p>
     </div>
-    <a class="button secondary" href="/acceso-meta">Solicitar acceso temprano ${icon("next")}</a>
+    <a class="button secondary" href="/acceso-meta">Solicitar acceso ${icon("next")}</a>
   </section>
   <section class="wrap section faq" aria-labelledby="product-questions">
     <div><p class="eyebrow">Preguntas frecuentes</p><h2 id="product-questions">Antes de conectar.</h2><a class="text-link" href="/guias">Explorar las guías ${icon("next")}</a></div>

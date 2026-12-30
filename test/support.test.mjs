@@ -85,7 +85,8 @@ async function inbox(t, mailer, seed) {
 test("Meta requests need consent and are filterable by operators without granting access", async (t) => {
   const f = await inbox(t);
   const html = await (await f.request("/acceso-meta")).text();
-  assert.match(html, /Solicitar acceso temprano/);
+  assert.match(html, /Acceso por solicitud/);
+  assert.match(html, /Solicitar acceso/);
   assert.match(html, /name="consent" type="checkbox" required/);
   const body = {
     email,
