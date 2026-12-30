@@ -1,14 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { adminJs } from "../dist/admin.js";
 import { createUserDirectory } from "../public/operator-users.js";
 
-test("the first 20 registrations stay readable while older users load", async (t) => {
+function dashboardDocument(t) {
   const element = () => ({
     dataset: {},
     value: "",
+    options: [],
+    reset() {},
+    close() {},
     append() {},
     setAttribute() {},
     removeAttribute() {},
+    querySelector() {
+      return this;
+    },
     querySelectorAll: () => [],
     replaceChildren(...nodes) {
       this.children = nodes;
@@ -20,8 +27,82 @@ test("the first 20 registrations stay readable while older users load", async (t
     if (!nodes.has(id)) nodes.set(id, element());
     return nodes.get(id);
   }
-  globalThis.document = { createElement: element, getElementById: byId };
+  globalThis.document = {
+    createElement: element,
+    getElementById: byId,
+    addEventListener() {},
+  };
   t.after(() => delete globalThis.document);
+  return byId;
+}
+
+test("reopening the dashboard with a fresh history entry restores the section without replaying the key", async (t) => {
+  const storage = new Map(),
+    calls = [];
+  globalThis.history = { state: null };
+  globalThis.sessionStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+  t.after(() => {
+    delete globalThis.sessionStorage;
+    delete globalThis.history;
+    delete globalThis.window;
+  });
+  t.mock.method(globalThis, "fetch", async (url, { method, headers }) => {
+    if (url === "/api/operator/session") {
+      calls.push([method, headers]);
+      return Response.json({
+        operator: true,
+        tools: [],
+        ...(method === "POST" && { tab: "tab-id" }),
+      });
+    }
+    if (url.startsWith("/api/operator/support"))
+      return Response.json({
+        counts: { open: 0, in_progress: 0, resolved: 0 },
+        requests: [],
+      });
+    return Response.json({ users: [] });
+  });
+  const assets = new URL("../public/", import.meta.url);
+  const source = adminJs.replaceAll('"/assets/', '"' + assets.href);
+  const script =
+    "data:text/javascript;base64," + Buffer.from(source).toString("base64");
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  async function open(index) {
+    const byId = dashboardDocument(t);
+    globalThis.window = new EventTarget();
+    await import(script + "#" + index);
+    await settle();
+    return byId;
+  }
+  const first = await open(1);
+  first("access-key").value = "test-only";
+  first("login").onsubmit({ preventDefault() {} });
+  await settle();
+  first("show-support").onclick();
+  window.dispatchEvent(new Event("pagehide"));
+  assert.deepEqual(
+    [...storage.values()].map((v) => JSON.parse(v)),
+    [{ tab: "tab-id", section: "support" }],
+  );
+  const next = await open(2);
+  assert.equal(next("login").hidden, true);
+  assert.equal(next("support").hidden, false);
+  await next("operator-exit").onclick();
+  assert.equal(storage.size, 0);
+  assert.equal((await open(3))("login").hidden, false);
+  assert.deepEqual(calls, [
+    ["POST", { Authorization: "Bearer test-only" }],
+    ["GET", { "X-Essoria-Dashboard": "tab-id" }],
+    ["DELETE", { "X-Essoria-Dashboard": "tab-id" }],
+  ]);
+});
+
+test("the first 20 registrations stay readable while older users load", async (t) => {
+  const byId = dashboardDocument(t);
   const users = Array.from({ length: 50 }, (_, i) => ({
     email: `u${i}@example.test`,
     name: i === 30 ? "KaizenTrick" : "Persona " + i,

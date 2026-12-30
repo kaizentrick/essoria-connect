@@ -13,7 +13,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.4">
     <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
-    <script src="/admin.js?v=3.8" type="module"></script>
+    <script src="/admin.js?v=3.9" type="module"></script>
     ${themeHead}
   </head>
   <body>
@@ -177,6 +177,7 @@ import { createUserDirectory } from "/assets/operator-users.js?v=1.7";
 import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
 (() => {
   const sessionPath = "/api/operator/session";
+  const tabKey = "essoriaDashboard";
   let auth = null,
     signingIn = null,
     allowed = new Set(),
@@ -218,8 +219,19 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
     reconnecting:"Reconectando",connection_rejected:"Conexión rechazada",paused:"Pausado",logged_out:"Desvinculado",
     error:"Requiere atención",identity_mismatch:"Número diferente",replaced:"Conexión reemplazada"
   };
+  function remember(section) {
+    const tab = auth?.["X-Essoria-Dashboard"];
+    const state = tab && section ? { tab, section } : null;
+    try {
+      if (state) sessionStorage.setItem(tabKey, JSON.stringify(state));
+      else sessionStorage.removeItem(tabKey);
+      if (history.state?.tab) history.replaceState(null, "");
+    } catch {
+      history.replaceState(state, "");
+    }
+  }
   function unauthorized() {
-    history.replaceState(null, "");
+    remember();
     clearSession();
     notice("Tu acceso terminó. Vuelve a ingresar con tu clave.");
   }
@@ -227,8 +239,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
   const support = createSupportInbox(() => auth, unauthorized);
   function showSection(section) {
     if (!auth || (section !== "instances" && el("operator-nav").hidden)) return;
-    if (!el("operator-nav").hidden && history.state?.section !== section)
-      history.replaceState({tab: auth["X-Essoria-Dashboard"], section}, "");
+    if (!el("operator-nav").hidden) remember(section);
     notice("");
     for (const id of ["users", "instances", "support"]) {
       el(id).hidden = section !== id;
@@ -373,7 +384,8 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
   }
   const submitLogin = el("login").querySelector("button");
   async function signIn(key) {
-    const saved = history.state;
+    let saved = history.state;
+    try { saved ??= JSON.parse(sessionStorage.getItem(tabKey)); } catch {}
     const restoring = key === undefined;
     if (restoring && !saved?.tab) {
       el("login").hidden = false;
@@ -427,7 +439,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
   el("login").onsubmit = (e) => {
     e.preventDefault();
     if (submitLogin.disabled) return;
-    history.replaceState(null, "");
+    remember();
     const key = el("access-key").value.trim();
     el("access-key").value = "";
     void signIn(key);
@@ -468,7 +480,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
   }
   el("operator-exit").onclick = async () => {
     const headers = auth;
-    history.replaceState(null, "");
+    remember();
     clearSession();
     if (!headers?.["X-Essoria-Dashboard"]) return;
     submitLogin.disabled = true;
