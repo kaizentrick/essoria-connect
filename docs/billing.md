@@ -51,6 +51,8 @@ Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, e
 | `ESSORIA_SIGNUP_OPEN` | Abrir el registro de nuevos clientes de forma independiente |
 | `ESSORIA_TRIAL_PARTNERS` | Códigos de marcas con prueba de 30 días separados por comas. Vacío por defecto |
 
+Reserva el prefijo `essoria-` para invitaciones propias. Cada código requiere habilitación explícita. Por ejemplo, `/registro?ref=essoria-facebook` muestra a Essoria como responsable de la invitación y permite filtrar por `ref=essoria-facebook` en Usuarios. Si se reenvía el enlace, se conserva el código original. El dato identifica la invitación utilizada, sin verificar la red de procedencia.
+
 La clave de la aplicación necesita escribir clientes, sesiones de Checkout, suscripciones y portal. Requiere leer la cuenta, productos, precios, facturas y pagos de factura, cargos y Payment Intents. No necesita emitir reembolsos, editar datos bancarios ni iniciar transferencias. Limita el modo de pruebas a una instalación de loopback con datos aislados.
 
 En el catálogo de producción usa `brand=essoria` en el producto. Configura precio recurrente mensual por licencia, sin prueba adicional en Stripe. En el primer tramo hasta una unidad se aplican 1,000 centavos y desde la segunda 750 centavos, sin partes fijas. Usa `billing_scheme=tiered` y `tiers_mode=graduated`. La aplicación desactiva la conversión de moneda y el cálculo automático de impuestos en Checkout. Comprueba el total antes de entregar el enlace. No se genera un CFDI en Essoria. La facturación fiscal y el tratamiento de impuestos se revisan por separado con el responsable de la empresa.

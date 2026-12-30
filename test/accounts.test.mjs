@@ -100,8 +100,8 @@ async function fixture(t, options = {}) {
     assert.equal(r.status, 202);
     return mail.at(-1)?.text.match(/#([\w-]{43})/)?.[1];
   };
-  const joinUser = async () => {
-    const token = await request("register");
+  const joinUser = async (address, ref) => {
+    const token = await request("register", address, undefined, ref);
     return session(
       await post("email/consume", {
         purpose: "register",
@@ -199,6 +199,34 @@ test("brand invitations are opt-in, exact, and limited to new registrations", as
   const [normal] = f.service.portal.operatorUsers().users;
   assert.equal(normal.referral, null);
   assert.equal(normal.trialUntil - normal.created, 7 * 86400000);
+});
+
+test("social invitations name Essoria and preserve each enabled source for the operator", async (t) => {
+  const trialPartners = [
+    "essoria-facebook",
+    "essoria-linkedin",
+    "essoria-instagram",
+    "essoria-tiktok",
+  ];
+  const f = await fixture(t, { trialPartners });
+  for (const ref of trialPartners) {
+    const offer = await (await f.get("/registro?ref=" + ref)).text();
+    assert.match(
+      offer,
+      /invitación de Essoria tienes 30 días de prueba sin tarjeta/,
+    );
+    assert.ok(offer.includes(`name="ref" value="${ref}"`));
+    const email = ref + "@example.test";
+    assert.ok(await f.joinUser(email, ref));
+    const user = f.service.portal
+      .operatorUsers()
+      .users.find((u) => u.email === email);
+    assert.equal(user.referral, ref);
+    assert.equal(user.trialUntil - user.created, 30 * 86400000);
+  }
+  const unknown = await (await f.get("/registro?ref=essoria-other")).text();
+  assert.match(unknown, /siete días sin tarjeta/);
+  assert.doesNotMatch(unknown, /name="ref"/);
 });
 
 test("email enrolment binds the invitation to the one-use link across devices", async (t) => {

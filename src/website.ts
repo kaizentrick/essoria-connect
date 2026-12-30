@@ -22,6 +22,7 @@ import {
   home,
   icon,
   pricing,
+  socialProfiles,
   startLink,
   type Availability,
 } from "./home.js";
@@ -242,6 +243,7 @@ function structuredData(
     "@type": "Organization",
     "@id": origin + "/#company",
     name: "KaizenTrick",
+    url: "https://kaizentrick.com/",
   };
   const url = origin + path;
   const graph =
@@ -262,6 +264,8 @@ function structuredData(
             url,
             serviceType: "Conexión de WhatsApp con agentes de IA mediante MCP",
             provider: organization,
+            sameAs: Object.values(socialProfiles),
+            logo: origin + brand + "/app-icon-512.png",
             image: origin + brand + "/social-card.png",
           },
         ]
