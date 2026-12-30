@@ -1021,7 +1021,7 @@ test("one concurrent Meta send is charged once and a spent allowance still permi
   const u = f.service.store.db
     .prepare("SELECT * FROM customers WHERE email=?")
     .get(email);
-  for (let i = 0; i < 99; i++) f.service.portal.reserveReply(u);
+  for (let i = 0; i < 4999; i++) f.service.portal.reserveReply(u);
   const { thread, channel } = (await client.read("meta_thread_list")).items[0];
   const key = { thread, channel, requestId: randomUUID() },
     args = { ...key, text: "Una vez" };
@@ -1029,7 +1029,7 @@ test("one concurrent Meta send is charged once and a spent allowance still permi
     [1, 2, 3].map(() => client.read("meta_message_reply", args)),
   );
   assert.equal(new Set(results.map((s) => s.message.id)).size, 1);
-  assert.equal((await me(f)).usage.requests, 100);
+  assert.equal((await me(f)).usage.requests, 5000);
   denied(
     await client.call("meta_message_reply", {
       ...args,

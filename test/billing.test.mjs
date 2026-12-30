@@ -40,18 +40,13 @@ function billingFixture(t, maxNumbers = 0) {
       stripePortal: "bpc_manage",
       stripeChanges: "bpc_quantity",
     };
-  const portal = new Portal(
-      f.store,
-      f.access,
-      f.sessions,
-      f.tools,
-      f.config,
-      options,
-    ),
+  const restart = () =>
+      new Portal(f.store, f.access, f.sessions, f.tools, f.config, options),
+    portal = restart(),
     a = f.store.createAccount("Billing fixture");
   f.store.db
     .prepare(
-      "INSERT INTO customers(id,email,name,account,trial_until,stripe_customer,stripe_subscription,billing_state,paid_until) VALUES(?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO customers(id,email,name,account,trial_until,stripe_customer,stripe_subscription,billing_state,paid_until,created) VALUES(?,?,?,?,?,?,?,?,?,?)",
     )
     .run(
       "u_test",
@@ -63,6 +58,7 @@ function billingFixture(t, maxNumbers = 0) {
       "sub_current",
       "beta",
       0,
+      Date.now(),
     );
   const subs = new Map([
       [
@@ -195,6 +191,7 @@ function billingFixture(t, maxNumbers = 0) {
   return {
     ...f,
     portal,
+    restart,
     billing,
     options,
     client,
@@ -433,14 +430,7 @@ test("paid QR uses per-number pacing across restarts and never draws on the shar
   t.mock.timers.tick(plan.qrIntervalSeconds * 1000 - 1);
   assert.throws(() => f.portal.checkSend(u.account, "fast-2"), /Espera/);
   t.mock.timers.tick(1);
-  const after = new Portal(
-    f.store,
-    f.access,
-    f.sessions,
-    f.tools,
-    f.config,
-    f.options,
-  );
+  const after = f.restart();
   for (let k = 1; k < rate; k++) {
     after.checkSend(u.account, "unique" + k);
     t.mock.timers.tick(plan.qrIntervalSeconds * 1000);
@@ -902,11 +892,48 @@ test("the initial meter migration counts old QR, retired slots and outbound Meta
   ])
     insert.run(id, u.id, "route", "thread", Date.now(), outgoing);
   f.store.remove("meta", "", "trial-meter-v1");
-  const restart = () =>
-    new Portal(f.store, f.access, f.sessions, f.tools, f.config, f.options);
-  assert.equal(restart().companyUsage(f.user()), 5);
+  f.store.remove("meta", "", "trial-meter-v2");
+  assert.equal(f.restart().companyUsage(f.user()), 1);
+  assert.equal(p.operatorUsers().users[0].billing.qrUsed, 4);
   p.reserveReply(f.user());
-  assert.equal(restart().companyUsage(f.user()), 6);
+  assert.equal(f.restart().companyUsage(f.user()), 2);
+  assert.equal(p.operatorUsers().users[0].billing.qrUsed, 4);
+});
+
+test("an exhausted legacy trial regains QR, keeps its official usage and starts paid meters without resetting pacing", async (t) => {
+  const f = billingFixture(t),
+    db = f.store.db,
+    u = f.user();
+  const until = Date.now() + 86400000;
+  db.prepare("UPDATE customers SET trial_until=?").run(until);
+  db.prepare(
+    "INSERT INTO billing_usage VALUES(?,'trial',100),(?,'qr/sub_old/1',3)",
+  ).run(u.id, u.id);
+  db.prepare("INSERT INTO removed_number_usage VALUES(?,'2026-11',99)").run(
+    u.id,
+  );
+  db.prepare("INSERT INTO send_usage VALUES(?,'old','2026-12',1)").run(
+    u.account,
+  );
+  f.store.remove("meta", "", "trial-meter-v2");
+  const migrated = f.restart();
+  assert.equal(f.user().trial_until, until);
+  assert.equal(migrated.companyUsage(f.user()), 3);
+  assert.equal(migrated.operatorUsers().users[0].billing.qrUsed, 97);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  migrated.checkSend(u.account, "old");
+  migrated.checkSend(u.account, "after-100");
+  assert.equal(f.restart().operatorUsers().users[0].billing.qrUsed, 98);
+  assert.equal(migrated.companyUsage(f.user()), 3);
+  await f.billing.process(f.event("evt_convert", "invoice.paid"));
+  const paid = migrated.operatorUsers().users[0];
+  assert.equal(paid.billing.paid, true);
+  assert.equal(paid.billing.qrUsed, 0);
+  assert.equal(paid.usage.requests, 0);
+  assert.throws(() => migrated.checkSend(u.account, "paid"), /Espera/);
+  t.mock.timers.tick(3000);
+  migrated.checkSend(u.account, "paid");
+  assert.equal(migrated.operatorUsers().users[0].billing.qrUsed, 1);
 });
 test("live checkout is restricted to the Essoria HTTPS site and a test key to loopback", (t) => {
   const f = billingFixture(t);

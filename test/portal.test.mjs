@@ -483,7 +483,7 @@ test("owner access outlives billing and counts unique sends across owned numbers
   );
   assert.deepEqual((await me(other)).usage, {
     requests: 0,
-    monthlyLimit: plan.trialSendRequests,
+    monthlyLimit: plan.officialSendRequests,
   });
   const regularSender = portal.authorizeNumbers(
     { headers: { cookie: other.cookie } },
@@ -2192,6 +2192,7 @@ test("operator reads the same usage and entitlement as customers, with only thei
     };
     store.put("meta-channel", b.user.id, assetKey(asset), asset);
   }
+  portal.checkSend(a.account.id, "trial-qr");
   portal.reserveReply(portal.user({ headers: { cookie: trial.cookie } }));
   portal.checkSend(b.account.id, "ignored-duplicate");
   portal.checkSend(b.account.id, "ignored-duplicate");
@@ -2245,8 +2246,9 @@ test("operator reads the same usage and entitlement as customers, with only thei
   assert.deepEqual(byName("Prueba").usage, {
     cycle: "trial",
     requests: 1,
-    monthlyLimit: 100,
+    monthlyLimit: 5000,
   });
+  assert.equal(byName("Prueba").billing.qrUsed, 1);
   assert.equal(byName("Prueba").numbers[0].phone, null);
   assert.equal(byName("Prueba").numbers[0].linked, false);
   const company = byName("Empresa");

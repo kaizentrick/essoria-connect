@@ -673,12 +673,6 @@ function billingBlock() {
   const remaining = limit > 0 ? Math.max(0, limit - used) : 0;
   const threshold = active && limit > 0 && remaining <= Math.ceil(limit * 0.2);
   const trial = b.trial && active;
-  const usageNote = trial
-    ? "Tu saldo se comparte entre todos tus canales habilitados durante la prueba."
-    : "Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger.";
-  const quotaTitle = trial
-    ? "Envíos de prueba disponibles"
-    : "Respuestas oficiales disponibles";
   return `<section class="block billing-overview" id="facturacion" aria-labelledby="billing-title">
     <div class="billing-heading"><h2 id="billing-title">${icon("chart")} Uso y facturación</h2><span class="plan-state">${escape(title)}</span></div>
     ${b.mode === "test" && b.enabled ? '<p class="billing-note">Entorno de pruebas de Stripe. No se mueve dinero real.</p>' : ""}
@@ -694,15 +688,21 @@ function billingBlock() {
         : ""
     }
     ${
-      !owner && b.paid && !b.metaAvailable
-        ? `<div class="official-balance"><h3>Canales oficiales en revisión</h3><p>Cuando Meta apruebe el acceso, tu empresa podrá compartir ${fmt(b.officialSendRequests)} respuestas al mes entre WhatsApp Business, Instagram y Messenger.</p></div>`
+      trial
+        ? `<div class="billing-usage"><h3>Envíos por QR durante la prueba</h3>
+      <strong>${fmt(b.qrUsed)} <small>· Sin tope mensual</small></strong></div>`
+        : ""
+    }
+    ${
+      !owner && active && !b.metaAvailable
+        ? `<div class="official-balance"><h3>Canales oficiales en revisión</h3><p>WhatsApp Business Platform, Instagram y Messenger siguen en prueba privada. Al habilitarlos, tu empresa podrá compartir ${fmt(b.officialSendRequests)} respuestas ${trial ? "durante la prueba" : "por ciclo mensual"}.</p></div>`
         : !owner && active && limit > 0
-          ? `<div class="${trial ? "billing-usage" : "official-balance"}">
-      <h3 id="usage-label">${quotaTitle}</h3>
+          ? `<div class="official-balance">
+      <h3 id="usage-label">Respuestas oficiales disponibles</h3>
       <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
       <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
-      <p>${usageNote}</p>
-      ${threshold ? `<p class="quota-notice">${remaining ? "Queda el " + Math.ceil((100 * remaining) / limit) + " % de tu saldo." : "Llegaste al límite. " + (trial ? "Activa un plan para seguir enviando." : "Los envíos QR siguen disponibles.")} No hay cargos por excedentes.</p>` : ""}</div>`
+      <p>Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger. Los envíos por QR se cuentan por separado.</p>
+      ${threshold ? `<p class="quota-notice">${remaining ? "Queda el " + Math.ceil((100 * remaining) / limit) + " % de tu saldo." : "Llegaste al límite de respuestas oficiales. Los envíos por QR siguen disponibles."} No hay cargos por excedentes.</p>` : ""}</div>`
           : ""
     }
     ${trial ? `<div class="plan-details"><strong>Fin de la prueba</strong><span>${end(b.state === "trialing" ? b.paidUntil : me.user.trialUntil)}</span></div>` : ""}
@@ -736,7 +736,7 @@ function billingBlock() {
     </form>`
         : ""
     }
-    ${!owner && (b.paid || trial) ? `<p class="plan-info">Cada QR permite un envío cada ${b.qrIntervalSeconds} segundos y hasta ${b.qrHourlyRequests} por hora. No se permiten campañas masivas.</p>` : ""}
+    ${!owner && (b.paid || trial) ? `<p class="plan-info">Deja al menos ${b.qrIntervalSeconds} segundos entre envíos por QR. Puedes enviar hasta ${b.qrHourlyRequests} por hora por número. No se permiten campañas masivas.</p>` : ""}
     ${
       manage
         ? `<div class="control-row"><button id="billing-portal" class="secondary">Gestionar suscripción</button><button class="secondary" id="refresh-plan">Actualizar estado</button></div>

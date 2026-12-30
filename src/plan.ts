@@ -14,7 +14,7 @@ export const plan = {
   qrHourlyRequests: 120,
   trialDays: 7,
   trialNumbers: 1,
-  trialSendRequests: 100,
+  trialSendRequests: null,
 } as const;
 
 export const referralDays = 30;

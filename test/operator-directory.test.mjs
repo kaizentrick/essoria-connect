@@ -26,10 +26,10 @@ test("the first 20 registrations stay readable while older users load", async (t
     email: `u${i}@example.test`,
     name: i === 30 ? "KaizenTrick" : "Persona " + i,
     referral: i === 25 ? "kaizentrick" : null,
-    billing: {},
+    billing: { qrUsed: 0 },
     numbers: [],
     officialPhones: [],
-    usage: { requests: 0 },
+    usage: { cycle: "trial", requests: 0, monthlyLimit: 5000 },
   }));
   const next = Promise.withResolvers(),
     pending = Promise.withResolvers();

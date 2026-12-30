@@ -85,7 +85,7 @@ function fail(e: unknown, sending: boolean): never {
     if (e.status === 429)
       throw problem(
         429,
-        "Espera antes de volver a intentarlo. Revisa la frecuencia y el saldo de envíos en Mi cuenta.",
+        "Alcanzaste el límite de frecuencia. Espera antes de volver a intentarlo.",
       );
   }
   throw problem(
