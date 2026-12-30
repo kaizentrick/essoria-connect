@@ -1,17 +1,11 @@
 import { icon, type Availability } from "./home.js";
-import { isTrialPartner, plan, trialDays } from "./plan.js";
-
-const trialTerms = `Incluye un número de WhatsApp por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Los canales oficiales de Meta siguen en prueba privada.`;
+import { isTrialPartner, trialDays } from "./plan.js";
 
 export const signInPages = {
-  entrar: [
-    "Inicia sesión.",
-    "Accede a tus conexiones y administra los permisos de tu equipo.",
-    "Entrar",
-  ],
+  entrar: ["Inicia sesión.", "", "Entrar"],
   registro: [
     "Crea tu cuenta.",
-    `Prueba Essoria siete días sin tarjeta. ${trialTerms}`,
+    `${trialDays()} días sin tarjeta`,
     "Crear mi cuenta",
   ],
   recuperar: [
@@ -19,26 +13,14 @@ export const signInPages = {
     "Te enviaremos un enlace para crear una nueva contraseña.",
     "Enviar enlace",
   ],
-  acceso: [
-    "Confirma tu acceso.",
-    "Abre tu espacio de Essoria en este navegador.",
-    "Entrar a Essoria",
-  ],
-  confirmar: [
-    "Ya casi estás.",
-    "Completa tu perfil para comenzar la prueba sin tarjeta.",
-    "Crear mi cuenta",
-  ],
+  acceso: ["Confirma tu acceso.", "", "Entrar a Essoria"],
+  confirmar: ["Completa tu perfil.", "", "Crear mi cuenta"],
   restablecer: [
     "Nueva contraseña.",
-    "Elige una contraseña única. Se cerrarán las sesiones que tengas abiertas.",
+    "Se cerrarán tus otras sesiones.",
     "Guardar contraseña",
   ],
-  "alta-google": [
-    "Completa tu perfil.",
-    "Elige cómo te identificará Essoria. Tu prueba no requiere tarjeta.",
-    "Crear mi cuenta",
-  ],
+  "alta-google": ["Completa tu perfil.", "", "Crear mi cuenta"],
 } as const;
 export type LoginPage = keyof typeof signInPages;
 export const isSignIn = (path: string) =>
@@ -78,15 +60,14 @@ export function signInBody(
         ? "Essoria"
         : ref;
   const intro = full
-    ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta. Si necesitas conectar WhatsApp, te recomendamos esperar.`
+    ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta.`
     : ref
-      ? `Con la invitación de ${inviter} tienes ${trialDays(ref)} días de prueba sin tarjeta al crear tu cuenta. ${trialTerms}`
+      ? `${inviter} · ${trialDays(ref)} días sin tarjeta`
       : info;
   return `<div class="auth-layout sign-in"><div>
-    <h1>${title}</h1><p class="lead">${intro}</p>
+    <h1>${title}</h1>${intro ? `<p class="lead">${intro}</p>` : ""}
     ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}
-    ${register && !full ? '<a class="text-link" href="/guias/whatsapp-qr-o-api">Riesgos de la conexión QR no oficial</a>' : ""}
-    ${register ? `<p class="access-note">${icon("lock")} Tu cuenta es privada. Tú decides qué conectar.</p>` : recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} El enlace es de un solo uso y dura 15 minutos.</p>` : ""}
+    ${recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} Enlace de un solo uso · 15 min</p>` : ""}
     </div>
     <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}">
       <div id="signin-fields">
@@ -97,7 +78,6 @@ export function signInBody(
         ${email ? '<label for="email">Correo</label><input id="email" name="email" placeholder="tu@empresa.com" type="email" autocomplete="email" required maxlength="200">' : ""}
         ${needsPassword ? `<label for="password">${login ? "Contraseña" : "Nueva contraseña"}</label><input id="password" name="password" type="password" autocomplete="${login ? "current-password" : "new-password"}" required minlength="8" maxlength="200"${login ? "" : ' aria-describedby="password-help"'}>${login ? (state.mail ? '<a class="forgot-password" href="/recuperar">¿Olvidaste tu contraseña?</a>' : "") : '<p id="password-help">Usa al menos 8 caracteres.</p>'}` : ""}
         ${enroll ? terms : ""}
-        ${register && state.mail ? "<small>Te enviaremos un enlace para confirmar tu correo.</small>" : ""}
         <button class="button primary" type="submit" disabled>${action}${icon("next")}</button>
         ${login && state.mail ? '<button type="button" id="email-signin" disabled>Recibir un enlace de acceso</button>' : ""}
       </div>

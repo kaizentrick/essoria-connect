@@ -555,7 +555,11 @@ test("open registration leads to the trial and keeps commercial billing separate
   );
   assert.match(home, /href="#demo">Ver ejemplos/);
   assert.match(home, /href="\/registro">Empezar gratis/);
-  assert.match(home, /Aún no se realizan cobros/);
+  assert.match(home, /Precio propuesto/);
+  assert.equal(
+    (await (await f.get("/api/app/config")).json()).billing.enabled,
+    false,
+  );
   assert.match(await (await f.get("/registro")).text(), /id="auth-form"/);
   const agents = await (await f.get("/agentes")).text();
   for (const [, id] of home.matchAll(/href="\/agentes#([^"]+)"/g))
@@ -871,10 +875,14 @@ test("public guides are linked, readable without scripts and scoped to public me
     assert.doesNotMatch(privatePage, /application\/ld\+json/);
     assert.match(privatePage, /noindex/);
   }
-  assert.match(
-    await (await get("/registro")).text(),
-    /Riesgos de la conexión QR no oficial/,
-  );
+  const registration = await (await get("/registro")).text();
+  assert.match(registration, /href="\/terminos"/);
+  assert.doesNotMatch(registration, /120 por hora|prueba privada/);
+  const terms = await (await get("/terminos")).text();
+  assert.match(terms, /método de vinculación no oficial/);
+  assert.match(terms, /120 por hora y número/);
+  assert.match(terms, /3 segundos entre solicitudes/);
+  assert.match(terms, /5,000 respuestas/);
   assert.match(
     await (await get("/contacto")).text(),
     /mailto:contacto@kaizentrick\.com/,

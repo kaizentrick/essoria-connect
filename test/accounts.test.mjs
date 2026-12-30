@@ -152,18 +152,16 @@ test("brand invitations are opt-in, exact, and limited to new registrations", as
   const f = await fixture(t, { ...options, mailer: undefined });
   const page = async (query) => (await f.get("/registro" + query)).text();
   const offer = await page("?ref=kaizentrick");
-  assert.match(offer, /KaizenTrick tienes 30 días de prueba sin tarjeta/);
-  for (const url of [
-    "/registro",
-    "/precios",
-    "/terminos",
-    "/guias/dos-numeros-whatsapp",
-  ]) {
+  assert.match(offer, /KaizenTrick · 30 días sin tarjeta/);
+  for (const url of ["/precios", "/terminos", "/guias/dos-numeros-whatsapp"]) {
     const html = await (await f.get(url)).text();
     assert.match(html, /sin tope mensual|no tienen tope mensual/);
     assert.doesNotMatch(html, /100 solicitudes|null solicitudes/);
   }
-  assert.match(offer, /QR sin tope mensual de envíos/);
+  assert.doesNotMatch(
+    offer,
+    /solicitudes de envío|prueba privada|120 por hora/,
+  );
   assert.match(offer, /name="ref" value="kaizentrick"/);
   for (const query of [
     "",
@@ -172,8 +170,8 @@ test("brand invitations are opt-in, exact, and limited to new registrations", as
     "?ref=%22%3Cscript%3E",
   ]) {
     const normal = await page(query);
-    assert.match(normal, /siete días sin tarjeta/);
-    assert.doesNotMatch(normal, /name="ref"|30 días de prueba/);
+    assert.match(normal, /7 días sin tarjeta/);
+    assert.doesNotMatch(normal, /name="ref"|30 días sin tarjeta/);
   }
   assert.doesNotMatch(
     await (await f.get("/api/app/config")).text(),
@@ -255,12 +253,12 @@ test("social invitations name Essoria and preserve each enabled source for the o
   const f = await fixture(t, { trialPartners });
   for (const ref of trialPartners) {
     const offer = await (await f.get("/registro?ref=" + ref)).text();
-    assert.match(
-      offer,
-      /invitación de Essoria tienes 30 días de prueba sin tarjeta/,
-    );
+    assert.match(offer, /Essoria · 30 días sin tarjeta/);
     assert.ok(offer.includes(`name="ref" value="${ref}"`));
-    assert.match(offer, /QR sin tope mensual de envíos/);
+    assert.doesNotMatch(
+      offer,
+      /solicitudes de envío|prueba privada|120 por hora/,
+    );
     const email = ref + "@example.test";
     assert.ok(await f.joinUser(email, ref));
     const user = f.service.portal
@@ -270,7 +268,7 @@ test("social invitations name Essoria and preserve each enabled source for the o
     assert.equal(user.trialUntil - user.created, 30 * 86400000);
   }
   const unknown = await (await f.get("/registro?ref=essoria-other")).text();
-  assert.match(unknown, /siete días sin tarjeta/);
+  assert.match(unknown, /7 días sin tarjeta/);
   assert.doesNotMatch(unknown, /name="ref"/);
 });
 
@@ -341,7 +339,7 @@ test("inactive brands and closed signup never grant a promotion", async (t) => {
   const closed = await fixture(t, { signupOpen: false, trialPartners: [ref] });
   assert.doesNotMatch(
     await (await closed.get("/registro?ref=" + ref)).text(),
-    /id="auth-form"|30 días de prueba/,
+    /id="auth-form"|30 días sin tarjeta/,
   );
   assert.equal(
     (await closed.post("email/request", { email, purpose: "register", ref }))

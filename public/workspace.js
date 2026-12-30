@@ -23,11 +23,11 @@ const date = (t) =>
 const paymentStateText = (state, trialUntil) =>
   state === "beta"
     ? trialUntil > Date.now()
-      ? "Prueba gratuita"
+      ? "En prueba"
       : "Prueba finalizada"
     : {
-        active: "Suscripción activa",
-        trialing: "Período de prueba",
+        active: "Activa",
+        trialing: "En prueba",
         past_due: "Pago pendiente",
         unpaid: "Pago pendiente",
         paused: "Suscripción pausada",
@@ -62,7 +62,7 @@ const pairButtonText = (account) =>
 function pairingStatusText(state, linked) {
   switch (state) {
     case "open":
-      return "WhatsApp conectado. Ya puedes configurar tus agentes.";
+      return "WhatsApp conectado.";
     case "connection_rejected":
       return "El equipo de Essoria debe revisar el conector de WhatsApp.";
     case "connecting":
@@ -119,11 +119,11 @@ const connections = (account) =>
 const countLabel = (count, singular, plural) =>
   count + " " + (count === 1 ? singular : plural);
 const heading = (title, info, actions = "") =>
-  `<div class="section-bar"><div><h1>${title}</h1><p>${info}</p></div>${actions}</div>`;
+  `<div class="section-bar"><div><h1>${title}</h1>${info ? `<p>${info}</p>` : ""}</div>${actions}</div>`;
 const inactive = () =>
   me.billing.accessActive
     ? ""
-    : `<div class="access-info">${me.billing.state === "beta" ? "Tu prueba terminó." : "El acceso está pausado."} Puedes consultar el estado y revocar permisos. ${me.billing.enabled ? '<a href="/app/cuenta#facturacion">Revisar mi plan</a>' : '<a href="/contacto">Contactar al equipo</a>'}</div>`;
+    : `<div class="access-info">${me.billing.state === "beta" ? "Tu prueba terminó." : "El acceso está pausado."} ${me.billing.enabled ? '<a href="/app/cuenta#facturacion">Revisar mi plan</a>' : '<a href="/contacto">Soporte</a>'}</div>`;
 const agentLogo = (agent) => {
   // Local Codex connections have a loopback callback, without a provider host.
   const name = agent.name.trim();
@@ -208,7 +208,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes" || route === "/app/canales") {
-    const { messages } = await import("./messages.js?v=4.4");
+    const { messages } = await import("./messages.js?v=4.5");
     await messages({
       root: content,
       escape,
@@ -233,7 +233,6 @@ function numberForm(account) {
   const rename = !!account;
   return `<dialog id="number-dialog" aria-labelledby="number-title">
     <h2 id="number-title">${rename ? "Cambiar nombre" : "Nueva instancia"}</h2>
-    <p>${rename ? "El nuevo nombre aparecerá al elegir este número para tus agentes." : "Cada instancia conecta un número de WhatsApp. Ponle un nombre para reconocerlo."}</p>
     <form id="add-number" class="app-form">
       <label>Nombre de la instancia<input required maxlength="64" name="label" autofocus placeholder="Por ejemplo, Ventas" value="${escape(account?.label)}"></label>
       <p role="alert"></p>
@@ -271,8 +270,7 @@ function bindNumberForm(account) {
       });
       account.label = updated.label;
       form.elements.label.defaultValue = updated.label;
-      byId("instance-name").textContent = updated.label;
-      byId("remove-title").textContent = "¿Eliminar " + updated.label + "?";
+      updateDetail(account);
       dialog.close();
       notice("Nombre actualizado.");
     } catch (err) {
@@ -315,44 +313,50 @@ function directoryCards() {
     .join("");
 }
 function directoryCard(account, agents) {
+  const phone = displayNumber(account);
   return `<a class="instance-card" href="${instanceUrl(account)}" data-state="${escape(account.state)}">
     <span class="card-head"><span class="wa-logo">${waLogo}</span>${status(account.state)}</span>
     <strong>${escape(numberName(account))}</strong>
-    <span class="instance-phone">${escape(displayNumber(account) || "Sin teléfono vinculado")}</span>
+    ${phone && phone !== numberName(account) ? `<span class="instance-phone">${escape(phone)}</span>` : ""}
     ${account.history?.messages ? '<span class="instance-history">' + escape(historyCount(account.history)) + "</span>" : ""}
     <span class="card-foot">
       <span class="agent-stack" aria-hidden="true">${agents.length ? agents.slice(0, 3).map(agentLogo).join("") : icon("agent")}</span>
       ${agents.length ? countLabel(agents.length, "agente", "agentes") : "Sin agentes"}
-      <span class="open-card">${!account.linked && ["disconnected", "logged_out", "qr"].includes(account.state) && me.billing.accessActive ? "Vincular" : "Ver detalles"} ${icon("next")}</span>
+      <span class="open-card">${!account.linked && ["disconnected", "logged_out", "qr"].includes(account.state) && me.billing.accessActive ? "Vincular con QR" : "Ver detalles"} ${icon("next")}</span>
     </span>
   </a>`;
 }
 function welcome() {
-  if (!me.billing.accessActive || me.numbers.length !== 1 || me.agents.length)
+  if (
+    !me.billing.accessActive ||
+    me.numbers.length !== 1 ||
+    me.agents.length ||
+    me.numbers[0].state !== "open"
+  )
     return "";
-  const account = me.numbers[0];
-  const ready = account.state === "open";
-  if (!ready && (account.linked || account.state !== "disconnected")) return "";
   return `<section class="start-card"><div>
-    <span class="step">Paso ${ready ? "2" : "1"} de 2</span>
-    <h2>${ready ? "Conecta tu primer agente" : "Vincula tu WhatsApp"}</h2>
-    <p>${ready ? "Elige la IA que usas y decide qué podrá hacer con tus mensajes." : "Tu primera instancia ya está creada. Ábrela y escanea el código QR con tu teléfono."}</p>
-    <a class="button" href="${ready ? "/app/agentes" : instanceUrl(account)}">${ready ? "Elegir agente" : "Abrir instancia"} ${icon("next")}</a>
+    <h2>Conecta tu primer agente</h2>
+    <a class="button" href="/app/agentes">Elegir agente ${icon("next")}</a>
     </div><img class="stack-art" width="1280" height="1203" alt="" src="/assets/art/essoria-3d.webp"></section>`;
 }
 function renderDirectory() {
   const count = me.numbers.length;
   const open = me.numbers.filter((n) => n.state === "open").length;
-  const overview = count
-    ? countLabel(count, "instancia", "instancias") +
-      " · " +
-      countLabel(open, "conectada", "conectadas")
-    : "Conecta tus números de WhatsApp.";
+  const overview =
+    count > 1
+      ? countLabel(count, "instancia", "instancias") +
+        " · " +
+        countLabel(open, "conectada", "conectadas")
+      : "";
   const intro = welcome();
   const atLimit =
     me.billing.numberLimit !== null && count >= me.billing.numberLimit;
+  const expand =
+    me.billing.enabled &&
+    me.billing.accessActive &&
+    me.billing.maxQuantity > count;
   const addButton = atLimit
-    ? `<a id="toggle-number" class="button" href="/app/cuenta${me.billing.accessActive ? "?agregar=1" : ""}#facturacion">${icon("plus")} ${me.billing.enabled && me.billing.accessActive ? "Ampliar plan" : "Ver mi plan"}</a>`
+    ? `<a id="toggle-number" class="button secondary" href="/app/cuenta${expand ? "?agregar=1" : ""}#facturacion">${expand ? icon("plus") + " Ampliar plan" : "Ver mi plan"}</a>`
     : `<button class="${intro ? "secondary" : ""}" id="toggle-number" aria-haspopup="dialog">${icon("plus")} Nueva instancia</button>`;
   const showSearch = count > 1;
   content.innerHTML =
@@ -367,8 +371,8 @@ function renderDirectory() {
       <button type="button" class="secondary" id="refresh-instances" title="Actualizar estados" aria-label="Actualizar estados">${icon("refresh")}</button>
     </div>
     <div class="instance-grid${count === 1 ? " single" : ""}">${directoryCards()}</div>
-    <div id="no-results" class="empty" hidden><h2>Sin resultados</h2><p>Prueba con otro nombre o cambia el filtro de estado.</p><button type="button" id="clear-filter" class="secondary">Borrar filtros</button></div>`
-      : `<section class="empty"><span class="wa-logo">${waLogo}</span><h2>Crea tu primera instancia</h2><p>Asigna un nombre a tu número y vincúlalo con un código QR.</p>${addButton}</section>`);
+    <div id="no-results" class="empty" hidden><h2>Sin resultados</h2><button type="button" id="clear-filter" class="secondary">Borrar filtros</button></div>`
+      : `<section class="empty"><span class="wa-logo">${waLogo}</span><h2>Sin instancias</h2>${addButton}</section>`);
   if (!atLimit) bindNumberForm();
   const removal = sessionStorage.getItem("essoriaRemoval");
   if (removal) {
@@ -450,15 +454,25 @@ function renderDirectory() {
     }
   };
 }
+function updateDetail(account) {
+  const name = numberName(account),
+    phone = displayNumber(account);
+  byId("instance-name").textContent = name;
+  byId("phone-identity").parentElement.hidden = !phone || phone === name;
+  byId("phone-identity").textContent = phone;
+  byId("history-state").parentElement.hidden =
+    !account.linked && !account.history?.messages;
+  byId("history-state").textContent = historyLabel(account);
+  byId("remove-title").textContent = "Eliminar " + name + "?";
+  byId("remove-phone").textContent = phone ? "Teléfono " + phone + ". " : "";
+}
 function renderDetail(selected) {
   me.account = selected;
-  const instanceName = numberName(selected),
-    phone = displayNumber(selected);
   const agents = connections(selected);
   content.innerHTML = `<a class="back-instances" href="/app/conexiones">${icon("back")} Instancias</a>
     <div class="detail-header">
       <span class="wa-logo">${waLogo}</span>
-      <div class="detail-name"><h1 id="instance-name">${escape(instanceName)}</h1><button class="icon-btn" id="toggle-number" aria-haspopup="dialog" aria-label="Cambiar nombre" title="Cambiar nombre">${icon("edit")}</button></div>
+      <div class="detail-name"><h1 id="instance-name"></h1><button class="icon-btn" id="toggle-number" aria-haspopup="dialog" aria-label="Cambiar nombre" title="Cambiar nombre">${icon("edit")}</button></div>
       <span class="wa-status" id="phone-state" data-state="${escape(selected.state)}">${escape(stateText(selected.state))}</span>
     </div>
     ${inactive()}
@@ -466,8 +480,8 @@ function renderDetail(selected) {
       <div class="phone-heading">
         <h2>${icon("phone")} Conexión de WhatsApp</h2>
         <dl class="account-state">
-          <div><dt>Teléfono</dt><dd id="phone-identity">${escape(phone || "Sin vincular")}</dd></div>
-          <div><dt>Historial</dt><dd id="history-state">${escape(historyLabel(selected))}</dd></div>
+          <div><dt>Teléfono</dt><dd id="phone-identity"></dd></div>
+          <div><dt>Historial</dt><dd id="history-state"></dd></div>
         </dl>
       </div>
       <div class="pair-actions">
@@ -489,10 +503,10 @@ function renderDetail(selected) {
         <img id="pairing-qr" width="240" height="240" alt="Código QR para vincular el número seleccionado" hidden>
       </section>
     </section>
-    <a class="agent-next block" href="/app/agentes"><span><strong>${icon("agent")} ${agents.length ? countLabel(agents.length, "agente con acceso", "agentes con acceso") : "Conectar un agente"}</strong><small id="instance-agents">${agents.length ? escape(agents.map((a) => a.name).join(" · ")) : "Elige qué números puede leer y desde cuáles puede responder."}</small></span>${icon("chevron")}</a>
+    <a class="agent-next block" href="/app/agentes"><span><strong>${icon("agent")} ${agents.length ? countLabel(agents.length, "agente con acceso", "agentes con acceso") : "Conectar un agente"}</strong>${agents.length ? `<small id="instance-agents">${escape(agents.map((a) => a.name).join(" · "))}</small>` : ""}</span>${icon("chevron")}</a>
     <section class="block preferences">
       <h2>${icon("shield")} Privacidad y ajustes</h2>
-      <label class="receipt-setting"><span><strong>Confirmaciones de lectura</strong><small>Mostrar el visto en WhatsApp cuando un agente lea un mensaje.</small></span><input type="checkbox" role="switch" id="read-receipts" ${selected.readReceipts ? "checked" : ""}></label>
+      <label class="receipt-setting"><span><strong>Marcar como leído al consultar con IA</strong></span><input type="checkbox" role="switch" id="read-receipts" ${selected.readReceipts ? "checked" : ""}></label>
       <details class="connection-details"><summary>Gestionar conexión</summary>
         <div class="control-row">
           <button id="pause-phone" type="button" class="secondary">Pausar conexión</button>
@@ -503,10 +517,11 @@ function renderDetail(selected) {
     </section>
     ${numberForm(selected)}
     <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
-      <h2 id="remove-title">¿Eliminar ${escape(instanceName)}?</h2>
-      <p id="remove-description"><span id="remove-phone">${phone ? "Teléfono " + escape(phone) + ". " : ""}</span>Se borrará de Essoria el historial de esta instancia y sus agentes perderán acceso a este número. Esta acción es permanente.${me.billing.subscribed ? " La cantidad contratada no cambia. Si deseas reducir el cobro, ajusta tu suscripción en Mi cuenta." : ""}</p>
+      <h2 id="remove-title"></h2>
+      <p id="remove-description"><span id="remove-phone"></span>Se borrará de Essoria el historial de esta instancia y sus agentes perderán acceso a este número. Esta acción es permanente.${me.billing.subscribed ? " La cantidad contratada no cambia. Si deseas reducir el cobro, ajusta tu suscripción en Mi cuenta." : ""}</p>
       <form id="remove-form" class="app-form"><p role="alert"></p><div class="dialog-actions"><button id="cancel-remove" type="button" class="secondary" data-close autofocus>Cancelar</button><button type="submit" class="danger">Eliminar instancia</button></div></form>
     </dialog>`;
+  updateDetail(selected);
   bindNumberForm(selected);
   const dialog = byId("remove-dialog");
   const removeForm = byId("remove-form");
@@ -559,9 +574,7 @@ function renderDetail(selected) {
       await navigator.clipboard.writeText(
         location.origin + instanceUrl(selected),
       );
-      notice(
-        "Enlace copiado. Inicia sesión en la otra pantalla para abrir la instancia.",
-      );
+      notice("Enlace copiado.");
     } catch {
       notice("Copia la dirección de esta página desde tu navegador.");
     }
@@ -601,7 +614,7 @@ function renderDetail(selected) {
       stopQR();
       await tool("whatsapp_account_disconnect");
       await refreshState();
-      notice("Conexión pausada. Podrás reconectar el teléfono desde aquí.");
+      notice("Conexión pausada.");
     } catch (e) {
       notice(e.message);
     } finally {
@@ -611,7 +624,7 @@ function renderDetail(selected) {
   byId("unlink-phone").onclick = async () => {
     if (
       !(await confirmAction(
-        "¿Desvincular tu teléfono?",
+        "Desvincular tu teléfono?",
         "Necesitarás un QR nuevo y se retirarán los permisos anteriores.",
         "Desvincular",
       ))
@@ -645,18 +658,17 @@ function billingBlock() {
     active = b.accessActive;
   const { requests: used, monthlyLimit: limit } = me.usage;
   const fmt = (n) => Number(n).toLocaleString("es-MX");
-  const end = (t) =>
-    new Date(t).toLocaleString("es-MX", {
-      timeZone: "UTC",
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }) + " UTC";
+  const trial = b.trial && active;
+  const until = trial
+    ? b.state === "trialing"
+      ? b.paidUntil
+      : me.user.trialUntil
+    : b.paid
+      ? b.cancelAt || b.paidUntil
+      : 0;
+  const end = new Date(until);
   const title = owner
-    ? "Acceso de propietario"
+    ? "Propietario"
     : b.cancelAt && b.paid
       ? "Cancelación programada"
       : paymentStateText(b.state, me.user.trialUntil);
@@ -671,57 +683,50 @@ function billingBlock() {
   const initial =
     Math.max(min, b.paid ? b.quantity : 1) + (add && active ? 1 : 0);
   const remaining = limit > 0 ? Math.max(0, limit - used) : 0;
-  const threshold = active && limit > 0 && remaining <= Math.ceil(limit * 0.2);
-  const trial = b.trial && active;
+  const canOrder =
+    (buying || change) &&
+    b.maxQuantity >= min &&
+    (buying || b.maxQuantity > min);
   return `<section class="block billing-overview" id="facturacion" aria-labelledby="billing-title">
     <div class="billing-heading"><h2 id="billing-title">${icon("chart")} Uso y facturación</h2><span class="plan-state">${escape(title)}</span></div>
-    ${b.mode === "test" && b.enabled ? '<p class="billing-note">Entorno de pruebas de Stripe. No se mueve dinero real.</p>' : ""}
-    ${owner ? `<div class="billing-usage"><h3>Solicitudes de envío este mes</h3><strong>${fmt(used)}</strong><p>Acceso sin vencimiento y sin límite de envíos.</p></div>` : ""}
+    ${b.mode === "test" && b.enabled ? "<small>Stripe · Modo de prueba</small>" : ""}
     ${
-      b.paid
-        ? `<div class="billing-usage"><h3>Instancias contratadas</h3>
-      <div class="billing-tally"><strong>${fmt(b.quantity)} <small>· ${fmt(me.numbers.length)} en uso</small></strong><b>${formatPrice(b.quantity)} al mes</b></div>
-      <p>${fmt(b.qrUsed)} solicitudes por QR en este ciclo · Sin tope mensual</p></div>
-      <div class="plan-details"><strong>${b.cancelAt ? "Fin del acceso" : b.state === "active" ? "Próxima renovación" : "Período cubierto hasta"}</strong><span>${end(b.cancelAt || b.paidUntil)}</span></div>
-      ${b.quantity > me.numbers.length ? '<p class="plan-info">Tienes espacio para más números. <a href="/app/conexiones">Crear instancia</a></p>' : ""}
-      ${b.quantity < me.numbers.length ? '<p class="access-info">Hay más números que espacios disponibles. Amplía tu plan o retira las instancias que ya no necesites.</p>' : ""}`
-        : ""
-    }
-    ${
-      trial
-        ? `<div class="billing-usage"><h3>Envíos por QR durante la prueba</h3>
-      <strong>${fmt(b.qrUsed)} <small>· Sin tope mensual</small></strong></div>`
-        : ""
-    }
-    ${
-      !owner && active && !b.metaAvailable
-        ? `<div class="official-balance"><h3>Canales oficiales en revisión</h3><p>WhatsApp Business Platform, Instagram y Messenger siguen en prueba privada. Al habilitarlos, tu empresa podrá compartir ${fmt(b.officialSendRequests)} respuestas ${trial ? "durante la prueba" : "por ciclo mensual"}.</p></div>`
-        : !owner && active && limit > 0
-          ? `<div class="official-balance">
-      <h3 id="usage-label">Respuestas oficiales disponibles</h3>
-      <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
-      <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress>
-      <p>Tu empresa comparte este saldo entre WhatsApp oficial, Instagram y Messenger. Los envíos por QR se cuentan por separado.</p>
-      ${threshold ? `<p class="quota-notice">${remaining ? "Queda el " + Math.ceil((100 * remaining) / limit) + " % de tu saldo." : "Llegaste al límite de respuestas oficiales. Los envíos por QR siguen disponibles."} No hay cargos por excedentes.</p>` : ""}</div>`
+      owner || trial || b.paid
+        ? `<dl class="billing-usage">
+      <div><dt>${owner ? "Envíos QR este mes" : "Envíos por QR"}</dt><dd>${fmt(owner ? used : b.qrUsed)}<small>Sin tope mensual</small></dd></div>
+      ${
+        until
+          ? `<div><dt>${trial ? "Fin de prueba" : b.cancelAt ? "Fin del acceso" : b.state === "active" ? "Renovación" : "Vigencia"}</dt>
+        <dd><time datetime="${end.toISOString()}">${end.toLocaleDateString("es-MX", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}<small>${end.toISOString().slice(11, 16)} UTC</small></time></dd></div>`
           : ""
-    }
-    ${trial ? `<div class="plan-details"><strong>Fin de la prueba</strong><span>${end(b.state === "trialing" ? b.paidUntil : me.user.trialUntil)}</span></div>` : ""}
-    ${!owner && !b.enabled && !b.subscribed ? `<p class="billing-note">${icon("shield")} Los cobros están desactivados.</p>` : ""}
-    ${
-      (buying || change) &&
-      (b.maxQuantity < min ||
-        (change && b.maxQuantity <= b.quantity) ||
-        (add && b.maxQuantity < initial))
-        ? '<p class="access-info">Por ahora no hay espacio para más números QR. Puedes <a href="/contacto">contactarnos</a> o volver a consultar la disponibilidad más tarde.</p>'
+      }
+      ${
+        b.paid
+          ? `<div><dt>Instancias en uso</dt><dd>${fmt(me.numbers.length)} de ${fmt(b.quantity)}</dd></div>
+        <div><dt>Mensualidad</dt><dd>${formatPrice(b.quantity)}</dd></div>`
+          : ""
+      }
+      </dl>`
         : ""
     }
+    ${b.paid && b.quantity > me.numbers.length ? '<a class="billing-link" href="/app/conexiones">Crear instancia</a>' : ""}
+    ${b.paid && b.quantity < me.numbers.length ? '<a class="billing-link" href="/app/conexiones">Revisar instancias excedentes</a>' : ""}
     ${
-      (buying || change) &&
-      b.maxQuantity >= min &&
-      (buying || b.maxQuantity > min)
-        ? `<form id="billing-form" class="billing-form">
+      !owner && active && b.metaAvailable && limit > 0
+        ? `<div class="official-balance">
+      <h3 id="usage-label">Respuestas de Meta disponibles</h3>
+      <strong>${fmt(remaining)} <small>de ${fmt(limit)}</small></strong>
+      <progress id="usage-meter" aria-labelledby="usage-label" aria-valuetext="${fmt(remaining)} de ${fmt(limit)}" max="${limit}" value="${remaining}"></progress></div>`
+        : ""
+    }
+    ${(buying || change) && (b.maxQuantity < min || (add && b.maxQuantity < initial)) ? '<a class="billing-link" href="/contacto">Solicitar más espacio</a>' : ""}
+    ${
+      canOrder
+        ? `<details class="billing-order"${add ? " open" : ""}>
+      <summary>${buying ? "Contratar plan" : "Cambiar instancias"}</summary>
+      <form id="billing-form" class="billing-form">
       <div class="billing-choice">
-        <div><label for="instance-quantity">${buying ? "¿Cuántas instancias necesitas?" : "Cambiar cantidad contratada"}</label><p>Un número QR por instancia.</p></div>
+        <label for="instance-quantity">Instancias</label>
         <div class="quantity-picker">
          <button type="button" data-step="-1" aria-label="Quitar una instancia">−</button>
          <input type="number" inputmode="numeric" required min="${min}" max="${b.maxQuantity}" step="1" id="instance-quantity" aria-describedby="price-hint" value="${Math.min(b.maxQuantity, initial)}">
@@ -729,18 +734,16 @@ function billingBlock() {
         </div>
       </div>
       <div class="billing-total"><span>${change ? "Nueva mensualidad" : "Total mensual"}</span><output id="monthly-total" for="instance-quantity" aria-live="polite"></output></div>
-      <p class="plan-info" id="price-hint">${formatPrice(1)} por la primera y ${formatCents(b.extraPrice)} por cada adicional. Hasta cinco conexiones de agente por empresa.</p>
-      <p class="plan-info">${buying ? "El primer cobro se hará al confirmar en Stripe." + (trial ? " Al pagar se termina tu prueba." : "") : "Stripe mostrará el ajuste proporcional antes de que confirmes." + (b.paidUntil ? " Tu próxima renovación será el " + end(b.paidUntil) + "." : "") + " Para reducir la cantidad, retira primero los números que ya no uses."} <a href="/precios" target="_blank" rel="noopener">Precios y límites</a></p>
+      <p class="plan-info" id="price-hint">${formatPrice(1)} la primera · ${formatCents(b.extraPrice)} por adicional · <a href="/precios" target="_blank" rel="noopener">Precios</a></p>
+      ${trial && buying ? '<p class="plan-info">Al confirmar el pago termina la prueba.</p>' : change ? '<p class="plan-info">Stripe mostrará el ajuste proporcional antes de confirmar.</p>' : ""}
       <label class="plan-info" id="renewal-label"><input type="checkbox" id="renewal-consent" required autocomplete="off"> <span>Acepto la renovación automática por <strong id="renewal-amount"></strong> al mes. Puedo cancelarla en Mi cuenta.</span></label>
       <button id="checkout" type="submit" disabled>${buying ? "Continuar a Stripe" : "Revisar cambio en Stripe"} ${icon("next")}</button>
-    </form>`
+    </form></details>`
         : ""
     }
-    ${!owner && (b.paid || trial) ? `<p class="plan-info">Deja al menos ${b.qrIntervalSeconds} segundos entre envíos por QR. Puedes enviar hasta ${b.qrHourlyRequests} por hora por número. No se permiten campañas masivas.</p>` : ""}
     ${
       manage
         ? `<div class="control-row"><button id="billing-portal" class="secondary">Gestionar suscripción</button><button class="secondary" id="refresh-plan">Actualizar estado</button></div>
-    <p class="plan-info">En Stripe puedes ver las facturas, el saldo a favor y el importe del próximo cobro, o cambiar el método de pago.</p>
     ${canCancel ? '<button class="danger-link" id="cancel-renewal">Cancelar renovación en Stripe</button>' : ""}`
         : ""
     }
@@ -841,8 +844,7 @@ function bindBilling() {
   if (["returned", "cancelled", "managed"].includes(result)) {
     history.replaceState(null, "", location.pathname + "#facturacion");
     if (result === "cancelled")
-      byId("payment-feedback").textContent =
-        "Saliste de Stripe. Puedes retomar el pago cuando quieras.";
+      byId("payment-feedback").textContent = "Pago sin confirmar.";
     else void refreshPlan(result);
   }
 }
@@ -863,7 +865,7 @@ async function refreshPlan(intent) {
     renderAccount();
     byId("payment-feedback").textContent =
       me.billing.cancelAt && me.billing.paid
-        ? "La renovación está cancelada. Conservas tu acceso hasta el final del período pagado."
+        ? "Renovación cancelada."
         : me.billing.paid && me.billing.state === "active"
           ? "Stripe confirmó tu plan. " +
             countLabel(
@@ -872,7 +874,7 @@ async function refreshPlan(intent) {
               "instancias contratadas.",
             )
           : intent === "returned"
-            ? "Aún no se confirmó el pago. Actualiza el estado antes de volver a intentarlo."
+            ? "Pago pendiente. Actualiza el estado antes de reintentar."
             : "Estado actualizado.";
   } catch (error) {
     status.textContent = error.message;
@@ -932,8 +934,7 @@ function renderAlerts() {
         (item) =>
           `<li><div><strong>${escape(incidentTitle(item))}</strong><small>${escape(date(item.at))} · ${escape(item.relink ? "Sesión cerrada" : "Interrupción")}</small></div><span>${escape(incidentStatus(item))}</span></li>`,
       )
-      .join("") ||
-    "<li>Sin interrupciones registradas en los últimos 30 días.</li>";
+      .join("") || "<li>Sin interrupciones.</li>";
 }
 async function checkAlerts() {
   if (!me || document.hidden || alertsBusy) return;
@@ -956,13 +957,15 @@ setInterval(checkAlerts, 45000);
 function preferencesBlock() {
   return `<section id="avisos" class="block preferences">
    <h2>${icon("chart")} Avisos y apariencia</h2>
-   <label class="settings-row" for="relink-mail"><div><strong>Avísame también por correo</strong>
-   <small>Verás un aviso en Essoria solo si tienes que volver a vincular una cuenta. Los cortes temporales quedan en el registro.</small>
-   <small>${me.identity?.emailEnabled ? escape(me.user.email) : "El envío de correo no está disponible."}</small></div>
-   <input type="checkbox" role="switch" id="relink-mail"${me.alerts?.email ? " checked" : ""}${!me.identity?.emailEnabled && !me.alerts?.email ? " disabled" : ""}></label>
-   <div class="preference-status" role="status" id="preference-status"></div>
+   ${
+     me.identity?.emailEnabled || me.alerts?.email
+       ? `<label class="settings-row" for="relink-mail"><span><strong>Avisos por correo</strong></span>
+   <input type="checkbox" role="switch" id="relink-mail" aria-label="Avisos por correo si necesitas volver a vincular una cuenta"${me.alerts?.email ? " checked" : ""}></label>
+   <div class="preference-status" role="status" id="preference-status"></div>`
+       : ""
+   }
    <details class="connection-details"><summary>Registro de conexiones · 30 días</summary><ul id="recent-incidents"></ul></details>
-   <label class="settings-row" for="appearance"><span><strong>Apariencia</strong><small>Se guarda en este navegador.</small></span>
+   <label class="settings-row" for="appearance"><span><strong>Apariencia</strong></span>
     <select id="appearance" data-appearance-select><option value="auto">Usar la del sistema</option><option value="light">Clara</option><option value="dark">Oscura</option></select>
    </label></section>`;
 }
@@ -972,6 +975,7 @@ function bindPreferences() {
   renderAlerts();
   const mail = byId("relink-mail"),
     result = byId("preference-status");
+  if (!mail) return;
   mail.onchange = async () => {
     const session = me;
     mail.disabled = true;
@@ -994,16 +998,12 @@ function bindPreferences() {
 
 function renderAccount() {
   content.innerHTML =
-    heading(
-      "Mi cuenta",
-      "Consulta tu consumo y gestiona la seguridad de tu cuenta.",
-    ) +
-    inactive() +
+    heading("Mi cuenta") +
     billingBlock() +
     preferencesBlock() +
     `<section class="block account-security"><h2>${icon("lock")} Perfil y seguridad</h2>
       <div class="settings-row"><div><strong>${escape(me.user.name)}</strong><small>${escape(me.user.email)}</small></div><button type="button" class="secondary" id="open-password" aria-haspopup="dialog">Cambiar contraseña</button></div>
-      ${me.identity?.googleEnabled ? `<div class="settings-row google-account"><div><strong>Acceso con Google</strong><small>${me.identity.googleLinked ? "Vinculado a " + escape(me.user.email) : "Usa la misma dirección de correo que en Essoria."}</small></div><button type="button" class="secondary" id="google-link">${me.identity.googleLinked ? "Desvincular Google" : "Vincular Google"}</button></div>` : ""}
+      ${me.identity?.googleEnabled ? `<div class="settings-row google-account"><div><strong>Google</strong></div><button type="button" class="secondary" id="google-link" aria-label="${me.identity.googleLinked ? "Desvincular Google" : "Vincular Google"}">${me.identity.googleLinked ? "Desvincular" : "Vincular"}</button></div>` : ""}
       <div class="account-removal"><button type="button" class="danger-link" id="open-delete" aria-haspopup="dialog">Eliminar mi cuenta</button></div>
     </section>
         <dialog id="password-dialog" aria-labelledby="password-title"><h2 id="password-title">Cambiar contraseña</h2><form class="app-form" id="password-form"><label>Contraseña actual<input type="password" name="current" required autocomplete="current-password"></label><label>Nueva contraseña<input type="password" name="password" required minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="min-length"></label><small id="min-length">Mínimo 8 caracteres.</small><p role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>Cancelar</button><button type="submit">Guardar contraseña</button></div></form></dialog>
@@ -1018,7 +1018,7 @@ function renderAccount() {
   if (googleStatus)
     notice(
       googleStatus === "vinculada"
-        ? "Google vinculado. Ya puedes usarlo para entrar."
+        ? "Google vinculado."
         : "No se pudo vincular Google. Comprueba que el correo sea el mismo que usas en Essoria.",
     );
   byId("google-link")?.addEventListener("click", async (e) => {
@@ -1032,7 +1032,7 @@ function renderAccount() {
       }
       if (
         !(await confirmAction(
-          "¿Desvincular Google?",
+          "Desvincular Google?",
           "Podrás entrar por correo. Cerraremos las demás sesiones de Essoria.",
           "Desvincular",
         ))
@@ -1130,7 +1130,7 @@ function renderAgentPage() {
   content.innerHTML =
     heading(
       "Agentes",
-      "Consulta qué conexiones puede usar cada agente y gestiona sus permisos.",
+      "",
       me.agents.length
         ? `<a class="button" href="#conectar">${icon("plus")} Conectar agente</a>`
         : "",
@@ -1138,14 +1138,13 @@ function renderAgentPage() {
     `<div id="agent-list"></div>
       <section class="connect-section" id="conectar" tabindex="-1">
         <h2>${me.agents.length ? "Conectar otro agente" : "Elige tu primer agente"}</h2>
-        <p>Elige las conexiones y la duración del acceso al autorizar a tu agente. Para añadir canales a un agente existente, vuelve a conectarlo y selecciona todo lo que quieras conservar.</p>
       </section>`;
   renderAgents();
   byId("conectar").append(byId("agent-guide").content.cloneNode(true));
   if (!me.numbers.length && !me.agentChannelCount) {
     byId("conectar").insertAdjacentHTML(
       "afterbegin",
-      `<div class="access-info">Primero <a href="/app/conexiones">crea una instancia por QR</a>${me.billing.metaAvailable ? ' o <a href="/app/canales">conecta un canal de Meta</a>' : ""}.</div>`,
+      `<div class="access-info"><a href="/app/conexiones">Crear instancia QR</a>${me.billing.metaAvailable ? ' · <a href="/app/canales">Conectar Meta</a>' : ""}.</div>`,
     );
   }
   openLinkedAgentGuide();
@@ -1217,7 +1216,7 @@ function renderAgents() {
       const agent = me.agents.find((v) => v.id === button.dataset.revoke);
       if (
         !(await confirmAction(
-          "¿Revocar el acceso de " + agent.name + "?",
+          "Revocar el acceso de " + agent.name + "?",
           "El agente perderá el acceso a todos los canales y números que le compartiste. Seguirán conectados a Essoria.",
           "Revocar acceso",
         ))
@@ -1228,7 +1227,7 @@ function renderAgents() {
         await request("/api/app/agents/revoke", { id: agent.id });
         me.agents = me.agents.filter((a) => a.id !== agent.id);
         renderAgentPage();
-        notice("Acceso revocado. Tus conexiones siguen activas en Essoria.");
+        notice("Acceso revocado.");
         content.querySelector("h1").tabIndex = -1;
         content.querySelector("h1").focus();
       } catch (e) {
@@ -1412,16 +1411,16 @@ function historyLabel(account) {
         (h.oldest
           ? " desde el " + new Date(h.oldest * 1000).toLocaleDateString("es-MX")
           : "") +
-        ". " +
+        " · " +
         syncText(h.status)
     : syncText(h?.status ?? account.syncStatus);
 }
 function syncText(state) {
   if (state === "syncing") return "Sincronizando mensajes";
   return state === "latest_batch_received"
-    ? "Último lote recibido. El historial puede estar incompleto."
+    ? "Último lote recibido"
     : state === "partial"
-      ? "Sincronización parcial. Pueden llegar más datos."
+      ? "Sincronización parcial"
       : "Aún no sincronizado";
 }
 function updateStatus(state) {
@@ -1441,11 +1440,7 @@ async function refreshState() {
     }
     me.account = selected;
     updateStatus(selected.state);
-    byId("phone-identity").textContent =
-      displayNumber(selected) || "Sin vincular";
-    byId("remove-phone").textContent = displayNumber(selected)
-      ? "Teléfono " + displayNumber(selected) + ". "
-      : "";
+    updateDetail(selected);
     byId("pair-phone").innerHTML =
       icon(selected.linked ? "refresh" : "qr") +
       "<span>" +
@@ -1453,7 +1448,6 @@ async function refreshState() {
       "</span>";
     byId("pair-phone").disabled = !me.billing.accessActive;
     byId("open-inbox").hidden = !me.billing.accessActive || !selected.linked;
-    byId("history-state").textContent = historyLabel(me.account);
     renderAlerts();
   }
 }
@@ -1538,8 +1532,7 @@ async function pollQR() {
           byId("pairing-state").textContent =
             "El código venció. Esperando uno nuevo…";
         }, remaining);
-        byId("pairing-state").textContent =
-          "El QR se renueva durante unos minutos. Si vence, puedes solicitar otro. No lo compartas.";
+        byId("pairing-state").textContent = "No compartas tu código QR.";
         byId("pairing-output").scrollIntoView({ block: "nearest" });
       }
       updateStatus("qr");
