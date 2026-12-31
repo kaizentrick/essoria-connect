@@ -208,7 +208,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes" || route === "/app/canales") {
-    const { messages } = await import("./messages.js?v=4.6");
+    const { messages } = await import("./messages.js?v=4.7");
     await messages({
       root: content,
       escape,
@@ -1400,10 +1400,12 @@ function historyLabel(account) {
 }
 function syncText(state) {
   if (state === "syncing") return "Sincronizando mensajes";
+  if (state === "available")
+    return "Historial disponible · Total sin confirmar";
   return state === "latest_batch_received"
     ? "Último lote recibido"
     : state === "partial"
-      ? "Sincronización parcial"
+      ? "Historial parcial"
       : "Aún no sincronizado";
 }
 function updateStatus(state) {

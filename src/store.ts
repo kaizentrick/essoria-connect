@@ -95,6 +95,16 @@ const inboxContent =
   "type NOT IN ('unknown','protocolMessage','senderKeyDistributionMessage','messageContextInfo')";
 // Only phone JIDs can become aliases. SQLite needs the same predicate on both lookups.
 const phoneReceipt = "chat GLOB '*@s.whatsapp.net'";
+const rank = (s: string) =>
+  ["ERROR", "PENDING", "SERVER_ACK", "DELIVERY_ACK", "READ", "PLAYED"].indexOf(
+    s,
+  );
+
+// Only a matching outgoing provider ID can establish an echo. Never match on body alone.
+const echoes = `SELECT DISTINCT p.account,p.chat AS alias,l.chat AS canonical
+  FROM messages p JOIN messages l ON l.account=p.account AND l.id=p.id AND l.from_me=p.from_me
+  WHERE p.from_me=1 AND p.chat GLOB '*@s.whatsapp.net' AND l.chat GLOB '*@lid'
+  AND p.text=l.text AND p.text<>'' AND l.${inboxContent}`;
 
 export class Store {
   readonly db: DatabaseSync;
@@ -233,6 +243,40 @@ export class Store {
           rowid,oid,_rowid_,account,${table === "messages" ? "id,chat,from_me,ts" : "jid"} ON main.${table} BEGIN
           DELETE FROM history_counts WHERE account IN (OLD.account,NEW.account) OR OLD.rowid!=NEW.rowid;
         END;`);
+    // The envelope is bound to the original chat. Keep both rows and their signed IDs intact.
+    this.db.exec(`
+      CREATE TEMP TABLE phone_links(account TEXT,alias TEXT,canonical TEXT,inferred INTEGER,
+        PRIMARY KEY(account,alias),UNIQUE(account,canonical));
+      CREATE TEMP VIEW qr_aliases AS
+        SELECT rowid AS rowid,* FROM main.aliases UNION ALL
+        SELECT rowid AS rowid,account,alias,canonical FROM phone_links WHERE inferred;
+      CREATE TEMP VIEW qr_messages AS
+        SELECT m.rowid AS rowid,m.*,COALESCE(x.canonical,m.chat) AS target
+        FROM main.messages m LEFT JOIN phone_links x ON x.account=m.account AND x.alias=m.chat
+        WHERE x.alias IS NULL OR NOT EXISTS (
+          SELECT 1 FROM main.messages l WHERE l.account=m.account AND l.id=m.id
+            AND l.chat=x.canonical AND l.from_me=m.from_me AND l.text=m.text AND m.text<>'');
+      CREATE TEMP VIEW qr_chats AS
+        SELECT c.rowid AS rowid,c.account,c.jid,COALESCE(NULLIF(c.name,''),p.name,c.name) AS name,
+          c.kind,MAX(c.ts,COALESCE(p.ts,c.ts)) AS ts,MAX(c.unread,COALESCE(p.unread,0)) AS unread
+        FROM main.chats c LEFT JOIN phone_links x ON x.account=c.account AND x.canonical=c.jid
+        LEFT JOIN main.chats p ON p.account=x.account AND p.jid=x.alias
+        WHERE NOT EXISTS (SELECT 1 FROM phone_links WHERE account=c.account AND alias=c.jid);
+      CREATE TEMP TRIGGER linked_history AFTER INSERT ON phone_links
+        BEGIN DELETE FROM history_counts WHERE account=NEW.account; END;
+      CREATE TEMP TRIGGER unlinked_history AFTER DELETE ON phone_links
+        BEGIN DELETE FROM history_counts WHERE account=OLD.account; END;
+      CREATE TEMP TRIGGER edited_echo AFTER UPDATE OF text ON main.messages
+        WHEN NEW.text IS NOT OLD.text AND EXISTS (
+          SELECT 1 FROM phone_links WHERE account=NEW.account AND (alias=NEW.chat OR canonical=NEW.chat))
+        BEGIN DELETE FROM history_counts WHERE account=NEW.account; END;
+    `);
+    for (const row of this.db.prepare(echoes).all())
+      this.linkEcho(
+        String(row.account),
+        String(row.alias),
+        String(row.canonical),
+      );
   }
   transaction<T>(fn: () => T): T {
     // A history chunk may itself contain an atomic alias migration.
@@ -294,6 +338,8 @@ export class Store {
         expires,
         Date.now(),
       );
+    if (kind === "auth" && id.startsWith("lid-mapping:"))
+      this.mappingChanged(account, id, value);
   }
   get<T = any>(kind: string, account: string, id: string): T | undefined {
     const r = this.db
@@ -313,11 +359,17 @@ export class Store {
     this.db
       .prepare("DELETE FROM slots WHERE kind=? AND account=? AND id=?")
       .run(kind, account, id);
+    if (kind === "auth" && id.startsWith("lid-mapping:"))
+      this.mappingChanged(account, id);
   }
   clear(kind: string, account: string): void {
     this.db
       .prepare("DELETE FROM slots WHERE kind=? AND account=?")
       .run(kind, account);
+    if (kind === "auth")
+      this.db
+        .prepare("DELETE FROM phone_links WHERE account=? AND inferred")
+        .run(account);
   }
   createAccount(name: string): Account {
     if (!/^[\p{L}\p{N} _.-]{1,64}$/u.test(name) || name !== name.trim())
@@ -338,8 +390,14 @@ export class Store {
     return this.accountFromRow(r);
   }
   private accountFromRow(r: Row): Account {
+    const id = String(r.id);
+    // Older releases saved a percentage before committing the batch.
+    const unverified =
+      r.sync_progress != null &&
+      r.sync_status === "syncing" &&
+      !this.historyBatch(id, Number(r.epoch))?.at;
     return {
-      id: String(r.id),
+      id,
       name: String(r.name),
       selfJid: r.self_jid as string | null,
       label: r.label as string | null,
@@ -347,10 +405,26 @@ export class Store {
       autoStart: !!r.autostart,
       epoch: Number(r.epoch),
       profileId: String(r.profile_id),
-      syncStatus: String(r.sync_status),
-      syncProgress: r.sync_progress as number | null,
+      syncStatus:
+        unverified &&
+        this.db
+          .prepare("SELECT 1 FROM messages WHERE account=? LIMIT 1")
+          .get(id)
+          ? "available"
+          : String(r.sync_status),
+      syncProgress: unverified ? null : (r.sync_progress as number | null),
       lastError: r.last_error as string | null,
     };
+  }
+  historyBatch(id: string, epoch: number) {
+    const batch = this.get<{
+      at: number;
+      progress: number | null;
+      epoch?: number;
+      syncType?: number;
+      chunkOrder?: number;
+    }>("history", id, "latest");
+    return (batch?.epoch ?? 0) === epoch ? batch : undefined;
   }
   accountPage(limit: number, offset: number) {
     // Keep the ordered cursor scope and page in one SQLite read snapshot.
@@ -406,16 +480,80 @@ export class Store {
   private aliasLookup?: StatementSync;
   canonical(account: string, jid: string): string {
     this.aliasLookup ??= this.db.prepare(
-      "SELECT canonical FROM aliases WHERE account=? AND alias=?",
+      "SELECT canonical FROM qr_aliases WHERE account=? AND alias=? LIMIT 1",
     );
     return String(this.aliasLookup.get(account, jid)?.canonical ?? jid);
+  }
+  private linkEcho(account: string, alias: string, canonical: string) {
+    const known = this.db
+      .prepare("SELECT canonical FROM aliases WHERE account=? AND alias=?")
+      .get(account, alias);
+    if (known) {
+      if (known.canonical === canonical)
+        this.db
+          .prepare("INSERT OR IGNORE INTO phone_links VALUES(?,?,?,0)")
+          .run(account, alias, canonical);
+      return;
+    }
+    const phone = /^(\d+)@s\.whatsapp\.net$/.exec(alias)?.[1],
+      lid = /^(\d+)@lid$/.exec(canonical)?.[1];
+    if (
+      !phone ||
+      !lid ||
+      this.get("auth", account, "lid-mapping:" + phone) !== lid ||
+      this.get("auth", account, "lid-mapping:" + lid + "_reverse") !== phone
+    )
+      return;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO phone_links SELECT ?,?,?,1
+      WHERE NOT EXISTS (SELECT 1 FROM aliases WHERE account=? AND canonical=?)`,
+      )
+      .run(account, alias, canonical, account, canonical);
+  }
+  private echoExists?: StatementSync;
+  private hasEcho(account: string, phone: string, lid: string) {
+    this.echoExists ??= this.db.prepare(
+      echoes + " AND p.account=? AND p.chat=? AND l.chat=? LIMIT 1",
+    );
+    return this.echoExists.get(account, phone, lid);
+  }
+  private mappingChanged(account: string, id: string, value?: unknown) {
+    const key = /^lid-mapping:(\d+)(_reverse)?$/.exec(id);
+    if (!key) return;
+    const reverse = !!key[2];
+    const phone = (reverse ? value : key[1]) + "@s.whatsapp.net";
+    const lid = (reverse ? key[1] : value) + "@lid";
+    this.db
+      .prepare(
+        `DELETE FROM phone_links WHERE inferred AND account=? AND ${reverse ? "canonical" : "alias"}=?`,
+      )
+      .run(account, reverse ? lid : phone);
+    if (typeof value === "string" && this.hasEcho(account, phone, lid))
+      this.linkEcho(account, phone, lid);
   }
   alias(account: string, alias: string, canonical: string): void {
     if (/^\d+$/.test(alias)) alias += "@s.whatsapp.net";
     if (!alias.endsWith("@s.whatsapp.net") || !canonical.endsWith("@lid"))
       return;
     if (this.canonical(account, alias) === canonical) return;
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM phone_links WHERE account=? AND (alias=? OR canonical=?)",
+        )
+        .get(account, alias, canonical)
+    )
+      return;
     this.transaction(() => {
+      // A direct provider mapping can arrive after both physical copies, before the key store.
+      if (this.hasEcho(account, alias, canonical)) {
+        this.db
+          .prepare("INSERT OR IGNORE INTO aliases VALUES(?,?,?)")
+          .run(account, alias, canonical);
+        this.linkEcho(account, alias, canonical);
+        return;
+      }
       this.db
         .prepare("INSERT OR REPLACE INTO aliases VALUES(?,?,?)")
         .run(account, alias, canonical);
@@ -450,6 +588,7 @@ export class Store {
           chat.name as string | null,
           Number(chat.ts),
           Number(chat.unread),
+          true,
         );
         this.db
           .prepare("DELETE FROM chats WHERE account=? AND jid=?")
@@ -554,10 +693,13 @@ export class Store {
     name: string | null,
     ts = 0,
     unread?: number,
+    historical = false,
   ): void {
     jid = this.canonical(account, jid);
     this.chatWrite ??= this.db.prepare(
-      "INSERT INTO chats VALUES(?,?,?,?,?,COALESCE(?,0)) ON CONFLICT(account,jid) DO UPDATE SET name=COALESCE(excluded.name,chats.name),ts=MAX(chats.ts,excluded.ts),unread=COALESCE(?,chats.unread)",
+      `INSERT INTO chats VALUES(?,?,?,?,?,COALESCE(?,0)) ON CONFLICT(account,jid) DO UPDATE SET
+       name=COALESCE(excluded.name,chats.name),ts=MAX(chats.ts,excluded.ts),
+       unread=CASE WHEN ? THEN MAX(chats.unread,excluded.unread) ELSE COALESCE(?,chats.unread) END`,
     );
     this.chatWrite.run(
       account,
@@ -566,8 +708,16 @@ export class Store {
       jid.endsWith("@g.us") ? "group" : "direct",
       ts,
       unread ?? null,
+      Number(historical),
       unread ?? null,
     );
+    if (unread !== undefined && !historical && jid.endsWith("@lid"))
+      this.db
+        .prepare(
+          `UPDATE chats SET unread=? WHERE account=? AND unread>?
+        AND jid=(SELECT alias FROM phone_links WHERE account=? AND canonical=?)`,
+        )
+        .run(unread, account, unread, account, jid);
   }
   chats(
     account: string,
@@ -617,8 +767,16 @@ export class Store {
   ) {
     // During partial sync start from message-bearing chats, keeping real
     // row IDs. The probe only picks the plan. The query rechecks all rows.
+    const linked = this.db
+      .prepare(
+        "SELECT 1 FROM phone_links WHERE account IN (SELECT value FROM json_each(?)) LIMIT 1",
+      )
+      .get(JSON.stringify(accounts));
     const sparse =
-      inbox && accounts.length === 1 && this.sparseInbox(accounts[0]!);
+      !linked &&
+      inbox &&
+      accounts.length === 1 &&
+      this.sparseInbox(accounts[0]!);
     const q = fold(query),
       // Merge at most offset + limit rows per account before resolving names.
       browse =
@@ -638,12 +796,14 @@ export class Store {
       .prepare(
         `
       ${
-        sparse
-          ? `${Store.inboxKeys}, chats AS MATERIALIZED (
+        linked
+          ? "WITH chats AS (SELECT * FROM qr_chats), aliases AS (SELECT * FROM qr_aliases)"
+          : sparse
+            ? `${Store.inboxKeys}, chats AS MATERIALIZED (
         SELECT t.rowid AS rowid,t.*
         FROM keys m CROSS JOIN main.chats t ON t.account=m.account AND t.jid=m.chat
       )`
-          : ""
+            : ""
       }
       SELECT account,jid,display AS name,kind,ts,unread${inbox ? ",rid" : ""} FROM (
         ${merge ? "WITH matches AS NOT MATERIALIZED (SELECT * FROM (" : ""}
@@ -717,7 +877,7 @@ export class Store {
       // Recount chats once per batch, leaving the larger message totals intact.
       this.db
         .prepare(
-          `UPDATE history_counts SET chats=(SELECT count(*) FROM chats WHERE account=?)
+          `UPDATE history_counts SET chats=(SELECT count(*) FROM qr_chats WHERE account=?)
           WHERE ${current} RETURNING *`,
         )
         .get(account, account) ??
@@ -726,10 +886,10 @@ export class Store {
           `
         INSERT OR REPLACE INTO history_counts
         SELECT ?,data_version,
-          (SELECT count(*) FROM chats WHERE account=?),
-          (SELECT count(*) FROM messages WHERE account=?),
-          (SELECT min(ts) FROM messages WHERE account=? AND ts>0),
-          (SELECT max(ts) FROM messages WHERE account=?)
+          (SELECT count(*) FROM qr_chats WHERE account=?),
+          (SELECT count(*) FROM qr_messages WHERE account=?),
+          (SELECT min(ts) FROM qr_messages WHERE account=? AND ts>0),
+          (SELECT max(ts) FROM qr_messages WHERE account=?)
         FROM pragma_data_version RETURNING *`,
         )
         .get(account, account, account, account, account)!;
@@ -744,9 +904,10 @@ export class Store {
     const chat = this.canonical(account, jid);
     const row = this.db
       .prepare(
-        "SELECT id,from_me FROM messages WHERE account=? AND chat=? AND ts>0 AND type NOT IN ('protocolMessage','senderKeyDistributionMessage') ORDER BY ts,id LIMIT 1",
+        `SELECT id,from_me FROM qr_messages WHERE account=? AND chat IN (?,(SELECT alias FROM phone_links WHERE account=? AND canonical=?))
+         AND ts>0 AND type NOT IN ('protocolMessage','senderKeyDistributionMessage') ORDER BY +ts,id LIMIT 1`,
       )
-      .get(account, chat);
+      .get(account, chat, account, chat);
     return row
       ? this.messages(account, {
           id: String(row.id),
@@ -758,8 +919,17 @@ export class Store {
       : undefined;
   }
   private messageLookup?: StatementSync;
+  private echoLookup?: StatementSync;
   saveMessage(account: string, m: StoredMessage, replay?: boolean): void {
-    const chat = this.canonical(account, m.chatId);
+    const target = this.canonical(account, m.chatId);
+    // A replay of an unpaired phone row must update that row, never create a second one.
+    const phone = target.endsWith("@lid")
+      ? this.phoneCopy(account, m.id, target, m.fromMe)
+      : undefined;
+    const chat =
+      phone && (!phone.paired || phone.chat === m.chatId)
+        ? String(phone.chat)
+        : target;
     const raw = this.seal(
       m,
       `message:${account}:${m.id}:${chat}:${Number(m.fromMe)}`,
@@ -795,14 +965,28 @@ export class Store {
         raw,
       );
     this.saveChat(account, chat, null, m.timestamp);
-    if (m.fromMe) this.advanceStatus(account, m.id, chat, m.status);
-    const receipt = this.db
-      .prepare(
-        "SELECT status FROM receipts WHERE account=? AND id=? AND chat=? AND participant=''",
-      )
-      .get(account, m.id, chat) as Row | undefined;
-    if (m.fromMe && receipt)
-      this.advanceStatus(account, m.id, chat, String(receipt.status));
+    // During an existing alias rewrite the source and destination coexist briefly.
+    if (
+      m.fromMe &&
+      !phone &&
+      chat === m.chatId &&
+      (chat.endsWith("@lid") || chat.endsWith("@s.whatsapp.net"))
+    ) {
+      this.echoLookup ??= this.db.prepare(
+        echoes + " AND p.account=? AND p.id=?",
+      );
+      for (const row of this.echoLookup.all(account, m.id))
+        this.linkEcho(account, String(row.alias), String(row.canonical));
+    }
+    if (m.fromMe) {
+      const destination = this.canonical(account, target);
+      this.advanceStatus(
+        account,
+        m.id,
+        destination,
+        this.withReceipts(account, m.id, destination, m.status),
+      );
+    }
   }
   messages(
     account: string,
@@ -815,20 +999,20 @@ export class Store {
       offset: number;
     },
   ): StoredMessage[] {
-    let sql = "SELECT * FROM messages WHERE account=?";
+    let sql = "SELECT * FROM qr_messages WHERE account=?";
     const args: (string | number)[] = [account];
     if (options.chat) {
       const c = this.canonical(account, options.chat);
       // Older stores may still have phone rows. Keep their original order across aliases.
       const legacy = this.db
         .prepare(
-          `SELECT 1 FROM aliases a WHERE a.account=? AND a.canonical=?
+          `SELECT 1 FROM qr_aliases a WHERE a.account=? AND a.canonical=?
            AND EXISTS (SELECT 1 FROM messages m WHERE m.account=a.account AND m.chat=a.alias)`,
         )
         .get(account, c);
       if (legacy) {
         sql +=
-          " AND (chat=? OR chat IN (SELECT alias FROM aliases WHERE account=? AND canonical=?))";
+          " AND (chat=? OR chat IN (SELECT alias FROM qr_aliases WHERE account=? AND canonical=?))";
         args.push(c, account, c);
       } else {
         sql += " AND chat=?";
@@ -859,24 +1043,52 @@ export class Store {
   }
   private inboxPage?: StatementSync;
   inboxMessages(account: string, chat: string, limit: number, offset = 0) {
-    // Only canonical chats from the web directory reach this path. Reuse the
-    // same indexed statement for each preview and the conversation itself.
-    this.inboxPage ??= this.db.prepare(`SELECT rowid AS rid,* FROM messages
-      WHERE account=? AND chat=? AND ${inboxContent}
-      ORDER BY ts DESC,rowid DESC LIMIT ? OFFSET ?`);
-    return this.inboxPage.all(account, chat, limit, offset).map((r) => ({
-      ...this.messageRow(account, r),
-      rid: Number(r.rid),
-    }));
+    // Merge two ordered index ranges instead of scanning the account timeline for each preview.
+    this.inboxPage ??= this.db.prepare(`
+      SELECT rowid AS rid,* FROM qr_messages WHERE account=? AND chat=? AND ${inboxContent}
+      UNION ALL
+      SELECT rowid AS rid,* FROM qr_messages WHERE account=?
+      AND chat=(SELECT alias FROM phone_links WHERE account=? AND canonical=?) AND ${inboxContent}
+      ORDER BY ts DESC,rid DESC LIMIT ? OFFSET ?`);
+    chat = this.canonical(account, chat);
+    return this.inboxPage
+      .all(account, chat, account, account, chat, limit, offset)
+      .map((r) => ({
+        ...this.messageRow(account, r),
+        rid: Number(r.rid),
+      }));
   }
   private messageRow(account: string, r: Row): StoredMessage {
+    const twin =
+      r.from_me && r.chat === r.target
+        ? this.phoneCopy(account, String(r.id), String(r.chat))
+        : undefined;
+    let status = String(r.status);
+    if (twin && rank(String(twin.status)) > rank(status))
+      status = String(twin.status);
+    if (r.from_me && String(r.target).endsWith("@lid"))
+      status = this.withReceipts(
+        account,
+        String(r.id),
+        String(r.target),
+        status,
+      );
     return {
       ...this.open(
         r.raw as Uint8Array,
         `message:${account}:${r.id}:${r.chat}:${r.from_me}`,
       ),
-      status: String(r.status),
+      status,
     };
+  }
+  private phoneLookup?: StatementSync;
+  private phoneCopy(account: string, id: string, chat: string, fromMe = true) {
+    this.phoneLookup ??= this.db
+      .prepare(`SELECT m.chat,m.status,l.id IS NOT NULL AS paired FROM phone_links x
+      CROSS JOIN messages m ON m.account=x.account AND m.chat=x.alias
+      LEFT JOIN messages l ON l.account=m.account AND l.id=m.id AND l.chat=x.canonical AND l.from_me=m.from_me
+      WHERE x.account=? AND x.canonical=? AND m.id=? AND m.from_me=? AND (l.id IS NULL OR l.text=m.text)`);
+    return this.phoneLookup.get(account, chat, id, Number(fromMe));
   }
   private outgoingStatus?: StatementSync;
   private outgoingWrite?: StatementSync;
@@ -886,19 +1098,14 @@ export class Store {
     chat: string,
     status: string,
   ): boolean {
-    const rank = (s: string) =>
-      [
-        "ERROR",
-        "PENDING",
-        "SERVER_ACK",
-        "DELIVERY_ACK",
-        "READ",
-        "PLAYED",
-      ].indexOf(s);
     this.outgoingStatus ??= this.db.prepare(
       "SELECT status FROM messages WHERE account=? AND id=? AND chat=? AND from_me=1",
     );
-    const row = this.outgoingStatus.get(account, id, chat);
+    const primary = this.outgoingStatus.get(account, id, chat);
+    const twin = this.phoneCopy(account, id, chat);
+    const row = primary ?? twin;
+    if (twin && rank(status) <= rank(String(twin.status))) return false;
+    if (!primary && twin) chat = String(twin.chat);
     if (!row || rank(status) <= rank(String(row.status))) return false;
     this.outgoingWrite ??= this.db.prepare(
       "UPDATE messages SET status=? WHERE account=? AND id=? AND chat=? AND from_me=1",
@@ -915,16 +1122,7 @@ export class Store {
     participant = "",
   ): boolean {
     if (!key.id || !key.remoteJid || key.fromMe === false) return false;
-    const chat = this.canonical(account, key.remoteJid),
-      rank = (s: string) =>
-        [
-          "ERROR",
-          "PENDING",
-          "SERVER_ACK",
-          "DELIVERY_ACK",
-          "READ",
-          "PLAYED",
-        ].indexOf(s);
+    const chat = this.canonical(account, key.remoteJid);
     this.receiptStatus ??= this.db.prepare(
       "SELECT status FROM receipts WHERE account=? AND id=? AND chat=? AND participant=?",
     );
@@ -946,12 +1144,44 @@ export class Store {
       return this.advanceStatus(account, key.id, chat, status);
     return false;
   }
-  receipts(account: string, id: string): Row[] {
-    return this.db
-      .prepare(
-        "SELECT id,chat,participant,status,updated FROM receipts WHERE account=? AND id=? ORDER BY chat,participant",
+  private withReceipts(
+    account: string,
+    id: string,
+    chat: string,
+    status: string,
+  ) {
+    // A receipt can arrive before the message or before its address is resolved.
+    for (const r of this.receipts(account, id)) {
+      if (
+        r.chat === chat &&
+        (!r.participant || !chat.endsWith("@g.us")) &&
+        rank(String(r.status)) > rank(status)
       )
-      .all(account, id) as Row[];
+        status = String(r.status);
+    }
+    return status;
+  }
+  private receiptList?: StatementSync;
+  receipts(account: string, id: string): Row[] {
+    this.receiptList ??= this.db.prepare(
+      `SELECT r.id,COALESCE(x.canonical,r.chat) AS chat,r.participant,r.status,r.updated
+          FROM receipts r LEFT JOIN phone_links x ON x.account=r.account AND x.alias=r.chat
+          WHERE r.account=? AND r.id=? ORDER BY chat,r.participant,r.updated DESC`,
+    );
+    const rows = this.receiptList.all(account, id) as Row[];
+    const result: Row[] = [];
+    for (const row of rows) {
+      const last = result.at(-1);
+      if (
+        !last ||
+        last.chat !== row.chat ||
+        last.participant !== row.participant
+      )
+        result.push(row);
+      else if (rank(String(row.status)) > rank(String(last.status)))
+        result[result.length - 1] = row;
+    }
+    return result;
   }
   acquireLease(owner: string): number {
     return this.transaction(() => {

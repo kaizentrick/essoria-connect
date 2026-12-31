@@ -317,6 +317,55 @@ test("web QR pages visible conversations and messages, searches aliases, hides p
   );
 });
 
+test("one verified echo in the web inbox preserves unread counts, receipts and unique phone history", async (t) => {
+  const f = await inbox(t);
+  const { store, sessions, route, socket } = f;
+  const lid = "9000500@lid";
+  store.updateAccount(route, { syncStatus: "syncing", syncProgress: 72 });
+  sessions.ingest(route, message("sent", peer, true, "One message"));
+  sessions.ingest(route, message("sent", lid, true, "One message"));
+  store.receipt(route, { id: "sent", remoteJid: lid }, "DELIVERY_ACK");
+  store.saveChat(route, lid, null, 1000, 1);
+  await socket.options.auth.keys.set({
+    "lid-mapping": {
+      15550000002: "9000500",
+      "9000500_reverse": "15550000002",
+    },
+  });
+  await socket.emit({
+    "messaging-history.set": {
+      chats: [{ id: peer, unreadCount: 0 }],
+      syncType: 6,
+      messages: [message("shared-provider-id", peer, false, "one")],
+    },
+  });
+  const list = await f.list();
+  assert.equal(list.sync.status, "available");
+  assert.equal(list.sync.messages, 2);
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].unread, 1);
+  assert.equal(list.items[0].label, "+15550000002");
+  assert.equal((await f.get("messages", { thread: f.thread })).status, 404);
+  const { thread } = list.items[0];
+  const messages = async () =>
+    (await (await f.get("messages", { thread })).json()).items;
+  const first = await messages();
+  assert.deepEqual(
+    first.map((m) => m.status),
+    ["received", "delivered"],
+  );
+  store.receipt(route, { id: "sent", remoteJid: peer }, "READ");
+  assert.equal((await messages()).at(-1).status, "read");
+  assert.equal((await f.list()).items[0].unread, 1);
+  assert.equal(socket.reads.length + socket.sends.length, 0);
+  assert.equal(
+    store.db
+      .prepare("SELECT count(*) n FROM messages WHERE account=?")
+      .get(route).n,
+    3,
+  );
+});
+
 test("web QR binds retries across tabs, chats, company numbers and restarts, including uncertain outcomes", async (t) => {
   const f = await inbox(t);
   const events = [];

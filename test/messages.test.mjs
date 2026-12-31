@@ -154,7 +154,11 @@ async function qrInbox(t) {
     icon: String,
     me: {
       billing: { accessActive: true },
-      numbers: ["one", "two"].map((id) => ({ id, state: "open" })),
+      numbers: ["one", "two"].map((id) => ({
+        id,
+        state: "open",
+        history: { status: "available", chats: 512, messages: 46155 },
+      })),
     },
     numberName: (n) => n.id,
     instanceUrl: (n) => "/" + n.id,
@@ -162,6 +166,14 @@ async function qrInbox(t) {
   });
   return { picker, nodes, reads };
 }
+
+test("the QR inbox separates available history from the connection and a phone-wide percentage", async (t) => {
+  const { nodes } = await qrInbox(t);
+  assert.equal(
+    nodes["mc-history-state"].textContent,
+    "open · 512 chats · Historial disponible",
+  );
+});
 
 test("QR search runs a completed paste immediately and still coalesces typing", async (t) => {
   const { nodes, reads } = await qrInbox(t);

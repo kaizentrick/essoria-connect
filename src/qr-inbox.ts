@@ -99,7 +99,7 @@ function fail(e: unknown, sending: boolean): never {
 export function qrInbox(portal: Portal, route: Route) {
   const { store, sessions } = portal;
   const findPhone = store.db.prepare(
-    "SELECT alias FROM aliases WHERE account=? AND canonical=? LIMIT 1",
+    "SELECT alias FROM qr_aliases WHERE account=? AND canonical=? LIMIT 1",
   );
   const sign = (...values: unknown[]) =>
     createHmac("sha256", portal.config.masterKey)
@@ -129,7 +129,7 @@ export function qrInbox(portal: Portal, route: Route) {
     const chat = (thread: string) => {
       const rid = row(thread);
       const item = store.db
-        .prepare("SELECT jid FROM chats WHERE account=? AND rowid=?")
+        .prepare("SELECT jid FROM qr_chats WHERE account=? AND rowid=?")
         .get(route, rid);
       if (!item || key(rid, item.jid) !== thread) throw missing();
       return String(item.jid);
@@ -242,7 +242,7 @@ export function qrInbox(portal: Portal, route: Route) {
     const rid = row(messageId);
     const item = store.db
       .prepare(
-        "SELECT id,from_me FROM messages WHERE account=? AND chat=? AND rowid=?",
+        "SELECT id,from_me FROM qr_messages WHERE account=? AND target=? AND rowid=?",
       )
       .get(route, jid, rid);
     if (!item || key(rid, jid, item.id, !!item.from_me) !== messageId)

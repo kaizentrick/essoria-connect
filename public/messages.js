@@ -178,6 +178,8 @@ export async function messages({
       case "ready":
       case "latest_batch_received":
         return count + " en el historial disponible";
+      case "available":
+        return count + " · Historial disponible";
       case "partial":
         return count + " · Historial parcial";
       case "shared":
