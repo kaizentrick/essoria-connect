@@ -3,7 +3,7 @@ import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
 import { hash, type Store } from "./store.js";
-import { monthlyFree, plan } from "./plan.js";
+import { monthlyFree, plan, welcomeAmount } from "./plan.js";
 
 export const actions = ["register", "login", "reset"] as const;
 export type Action = (typeof actions)[number];
@@ -25,6 +25,7 @@ type Letter = {
   template: Template;
   token?: string;
   trialDays?: number;
+  invitation?: boolean;
   deadline?: number;
   issued: number;
 };
@@ -184,9 +185,13 @@ export function renderLetter(origin: string, letter: Letter): Message {
       " UTC, pasarás al plan gratis. Elige una cuenta por canal. Se desconectarán las demás sin borrar tu historial. Los 50 envíos gratis empezarán el mes siguiente."
     : template === "register" || template === "welcome"
       ? body +
-        (letter.trialDays === 0
-          ? ` El plan gratis incluye ${monthlyFree} envíos cada mes, compartidos entre tus canales. No necesitas tarjeta.`
-          : ` Tienes ${letter.trialDays ?? plan.trialDays} días de prueba sin tarjeta.`)
+        (letter.invitation
+          ? template === "welcome"
+            ? ` Recibiste ${welcomeAmount} créditos sin caducidad. Cada mensaje enviado usa un crédito. Leer y recibir mensajes es gratis.`
+            : ` Tu invitación incluye ${welcomeAmount} créditos sin caducidad para cuentas nuevas. Se puede usar una sola vez.`
+          : letter.trialDays === 0
+            ? ` El plan gratis incluye ${monthlyFree} envíos cada mes, compartidos entre tus canales. No necesitas tarjeta.`
+            : ` Tienes ${letter.trialDays ?? plan.trialDays} días de prueba sin tarjeta.`)
       : body;
   const url = origin + path + (token ? "#" + token : "");
   const help = origin + "/contacto";
@@ -289,7 +294,7 @@ export class Outbox {
     to: string,
     template: Template,
     token?: string,
-    trialDays?: number,
+    offer?: number | "invitation",
     deadline?: number,
   ) {
     if (!this.send) return;
@@ -299,7 +304,15 @@ export class Outbox {
       "auth-mail",
       hash(to),
       id,
-      { to, template, token, issued, trialDays, deadline },
+      {
+        to,
+        template,
+        token,
+        issued,
+        trialDays: typeof offer === "number" ? offer : undefined,
+        invitation: offer === "invitation",
+        deadline,
+      },
       Math.min(deadline ?? Infinity, issued + (token ? 15 * 60000 : 86400000)),
     );
     this.store.db

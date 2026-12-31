@@ -19,6 +19,16 @@ export const plan = {
 
 export const referralDays = 30;
 export const monthlyFree = 50;
+export const welcomeCredits = 1000;
+export const welcomeAmount = welcomeCredits.toLocaleString("es-MX");
+export const invitations: Record<string, string> = {
+  directo: "essoria-invitacion",
+  facebook: "essoria-grupos",
+  messenger: "essoria-messenger",
+};
+export const creditInvitation = (ref?: string) =>
+  !!ref && Object.values(invitations).includes(ref);
+
 export const packs = [
   { messages: 500, cents: 600 },
   { messages: 1000, cents: 1000 },
@@ -31,12 +41,13 @@ export const trialDays = (referral?: string | null) =>
 
 export function isTrialPartner(
   ref: unknown,
-  partners?: string[],
+  options: { trialPartners?: string[]; messagePricing?: boolean },
 ): ref is string {
   return (
     typeof ref === "string" &&
     /^[a-z0-9][a-z0-9-]{0,39}$/.test(ref) &&
-    !!partners?.includes(ref)
+    !!options.trialPartners?.includes(ref) &&
+    (!creditInvitation(ref) || !!options.messagePricing)
   );
 }
 

@@ -171,9 +171,11 @@ if (auth) {
           "Google · " +
           v.email +
           " · " +
-          (v.trialDays
-            ? v.trialDays + " días de prueba"
-            : "Plan gratis mensual");
+          (v.credits
+            ? v.credits.toLocaleString("es-MX") + " créditos de invitación"
+            : v.trialDays
+              ? v.trialDays + " días de prueba"
+              : "Plan gratis mensual");
         busy(false);
       })
       .catch(() => {

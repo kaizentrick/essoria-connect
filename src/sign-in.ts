@@ -1,5 +1,11 @@
-import { icon, type Availability } from "./home.js";
-import { isTrialPartner, monthlyFree, trialDays } from "./plan.js";
+import { art, icon, type Availability } from "./home.js";
+import {
+  creditInvitation,
+  isTrialPartner,
+  monthlyFree,
+  trialDays,
+  welcomeAmount,
+} from "./plan.js";
 
 export const signInPages = {
   entrar: ["Inicia sesión.", "", "Entrar"],
@@ -44,7 +50,7 @@ export function signInBody(mode: LoginPage, state: Availability) {
   const email = register || login || recovery;
   const action = register && state.mail ? "Continuar con correo" : submit;
   const full = (enroll || register) && state.qrAvailable?.() === false;
-  const ref = isTrialPartner(state.trialRef, state.trialPartners)
+  const ref = isTrialPartner(state.trialRef, state)
     ? state.trialRef
     : undefined;
   const duration = ref ? ` de ${trialDays(ref)} días` : "";
@@ -54,21 +60,33 @@ export function signInBody(mode: LoginPage, state: Availability) {
       : ref?.startsWith("essoria-")
         ? "Essoria"
         : ref;
+  const gift =
+    register && state.messagePricing && state.mail && creditInvitation(ref);
   const intro =
     state.messagePricing && (register || enroll)
-      ? `${full ? "Por ahora no hay plazas QR libres. " : ""}${monthlyFree} envíos gratis cada mes. Sin tarjeta.`
+      ? (full ? "Por ahora no hay plazas QR libres. " : "") +
+        (register ? `${monthlyFree} envíos gratis cada mes. Sin tarjeta.` : "")
       : full
         ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta.`
         : register && ref
           ? `${inviter} · ${trialDays(ref)} días sin tarjeta`
           : info;
-  return `<div class="auth-layout sign-in"><div>
-    <h1>${title}</h1>${intro ? `<p class="lead">${intro}</p>` : ""}
+  return `<div class="auth-layout sign-in${gift ? " invite" : ""}"><div>
+    ${
+      gift
+        ? `${art}
+      <h1><span>${welcomeAmount}</span> créditos gratis</h1>
+      <p class="lead">Un crédito por mensaje enviado.<br>Leer y recibir mensajes es gratis.</p>
+      <div class="invite-terms">${icon("check")}Sin caducidad <span>·</span> Sin tarjeta</div>
+      ${full ? '<p class="lead">Por ahora no hay plazas QR libres.</p>' : ""}`
+        : `<h1>${title}</h1>${intro ? `<p class="lead">${intro}</p>` : ""}`
+    }
     ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}
     ${recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} Enlace de un solo uso · 15 min</p>` : ""}
     </div>
     <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}"${login && ref ? ` data-ref="${ref}"` : ""}>
       <div id="signin-fields">
+        ${gift ? "<h2>Crea tu cuenta</h2>" : ""}
         ${register && ref ? `<input type="hidden" name="ref" value="${ref}">` : ""}
         ${(login || register) && state.google ? google : ""}
         ${mode === "alta-google" ? '<p class="google-identity" id="google-identity">Comprobando tu cuenta…</p>' : ""}

@@ -1,5 +1,6 @@
+import { createHmac } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { monthlyFree } from "./plan.js";
+import { monthlyFree, welcomeCredits } from "./plan.js";
 import type { Outbox } from "./mail.js";
 
 const day = 86400000;
@@ -19,6 +20,10 @@ export class Credits {
   constructor(private outbox: Outbox) {
     this.db = outbox.store.db;
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS invitation_credits(
+        email_key BLOB PRIMARY KEY NOT NULL,google_key BLOB UNIQUE,
+        user_id TEXT UNIQUE REFERENCES customers(id) ON DELETE SET NULL,
+        credits INTEGER NOT NULL CHECK(credits>0));
       CREATE TABLE IF NOT EXISTS message_orders(
         id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
         messages INTEGER NOT NULL,cents INTEGER NOT NULL,created INTEGER NOT NULL,
@@ -102,21 +107,62 @@ export class Credits {
       );
   }
 
-  purchased(user: string) {
+  // Only verified registrations reach this point. Retain the redemption, not
+  // the email or Google identifier, when the customer deletes the account.
+  private keys(email: string, masterKey: Buffer, google?: string) {
+    let [address = "", domain] = email.split("@");
+    if (domain === "gmail.com" || domain === "googlemail.com") {
+      address = address.split("+")[0]!.replaceAll(".", "");
+      domain = "gmail.com";
+    }
+    const key = (id: string) =>
+      createHmac("sha256", masterKey)
+        .update("essoria:invitation:" + id)
+        .digest();
+    return [
+      key("email:" + address + "@" + domain),
+      google ? key("google:" + google) : null,
+    ] as const;
+  }
+
+  eligible(email: string, masterKey: Buffer, google?: string) {
+    return !this.db
+      .prepare(
+        "SELECT 1 FROM invitation_credits WHERE email_key=? OR google_key=?",
+      )
+      .get(...this.keys(email, masterKey, google));
+  }
+
+  redeem(user: string, email: string, masterKey: Buffer, google?: string) {
+    return (
+      this.db
+        .prepare(
+          "INSERT INTO invitation_credits(email_key,google_key,user_id,credits) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+        )
+        .run(...this.keys(email, masterKey, google), user, welcomeCredits)
+        .changes === 1
+    );
+  }
+
+  private prepaid(user: string) {
     return this.db
       .prepare(
-        "SELECT SUM(CASE WHEN blocked IS NULL THEN credited ELSE 0 END) AS total FROM message_orders WHERE user_id=? AND state='paid'",
+        `SELECT SUM(amount) AS total FROM (
+           SELECT CASE WHEN blocked IS NULL THEN credited ELSE 0 END AS amount
+           FROM message_orders WHERE user_id=? AND state='paid'
+           UNION ALL SELECT credits FROM invitation_credits WHERE user_id=?
+         )`,
       )
-      .get(user)!.total as number | null;
+      .get(user, user)!.total as number | null;
   }
 
   free(user: string) {
-    return this.purchased(user) === null || this.grace(user)?.converted === 1;
+    return this.prepaid(user) === null || this.grace(user)?.converted === 1;
   }
 
   balance(user: string) {
     const grace = this.grace(user);
-    const paid = grace?.converted ? null : this.purchased(user);
+    const paid = grace?.converted ? null : this.prepaid(user);
     const now = new Date();
     const wait =
       !!grace?.converted &&

@@ -15,6 +15,8 @@ import { initialize, loadConfig } from "../dist/config.js";
 import { identityOptions, safeDestination } from "../dist/identity.js";
 import { Service } from "../dist/service.js";
 import { portalOptions } from "../dist/portal.js";
+import { Credits } from "../dist/credits.js";
+import { Diagnostics } from "../dist/diagnostics.js";
 import { fakeDriver } from "./helpers.mjs";
 
 const origin = "https://essoria.example",
@@ -452,6 +454,251 @@ test("Google preserves the invitation privately and cannot reassign it on subseq
     ),
     "/registro?google=correo&ref=kaizentrick",
   );
+});
+
+const invitation = {
+  messagePricing: true,
+  trialPartners: ["essoria-invitacion", "essoria-messenger", "essoria-grupos"],
+};
+
+test("the invitation is opt-in and only its three validated sources reach registration", async (t) => {
+  const f = await fixture(t, invitation);
+  for (const [suffix, ref] of [
+    ["", "essoria-invitacion"],
+    ["?via=messenger", "essoria-messenger"],
+    ["?via=facebook&fbclid=ignored", "essoria-grupos"],
+  ]) {
+    const r = await f.get("/invitacion" + suffix);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-robots-tag"), "noindex");
+    const body = await r.text();
+    assert.match(body, /1,000 créditos gratis/);
+    assert.match(body, /Sin caducidad/);
+    assert.match(body, /Continuar con Google/);
+    assert.ok(body.includes(`name="ref" value="${ref}"`));
+    assert.ok(body.includes(`href="/entrar?ref=${ref}"`));
+    assert.doesNotMatch(body, /50 envíos|30 días|ignored/);
+    assert.match(await (await f.get("/registro?ref=" + ref)).text(), /1,000/);
+  }
+  for (const suffix of [
+    "?via=x",
+    "?via=constructor",
+    "?via=messenger&via=facebook",
+    "?via=facebook&ref=other",
+  ]) {
+    assert.equal(
+      (await f.get("/invitacion" + suffix)).headers.get("location"),
+      "/registro",
+    );
+  }
+  assert.match(await (await f.get("/registro")).text(), /50 envíos/);
+  const off = await fixture(t, { messagePricing: true });
+  const legacy = await fixture(t, { ...invitation, messagePricing: false });
+  assert.doesNotMatch(
+    await (await legacy.get("/registro?ref=essoria-grupos")).text(),
+    /30 días|1,000/,
+  );
+  assert.equal(
+    (
+      await legacy.post("email/request", {
+        purpose: "register",
+        email,
+        ref: "essoria-grupos",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await off.get("/invitacion")).headers.get("location"),
+    "/registro",
+  );
+  assert.equal(
+    (
+      await off.post("email/request", {
+        purpose: "register",
+        email,
+        ref: "essoria-invitacion",
+      })
+    ).status,
+    400,
+  );
+  const closed = await fixture(t, { ...invitation, signupOpen: false });
+  assert.equal(
+    (await closed.get("/invitacion")).headers.get("location"),
+    "/solicitar-acceso",
+  );
+  const local = await fixture(t, { ...invitation, mailer: undefined });
+  const r = await local.post("register", {
+    ...form,
+    ref: "essoria-invitacion",
+  });
+  assert.equal(
+    (await (await local.get("/api/app/me", session(r))).json()).billing.balance
+      .remaining,
+    50,
+  );
+});
+
+test("verified email grants a single non-expiring balance, independent of purchases and aliases", async (t) => {
+  const events = [];
+  const diagnostics = new Diagnostics([
+    {
+      write() {},
+      close: async () => {},
+      operation: ({ activity }) => events.push(activity),
+    },
+  ]);
+  const f = await fixture(t, { ...invitation, diagnostics });
+  const addr = "first.last+invite@gmail.com";
+  const ref = "essoria-messenger";
+  const token = await f.request("register", addr, undefined, ref);
+  const claims = () =>
+    f.db.prepare("SELECT COUNT(*) n FROM invitation_credits").get().n;
+  assert.equal(claims(), 0);
+  const data = {
+    purpose: "register",
+    token,
+    password,
+    name: form.name,
+    acceptedTerms: true,
+  };
+  assert.equal(
+    (await f.post("email/consume", { ...data, credits: 50000 })).status,
+    400,
+  );
+  const s = session(await f.post("email/consume", data));
+  assert.equal((await f.post("email/consume", data)).status, 400);
+  const { user, billing } = await (await f.get("/api/app/me", s)).json();
+  assert.equal(billing.trialDays, 0);
+  assert.equal(billing.numberLimit, null);
+  assert.equal(billing.balance.remaining, 1000);
+  assert.equal(billing.balance.renews, null);
+  assert.equal(billing.hasCustomer, false);
+  assert.equal(f.service.portal.operatorUsers().users[0].referral, ref);
+  assert.equal(
+    f.db.prepare("SELECT COUNT(*) n FROM message_orders").get().n,
+    0,
+  );
+  for (const m of f.mail) {
+    assert.match(m.text, /1,000 créditos sin caducidad/);
+    assert.doesNotMatch(m.html, /50 envíos|30 días|essoria-messenger/);
+  }
+  const meter = f.service.portal.credits;
+  meter.reserve(user.id, "outgoing");
+  meter.settle("outgoing", true);
+  meter.settle("outgoing", true);
+  meter.reserve(user.id, "failed");
+  meter.settle("failed", false);
+  assert.equal(meter.balance(user.id).remaining, 999);
+  f.db
+    .prepare(
+      "INSERT INTO message_orders(id,user_id,messages,cents,created,state,credited) VALUES('purchase',?,500,600,?,'paid',500)",
+    )
+    .run(user.id, Date.now());
+  assert.equal(meter.balance(user.id).remaining, 1499);
+  f.db.exec("UPDATE message_orders SET credited=0 WHERE id='purchase'");
+  assert.equal(meter.balance(user.id).remaining, 999);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 400 * 86400000 });
+  assert.equal(
+    new Credits(f.service.portal.accounts.outbox).balance(user.id).remaining,
+    999,
+  );
+  t.mock.timers.reset();
+  assert.equal(
+    (await f.post("delete", { password, confirm: "ELIMINAR" }, s)).status,
+    200,
+  );
+  const claim = f.db.prepare("SELECT * FROM invitation_credits").get();
+  assert.equal(claim.user_id, null);
+  assert.equal(claim.email_key.length, 32);
+  const again = await f.joinUser("firstlast@googlemail.com", "essoria-grupos");
+  assert.equal(
+    (await (await f.get("/api/app/me", again)).json()).billing.balance
+      .remaining,
+    50,
+  );
+  assert.equal(claims(), 1);
+  assert.match(f.mail.at(-1).text, /50 envíos/);
+  f.setClaims({ email: "firstlast@gmail.com" });
+  const attempt = await f.start({ ref: "essoria-invitacion" });
+  const pending = session(await attempt.finish(), "essoria_enroll");
+  const google = await (await f.get("/api/app/google/pending", pending)).json();
+  assert.equal(google.email, "firstlast@gmail.com");
+  assert.equal(google.credits, undefined);
+  const repeated = await f.post(
+    "google/complete",
+    { name: form.name, acceptedTerms: true },
+    pending,
+  );
+  assert.equal(
+    (await (await f.get("/api/app/me", session(repeated))).json()).billing
+      .balance.remaining,
+    50,
+  );
+  assert.equal(claims(), 1);
+  diagnostics.track({ event: "account", outcome: "created", invitation: addr });
+  assert.deepEqual(
+    events.filter((e) => e.invitation),
+    [
+      {
+        event: "account",
+        outcome: "created",
+        source: "web",
+        target: "access",
+        invitation: ref,
+      },
+    ],
+  );
+});
+
+test("Google activation grants credits only at completion, never on login or in addition to the monthly quota", async (t) => {
+  const f = await fixture(t, invitation);
+  const start = await f.start({ ref: "essoria-grupos" });
+  assert.doesNotMatch(start.url.href, /essoria-grupos/);
+  const pending = session(await start.finish(), "essoria_enroll");
+  const offer = await (await f.get("/api/app/google/pending", pending)).json();
+  assert.equal(offer.credits, 1000);
+  assert.equal(offer.trialDays, 0);
+  const data = { name: form.name, acceptedTerms: true };
+  const created = await f.post("google/complete", data, pending);
+  assert.equal(created.status, 201);
+  assert.equal((await f.post("google/complete", data, pending)).status, 400);
+  const { user, billing } = await (
+    await f.get("/api/app/me", session(created))
+  ).json();
+  assert.equal(billing.balance.remaining, 1000);
+  assert.equal(
+    f.db
+      .prepare("SELECT length(google_key) AS size FROM invitation_credits")
+      .get().size,
+    32,
+  );
+  const login = session(
+    await (await f.start({ ref: "essoria-messenger" })).finish(),
+  );
+  assert.equal(
+    (await (await f.get("/api/app/me", login)).json()).billing.balance
+      .remaining,
+    1000,
+  );
+  assert.equal(
+    f.service.portal.operatorUsers().users[0].referral,
+    "essoria-grupos",
+  );
+  const meter = f.service.portal.credits;
+  f.db
+    .prepare(
+      "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<999) INSERT INTO message_sends SELECT 'used-'||i,?,'paid',1 FROM n",
+    )
+    .run(user.id);
+  meter.reserve(user.id, "last");
+  assert.throws(() => meter.reserve(user.id, "too many"), {
+    code: "message_limit",
+  });
+  assert.equal(meter.balance(user.id).graceEnds, null);
+  meter.settle("last", true);
+  assert.equal(meter.balance(user.id).remaining, 0);
+  assert.ok(meter.balance(user.id).graceEnds > Date.now() + 14 * 86400000);
 });
 
 test("inactive brands and closed signup never grant a promotion", async (t) => {
