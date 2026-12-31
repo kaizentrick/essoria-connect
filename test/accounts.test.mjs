@@ -461,6 +461,85 @@ const invitation = {
   trialPartners: ["essoria-invitacion", "essoria-messenger", "essoria-grupos"],
 };
 
+test("Linktree and KaizenTrick preserve the source and grant a single shared balance on verification", async (t) => {
+  const sources = ["linktree", "facebook", "instagram", "linkedin", "tiktok"];
+  const refs = [...sources.map((s) => "essoria-" + s), "kaizentrick"];
+  const f = await fixture(t, {
+    messagePricing: true,
+    trialPartners: [...refs, ...invitation.trialPartners, "other"],
+  });
+  for (const ref of refs) {
+    const signup = "/registro?ref=" + ref;
+    if (ref !== "kaizentrick") {
+      const via = ref.slice("essoria-".length);
+      const html = await (
+        await f.get(via === "linktree" ? "/linktree" : "/linktree?via=" + via)
+      ).text();
+      assert.match(
+        html,
+        /1,000 créditos gratis<small>Sin caducidad · Sin tarjeta/,
+      );
+      assert.ok(html.includes(`href="${signup}"`));
+      assert.ok(html.includes(`href="/agentes?via=${via}"`));
+      assert.doesNotMatch(html, /30 días|50 envíos/);
+    }
+    for (const path of ["/", "/precios", "/guias/dos-numeros-whatsapp"]) {
+      const page = await (await f.get(path + "?ref=" + ref)).text();
+      assert.match(page, /1,000(?:<\/strong>)? créditos/);
+      assert.ok(page.includes(`href="${signup}"`));
+      assert.doesNotMatch(page, /acceso-meta|compra una recarga en Mi cuenta/);
+    }
+    const form = await (await f.get(signup)).text();
+    assert.match(form, /1,000<\/span> créditos gratis/);
+    assert.ok(form.includes(`name="ref" value="${ref}"`));
+    assert.doesNotMatch(form, /30 días|50 envíos|class="topbar"/);
+    const cookie = await f.joinUser(ref + "@example.test", ref);
+    const { billing } = await (await f.get("/api/app/me", cookie)).json();
+    assert.equal(billing.balance.remaining, 1000);
+    assert.equal(billing.balance.renews, null);
+    assert.equal(billing.numberLimit, null);
+    assert.equal(billing.trialDays, 0);
+    assert.match(f.mail.at(-1).text, /1,000 créditos sin caducidad/);
+  }
+  assert.deepEqual(
+    f.service.portal
+      .operatorUsers()
+      .users.map((u) => u.referral)
+      .sort(),
+    refs.sort(),
+  );
+  for (const path of [
+    "/",
+    "/precios",
+    "/registro",
+    "/registro?ref=other",
+    "/linktree?via=other",
+    "/linktree?via=facebook&ref=kaizentrick",
+  ]) {
+    const page = await (await f.get(path)).text();
+    assert.match(page, /50 envíos/);
+    assert.doesNotMatch(
+      page,
+      /1,000(?:<\/span>)? créditos|acceso-meta|Pide acceso/,
+    );
+  }
+  const off = await fixture(t, invitation);
+  assert.doesNotMatch(
+    await (await off.get("/linktree?via=facebook")).text(),
+    /1,000|\?ref=/,
+  );
+  assert.equal(
+    (
+      await off.post("email/request", {
+        purpose: "register",
+        email,
+        ref: "kaizentrick",
+      })
+    ).status,
+    400,
+  );
+});
+
 test("the invitation is opt-in and only its three validated sources reach registration", async (t) => {
   const f = await fixture(t, invitation);
   for (const [suffix, ref] of [
@@ -537,6 +616,23 @@ test("the invitation is opt-in and only its three validated sources reach regist
       .remaining,
     50,
   );
+  const google = await local.start({ ref: "essoria-invitacion" });
+  const pending = session(await google.finish(), "essoria_enroll");
+  assert.equal(
+    (await (await local.get("/api/app/google/pending", pending)).json())
+      .credits,
+    undefined,
+  );
+  const signup = await local.post(
+    "google/complete",
+    { name: form.name, acceptedTerms: true },
+    pending,
+  );
+  assert.equal(
+    (await (await local.get("/api/app/me", session(signup))).json()).billing
+      .balance.remaining,
+    50,
+  );
 });
 
 test("verified email grants a single non-expiring balance, independent of purchases and aliases", async (t) => {
@@ -548,7 +644,11 @@ test("verified email grants a single non-expiring balance, independent of purcha
       operation: ({ activity }) => events.push(activity),
     },
   ]);
-  const f = await fixture(t, { ...invitation, diagnostics });
+  const f = await fixture(t, {
+    ...invitation,
+    diagnostics,
+    trialPartners: [...invitation.trialPartners, "kaizentrick"],
+  });
   const addr = "first.last+invite@gmail.com";
   const ref = "essoria-messenger";
   const token = await f.request("register", addr, undefined, ref);
@@ -611,7 +711,7 @@ test("verified email grants a single non-expiring balance, independent of purcha
   const claim = f.db.prepare("SELECT * FROM invitation_credits").get();
   assert.equal(claim.user_id, null);
   assert.equal(claim.email_key.length, 32);
-  const again = await f.joinUser("firstlast@googlemail.com", "essoria-grupos");
+  const again = await f.joinUser("firstlast@googlemail.com", "kaizentrick");
   assert.equal(
     (await (await f.get("/api/app/me", again)).json()).billing.balance
       .remaining,

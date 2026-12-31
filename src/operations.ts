@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { invitations } from "./plan.js";
+import { creditCodes } from "./plan.js";
 
 // The application never sends unstructured logs. Both the producer and
 // exporter validate these allowlists, including the operation names.
@@ -163,7 +163,7 @@ export const operation = z.strictObject({
   ]),
   channel: channel.optional(),
   guide: guidePath.optional(),
-  invitation: z.enum(Object.values(invitations)).optional(),
+  invitation: z.enum(creditCodes).optional(),
   discovery: z
     .enum([
       "chatgpt",

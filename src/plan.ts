@@ -26,8 +26,20 @@ export const invitations: Record<string, string> = {
   facebook: "essoria-grupos",
   messenger: "essoria-messenger",
 };
+export const socialSources = [
+  "linktree",
+  "facebook",
+  "linkedin",
+  "instagram",
+  "tiktok",
+];
+export const creditCodes = [
+  ...Object.values(invitations),
+  "kaizentrick",
+  ...socialSources.map((s) => "essoria-" + s),
+];
 export const creditInvitation = (ref?: string) =>
-  !!ref && Object.values(invitations).includes(ref);
+  !!ref && creditCodes.includes(ref);
 
 export const packs = [
   { messages: 500, cents: 600 },
@@ -47,7 +59,7 @@ export function isTrialPartner(
     typeof ref === "string" &&
     /^[a-z0-9][a-z0-9-]{0,39}$/.test(ref) &&
     !!options.trialPartners?.includes(ref) &&
-    (!creditInvitation(ref) || !!options.messagePricing)
+    (!Object.values(invitations).includes(ref) || !!options.messagePricing)
   );
 }
 

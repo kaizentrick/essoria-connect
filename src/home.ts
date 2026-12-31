@@ -6,6 +6,8 @@ import {
   maxQuantity,
   trialDays,
   monthlyFree,
+  creditInvitation,
+  welcomeAmount,
   packs,
 } from "./plan.js";
 
@@ -58,6 +60,11 @@ export const icon = (key: keyof typeof symbols) =>
   `<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[key]}</svg>`;
 export const logo = (theme = "light") =>
   `<img class="brand" alt="Essoria" width="473" height="100" src="${brand}/essoria-${theme}.svg">`;
+export const welcomeOffer = (state: Availability) =>
+  state.signupOpen &&
+  state.messagePricing &&
+  state.mail &&
+  creditInvitation(state.trialRef);
 export const signupUrl = (state: Availability) =>
   !state.signupOpen
     ? "/solicitar-acceso"
@@ -208,11 +215,12 @@ const guide = `<section class="setup" id="como-funciona" aria-labelledby="setup-
     <a class="text-link" href="/docs">Guía paso a paso ${icon("next")}</a>
   </div><ol class="steps">${steps.map(([title, text], i) => `<li data-enter><span>0${i + 1}</span><div><h3>${title}</h3><p>${text}</p></div></li>`).join("")}</ol></div></section>`;
 export function pricing(state: Availability, calculator = false) {
-  if (state.messagePricing)
+  if (state.messagePricing) {
+    const gift = welcomeOffer(state);
     return `<section class="plan message-pricing" aria-labelledby="plan-name">
-      <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Plan gratis</h2></div>
-        <p class="amount"><strong>${monthlyFree}</strong> envíos al mes</p>
-        <p>Un WhatsApp, un Instagram y un Facebook.<br><a href="/acceso-meta">Ver requisitos de Meta</a></p>
+      <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">${gift ? "Tu invitación" : "Plan gratis"}</h2></div>
+        <p class="amount"><strong>${gift ? welcomeAmount : monthlyFree}</strong> ${gift ? "créditos gratis" : "envíos al mes"}</p>
+        <p>${gift ? "Sin caducidad · Sin tarjeta" : "Una cuenta por canal, según disponibilidad."}</p>
         ${startLink(state)}
       </div>
       <div class="plan-list">
@@ -221,6 +229,7 @@ export function pricing(state: Availability, calculator = false) {
         <p>Pago único. Comparte el saldo entre tus cuentas.</p>
       </div>
     </section>`;
+  }
   return `<section class="plan" aria-labelledby="plan-name">
     <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Essoria Inicio</h2></div>
     <p class="amount"><strong>$${plan.price / 100}</strong> USD / mes</p>
@@ -285,7 +294,7 @@ export function home(state: Availability, chatPreview: string) {
         <h1 id="headline">Conecta tu IA<br>con <span>tus chats.</span></h1>
         <p>Escanea el QR de WhatsApp. Tu agente puede buscar en tus chats, preparar respuestas y enviar mensajes con tu permiso.</p>
         <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
-        ${state.signupOpen ? `<small class="trial">${state.messagePricing ? `${monthlyFree} envíos gratis cada mes` : `${trialDays(state.trialRef)} días de prueba`} · Sin tarjeta de crédito</small>` : ""}
+        ${state.signupOpen ? `<small class="trial">${welcomeOffer(state) ? `${welcomeAmount} créditos gratis` : state.messagePricing ? `${monthlyFree} envíos gratis cada mes` : `${trialDays(state.trialRef)} días de prueba`} · Sin tarjeta de crédito</small>` : ""}
       </div>
       ${art}
     </div>

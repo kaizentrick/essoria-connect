@@ -27,6 +27,8 @@ Los propietarios y los períodos vigentes conservan sus beneficios. Esta modalid
 
 Con registro, correo y precios por mensaje habilitados, añade a `ESSORIA_TRIAL_PARTNERS` solo los códigos que quieras activar. La página `/invitacion` usa `essoria-invitacion`, `?via=facebook` usa `essoria-grupos` y `?via=messenger` usa `essoria-messenger`. Sin un código activo, vuelve al registro normal. Las invitaciones no habilitan el registro cerrado.
 
+El registro de KaizenTrick (`/registro?ref=kaizentrick`) y Linktree (`/linktree`, código `essoria-linktree`) ofrecen el mismo saldo al activar sus códigos. Los perfiles usan `/linktree?via=facebook`, `linkedin`, `instagram` o `tiktok` con el código `essoria-` seguido del canal. Así se distinguen la página de Facebook (`essoria-facebook`) y los comentarios en grupos (`essoria-grupos`). Los demás códigos de marca solo identifican el enlace de registro. El alta sin invitación da 50 envíos mensuales.
+
 La cuenta nueva verificada por correo o Google recibe una sola vez 1,000 envíos compartidos, sin fecha de caducidad ni cobro. El saldo utiliza las reglas de prepago, incluida la gracia de 15 días al agotarse. Los canjes se registran aparte de las compras. Se conserva una huella protegida del correo y, si corresponde, otra de la identidad de Google para evitar un segundo canje tras borrar la cuenta. Retira las huellas sin cuenta al cerrar la promoción definitivamente. Esto no distingue a una persona con varios correos independientes.
 
 Para detener nuevos canjes, retira los códigos del entorno y mantén el precio por mensaje. Después del primer canje, conserva una versión compatible con `invitation_credits`. Una versión anterior a esa tabla ignoraría el saldo regalado pero contaría los envíos consumidos.
@@ -87,9 +89,9 @@ Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, e
 | `ESSORIA_SIGNUP_OPEN` | Abrir el registro de nuevos clientes de forma independiente |
 | `ESSORIA_TRIAL_PARTNERS` | Códigos de atribución e invitaciones habilitados, separados por comas. Vacío por defecto |
 
-Reserva el prefijo `essoria-` para invitaciones propias. Cada código requiere habilitación explícita. Por ejemplo, `/registro?ref=essoria-facebook` muestra a Essoria como responsable de la invitación y permite filtrar por `ref=essoria-facebook` en Usuarios. Si se reenvía el enlace, se conserva el código original. El dato identifica la invitación utilizada, sin verificar la red de procedencia.
+Reserva el prefijo `essoria-` para invitaciones propias. Cada código requiere habilitación explícita. Por ejemplo, `/registro?ref=essoria-facebook` permite filtrar por `ref=essoria-facebook` en Usuarios. Si se reenvía el enlace, se conserva el código original. El dato identifica la invitación utilizada, sin verificar la red de procedencia.
 
-La página `/linktree` usa `essoria-linktree` para las visitas directas. Para los perfiles usa `/linktree?via=facebook`, `?via=linkedin`, `?via=instagram` o `?via=tiktok`. Habilita los cinco códigos en `ESSORIA_TRIAL_PARTNERS`. El botón de registro conserva la invitación al pasar por el producto, la guía de agentes o contacto. No se guarda una cookie de atribución.
+La página `/linktree` usa `essoria-linktree` para las visitas directas. Para los perfiles usa `/linktree?via=facebook`, `?via=linkedin`, `?via=instagram` o `?via=tiktok`. Habilita solo las fuentes que uses. El botón de registro conserva la invitación al pasar por el producto, la guía de agentes o contacto. No se guarda una cookie de atribución.
 
 La clave de la aplicación necesita escribir clientes, sesiones de Checkout, suscripciones y portal. Requiere leer la cuenta, productos, precios, facturas y pagos de factura, cargos y Payment Intents. No necesita emitir reembolsos, editar datos bancarios ni iniciar transferencias. Limita el modo de pruebas a una instalación de loopback con datos aislados.
 

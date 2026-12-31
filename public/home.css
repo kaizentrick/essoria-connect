@@ -1853,10 +1853,10 @@ button:disabled {
 .invite-header .brand {
   width: 132px;
 }
-[data-route="/invitacion"] {
+[data-invitation] {
   overflow-x: clip;
 }
-[data-route="/invitacion"] .page {
+[data-invitation] .page {
   display: grid;
   align-items: center;
   min-height: calc(100svh - 90px);
