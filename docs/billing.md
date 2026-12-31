@@ -23,6 +23,14 @@ El servidor valida el paquete de `src/plan.ts` y abre Checkout con `mode=payment
 
 Los propietarios y los períodos vigentes conservan sus beneficios. Esta modalidad cierra la venta de suscripciones nuevas y los cambios de cantidad, con gestión y cancelación de contratos anteriores. Los códigos de registro conservan la atribución. No se ofrecen períodos de prueba nuevos.
 
+### Invitaciones de bienvenida
+
+Con registro, correo y precios por mensaje habilitados, añade a `ESSORIA_TRIAL_PARTNERS` solo los códigos que quieras activar. La página `/invitacion` usa `essoria-invitacion`, `?via=facebook` usa `essoria-grupos` y `?via=messenger` usa `essoria-messenger`. Sin un código activo, vuelve al registro normal. Las invitaciones no habilitan el registro cerrado.
+
+La cuenta nueva verificada por correo o Google recibe una sola vez 1,000 envíos compartidos, sin fecha de caducidad ni cobro. El saldo utiliza las reglas de prepago, incluida la gracia de 15 días al agotarse. Los canjes se registran aparte de las compras. Se conserva una huella protegida del correo y, si corresponde, otra de la identidad de Google para evitar un segundo canje tras borrar la cuenta. Retira las huellas sin cuenta al cerrar la promoción definitivamente. Esto no distingue a una persona con varios correos independientes.
+
+Para detener nuevos canjes, retira los códigos del entorno y mantén el precio por mensaje. Después del primer canje, conserva una versión compatible con `invitation_credits`. Una versión anterior a esa tabla ignoraría el saldo regalado pero contaría los envíos consumidos.
+
 ## Modalidad anterior por instancia
 
 Las siguientes reglas económicas son para instalaciones con `ESSORIA_MESSAGE_PRICING=false` y suscripciones anteriores. Las variables de cuenta, la validación de marca, el entorno y la ruta de notificaciones son comunes.
@@ -77,7 +85,7 @@ Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, e
 | `ESSORIA_STRIPE_WEBHOOK_SECRET` | Firma del destino correspondiente a la misma cuenta y modo |
 | `ESSORIA_COMMERCIAL_READY` | Permitir compras y cambios de cantidad únicamente con `true` |
 | `ESSORIA_SIGNUP_OPEN` | Abrir el registro de nuevos clientes de forma independiente |
-| `ESSORIA_TRIAL_PARTNERS` | Códigos de marcas con prueba de 30 días separados por comas. Vacío por defecto |
+| `ESSORIA_TRIAL_PARTNERS` | Códigos de atribución e invitaciones habilitados, separados por comas. Vacío por defecto |
 
 Reserva el prefijo `essoria-` para invitaciones propias. Cada código requiere habilitación explícita. Por ejemplo, `/registro?ref=essoria-facebook` muestra a Essoria como responsable de la invitación y permite filtrar por `ref=essoria-facebook` en Usuarios. Si se reenvía el enlace, se conserva el código original. El dato identifica la invitación utilizada, sin verificar la red de procedencia.
 

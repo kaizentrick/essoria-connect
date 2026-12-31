@@ -1843,6 +1843,82 @@ button:disabled {
   }
 }
 /* Authentication */
+.invite-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 1050px;
+  padding-block: 22px;
+}
+.invite-header .brand {
+  width: 132px;
+}
+[data-route="/invitacion"] {
+  overflow-x: clip;
+}
+[data-route="/invitacion"] .page {
+  display: grid;
+  align-items: center;
+  min-height: calc(100svh - 90px);
+  padding-block: 12px 9vh;
+}
+.auth-layout.invite {
+  width: 100%;
+  text-align: center;
+}
+.invite .art {
+  width: min(86%, 370px);
+  margin: 0 auto 22px;
+}
+.auth-layout.invite h1 {
+  font-size: clamp(34px, 3.8vw, 54px);
+}
+.invite h1 span {
+  color: var(--brand-ink);
+}
+.invite .invite-terms {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--brand-ink);
+  font-size: 15px;
+  font-weight: 520;
+}
+.invite .account-form {
+  text-align: left;
+}
+.invite .account-form h2 {
+  font-size: 26px;
+  margin-bottom: 24px;
+}
+@media (max-width: 780px) {
+  .invite-header {
+    padding-block: 14px;
+  }
+  .invite-header .brand {
+    width: 114px;
+  }
+  .auth-layout.invite {
+    gap: 24px;
+  }
+  .invite .art {
+    width: clamp(164px, 25svh, 230px);
+    margin-bottom: 16px;
+  }
+  .auth-layout.invite h1 {
+    font-size: clamp(26px, 8.3vw, 42px);
+  }
+  .invite .invite-terms {
+    margin-top: 10px;
+    font-size: 14px;
+  }
+  .invite .account-form h2 {
+    font-size: 21px;
+    margin-bottom: 18px;
+  }
+}
 .sign-in {
   min-height: min(56vh, 620px);
 }

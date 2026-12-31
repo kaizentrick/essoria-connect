@@ -4,7 +4,12 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { z } from "zod";
-import { isTrialPartner, trialDays } from "./plan.js";
+import {
+  creditInvitation,
+  isTrialPartner,
+  trialDays,
+  welcomeCredits,
+} from "./plan.js";
 import type { Request, Response } from "express";
 import type { Portal } from "./portal.js";
 import { hash } from "./store.js";
@@ -96,7 +101,7 @@ export class Accounts {
     const origin = config.publicUrl;
     const ref = z
       .string()
-      .refine((s) => isTrialPartner(s, options.trialPartners))
+      .refine((s) => isTrialPartner(s, options))
       .optional();
     this.outbox = new Outbox(
       store,
@@ -207,7 +212,12 @@ export class Accounts {
             v.email,
             purpose,
             key,
-            options.messagePricing ? 0 : trialDays(link.ref),
+            options.messagePricing
+              ? creditInvitation(link.ref) &&
+                portal.credits?.eligible(link.email, config.masterKey)
+                ? "invitation"
+                : 0
+              : trialDays(link.ref),
           );
         }
       });
@@ -258,7 +268,7 @@ export class Accounts {
           return "/entrar?cambio=1";
         }
         if (v.purpose === "register")
-          this.create(link.email, v.name, salt, digest, res, link.ref);
+          this.create(link.email, v.name, salt, digest, res, link.ref, "email");
         else this.enter(link.user!, link.email, res);
         return link.to;
       });
@@ -371,7 +381,12 @@ export class Accounts {
       const intent = owner
         ? store.get<Enrollment>("auth-enroll", String(owner.account), id)
         : undefined;
-      if (!intent || !this.google) throw invalid();
+      if (
+        !intent ||
+        !this.google ||
+        (intent.ref && !isTrialPartner(intent.ref, options))
+      )
+        throw invalid();
       return { id, intent };
     };
     route("get", "/api/app/google/pending", (req, res) => {
@@ -379,6 +394,15 @@ export class Accounts {
       res.json({
         email: intent.email,
         trialDays: options.messagePricing ? 0 : trialDays(intent.ref),
+        credits:
+          creditInvitation(intent.ref) &&
+          portal.credits?.eligible(
+            intent.email,
+            config.masterKey,
+            intent.subject,
+          )
+            ? welcomeCredits
+            : undefined,
       });
     });
     route("post", "/api/app/google/complete", (req, res) => {
@@ -394,6 +418,7 @@ export class Accounts {
           "",
           res,
           intent.ref,
+          { subject: intent.subject },
         );
         db.prepare("INSERT INTO google_identity VALUES(?,?,?)").run(
           intent.subject,
@@ -444,11 +469,12 @@ export class Accounts {
     pwd: string,
     res: Response,
     referral?: string,
+    verified?: "email" | { subject: string },
   ) {
     const { store, options } = this.portal,
       { db } = store;
     if (!options.signupOpen) throw closed();
-    if (referral && !isTrialPartner(referral, options.trialPartners))
+    if (referral && !isTrialPartner(referral, options))
       throw new Error(
         "Esta invitación ya no está activa. Vuelve a la página de registro.",
       );
@@ -484,12 +510,27 @@ export class Accounts {
       options.messagePricing ? "2026-12-31" : "2026-12-30",
       referral ?? null,
     );
+    const granted =
+      verified &&
+      creditInvitation(referral) &&
+      this.portal.credits?.redeem(
+        id,
+        email,
+        this.portal.config.masterKey,
+        verified === "email" ? undefined : verified.subject,
+      );
     this.invalidate(email);
     this.portal.newSession(id, res);
-    this.outbox.enqueue(email, "welcome", undefined, days);
+    this.outbox.enqueue(
+      email,
+      "welcome",
+      undefined,
+      granted ? "invitation" : days,
+    );
     this.portal.options.diagnostics?.track({
       event: "account",
       outcome: "created",
+      ...(granted && { invitation: referral }),
       source: "web",
       target: "access",
     });
