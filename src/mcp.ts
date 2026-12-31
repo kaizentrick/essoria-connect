@@ -177,7 +177,7 @@ export class Tools {
       searchSpec(store, () => ({ meta: this.meta, track: this.track })),
       spec(
         "account_list",
-        "List accessible WhatsApp accounts and their connection and synchronization states.",
+        "List accessible WhatsApp accounts and their connection and synchronization states. syncProgress refers to a saved batch only. available means local history exists and coverage is unknown.",
         "read",
         z.object({}).strict(),
         (_a, p) => ({
@@ -199,7 +199,7 @@ export class Tools {
       ),
       spec(
         "account_status",
-        "Read one account connection state. Open does not mean history is fully synchronized.",
+        "Read one account connection state. Open does not mean history is fully synchronized. Progress refers only to a saved batch. Local counts do not establish completeness.",
         "read",
         z.object(account).strict(),
         (a, p) => {

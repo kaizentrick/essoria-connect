@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import timers, { setTimeout as delay } from "node:timers/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { DisconnectReason } from "../dist/driver.js";
-import { fixture, connected, message } from "./helpers.mjs";
+import { DisconnectReason, proto } from "../dist/driver.js";
+import { fixture, connected, message, textResult } from "./helpers.mjs";
 test("concurrent starts share one socket, persist Signal keys, expire QR, and ignore a previous generation", async (t) => {
   const f = fixture(t),
     a = f.store.createAccount("A");
@@ -535,6 +535,134 @@ test("discovery resolves sync status without counting history, even during a dis
   assert.equal(history.status, "latest_batch_received");
   assert.equal(history.messages, 1);
 });
+test("legacy progress is not a percentage of the phone's history", async (t) => {
+  const f = fixture(t),
+    {
+      account: { id },
+      socket,
+    } = await connected(f);
+  f.sessions.ingest(id, message("saved"));
+  for (const syncProgress of [72, 100]) {
+    f.store.updateAccount(id, { syncStatus: "syncing", syncProgress });
+    await socket.emit({
+      "connection.update": { receivedPendingNotifications: true },
+    });
+    const run = async (name, args = {}) =>
+      textResult(
+        await f.tools.execute("whatsapp_" + name, args, f.access.owner()),
+      );
+    const status = await run("account_status", { account: id });
+    assert.equal(status.syncProgress, null);
+    assert.equal(status.history.lastBatch, null);
+    assert.equal(status.history.messages, 1);
+    for (const result of [
+      status,
+      (await run("account_list")).accounts[0],
+      (await run("health_get")).accounts[0],
+    ]) {
+      assert.equal(result.syncStatus, "available");
+      assert.equal(result.state, "open");
+    }
+    assert.equal(
+      f.store.db
+        .prepare("SELECT sync_progress FROM accounts WHERE id=?")
+        .get(id).sync_progress,
+      syncProgress,
+    );
+  }
+});
+
+test("delayed, manual and unrelated batches keep their messages without changing the latest checkpoint", async (t) => {
+  const f = fixture(t),
+    {
+      account: { id },
+      socket,
+    } = await connected(f),
+    { FULL, RECENT, ON_DEMAND, PUSH_NAME } = proto.HistorySync.HistorySyncType;
+  let count = 0;
+  const batch = (s, attrs) =>
+    s.emit({
+      "messaging-history.set": {
+        messages: [message("saved" + ++count)],
+        ...attrs,
+      },
+    });
+  await batch(socket, { syncType: RECENT, chunkOrder: 4, progress: 100 });
+  await batch(socket, { syncType: FULL, chunkOrder: 5, progress: 72 });
+  assert.equal(f.store.account(id).syncProgress, 72);
+  await batch(socket, { syncType: FULL, chunkOrder: 4, progress: 100 });
+  assert.equal(f.store.account(id).syncProgress, 72);
+  await batch(socket, { syncType: FULL, chunkOrder: 7, progress: 100 });
+  const checkpoint = f.store.get("history", id, "latest");
+  await f.sessions.disconnect(id);
+  await f.sessions.start(id);
+  const next = f.fake.sockets.at(-1);
+  await next.emit({ "connection.update": { connection: "open" } });
+  for (const attrs of [
+    { syncType: FULL, chunkOrder: 5, progress: 72 },
+    { syncType: FULL, progress: 72 },
+    { syncType: ON_DEMAND },
+    { syncType: RECENT, progress: 98 },
+    { syncType: PUSH_NAME, progress: 30 },
+    { peerDataRequestSessionId: "manual", progress: 35 },
+    { isLatest: true },
+  ]) {
+    await batch(next, attrs);
+    assert.deepEqual(f.store.get("history", id, "latest"), checkpoint);
+    assert.equal(f.store.account(id).syncProgress, 100);
+    assert.equal(f.sessions.historySummary(id).status, "latest_batch_received");
+  }
+  assert.equal(f.sessions.historySummary(id).messages, count);
+  assert.equal(next.reads.length, 0);
+  await f.sessions.logout(id);
+  assert.equal(f.sessions.historySummary(id).lastBatch, null);
+  assert.equal(f.store.account(id).syncProgress, null);
+  await f.sessions.start(id);
+  const relink = f.fake.sockets.at(-1);
+  await relink.emit({ "connection.update": { connection: "open" } });
+  await batch(relink, { syncType: FULL, chunkOrder: 1, progress: 15 });
+  assert.equal(f.store.account(id).syncProgress, 15);
+});
+
+test("a failed receipt or checkpoint write cannot publish batch completion", async (t) => {
+  const f = fixture(t),
+    {
+      account: { id },
+      socket,
+    } = await connected(f);
+  const send = (progress) =>
+    socket.emit({
+      "messaging-history.set": {
+        progress,
+        messages: [message("sent", undefined, true)],
+      },
+      "messages.update": [
+        { key: message("sent", undefined, true).key, update: { status: 3 } },
+      ],
+    });
+  await send(72);
+  const previous = f.store.get("history", id, "latest");
+  f.store.db.exec(`CREATE TEMP TRIGGER fail_checkpoint BEFORE INSERT ON slots
+    WHEN new.kind='history' BEGIN SELECT RAISE(ABORT,'fixture'); END;`);
+  await send(100);
+  assert.equal(f.store.account(id).syncProgress, 72);
+  assert.deepEqual(f.store.get("history", id, "latest"), previous);
+  f.store.db.exec(`DROP TRIGGER fail_checkpoint;
+    CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON receipts
+    BEGIN SELECT RAISE(ABORT,'fixture'); END;`);
+  await socket.emit({
+    "messaging-history.set": {
+      progress: 100,
+      messages: [message("another", undefined, true)],
+    },
+    "messages.update": [
+      { key: message("another", undefined, true).key, update: { status: 3 } },
+    ],
+  });
+  assert.deepEqual(f.store.get("history", id, "latest"), previous);
+  assert.equal(f.store.account(id).syncProgress, 72);
+});
+
 test("discovery queries only the authorized subset, including an empty or duplicate list", async (t) => {
   const f = fixture(t),
     a = f.store.createAccount("Zulu"),

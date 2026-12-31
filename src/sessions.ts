@@ -469,6 +469,8 @@ export class Sessions {
           state: "identity_mismatch",
           autoStart: false,
           epoch: account.epoch + 1,
+          syncStatus: "unknown",
+          syncProgress: null,
           lastError:
             "This account belongs to a different number. Create a new account for the new number.",
         });
@@ -485,8 +487,7 @@ export class Sessions {
         // A WhatsApp profile name is only a fallback for an unnamed instance.
         label: account.label ?? user?.name ?? null,
         lastError: null,
-        syncStatus:
-          account.syncStatus === "unknown" ? "syncing" : account.syncStatus,
+        ...(account.syncStatus === "unknown" && { syncStatus: "syncing" }),
       });
       this.store.put("auth", id, "creds", rt.creds);
       this.track?.({
@@ -517,7 +518,6 @@ export class Sessions {
         history.messages?.length ||
         typeof history.progress === "number")
     );
-    if (hasHistory) this.store.updateAccount(id, { syncStatus: "syncing" });
     await this.writeBatch(
       id,
       rt,
@@ -551,6 +551,7 @@ export class Sessions {
           this.store.alias(id, mapping.pn, mapping.lid);
       },
     );
+    const historyChats = new Set(history?.chats ?? []);
     await this.writeBatch(
       id,
       rt,
@@ -571,6 +572,7 @@ export class Sessions {
             typeof chat.unreadCount === "number"
               ? Math.max(0, chat.unreadCount)
               : undefined,
+            historyChats.has(chat),
           );
       },
     );
@@ -588,27 +590,6 @@ export class Sessions {
         this.ingest(id, row, events["messages.upsert"]?.type === "notify"),
     );
     if (this.active.get(id) !== rt || rt.closed) return;
-    if (hasHistory) {
-      // isLatest identifies a batch, not a guarantee that all chats arrived.
-      const progress =
-        typeof history.progress === "number"
-          ? Math.max(0, Math.min(100, history.progress))
-          : null;
-      this.store.updateAccount(id, {
-        syncStatus: progress === 100 ? "latest_batch_received" : "partial",
-        syncProgress: progress,
-      });
-      this.store.put("history", id, "latest", { at: Date.now(), progress });
-      this.track?.({
-        event: "history",
-        channel: "qr",
-        outcome: progress === 100 ? "ok" : "partial",
-        source: "phone",
-        chats: history.chats?.length ?? 0,
-        messages: imported.length,
-        duration_ms: Date.now() - batchStarted,
-      });
-    }
     const advance = (
       account: string,
       key: { id: string; remoteJid?: string; fromMe?: boolean },
@@ -666,6 +647,18 @@ export class Sessions {
       },
     );
     if (this.active.get(id) !== rt || rt.closed) return;
+    if (hasHistory) {
+      this.recordHistoryBatch(id, history);
+      this.track?.({
+        event: "history",
+        channel: "qr",
+        outcome: history.progress === 100 ? "ok" : "partial",
+        source: "phone",
+        chats: history.chats?.length ?? 0,
+        messages: imported.length,
+        duration_ms: Date.now() - batchStarted,
+      });
+    }
     if (events["group-participants.update"]?.id)
       this.invalidateGroup(rt, id, events["group-participants.update"].id);
     if (connection?.connection === "close") {
@@ -706,6 +699,8 @@ export class Sessions {
           autoStart: false,
           lastError: "WhatsApp requires a new QR pairing",
           epoch: this.store.account(id).epoch + 1,
+          syncStatus: "unknown",
+          syncProgress: null,
         });
         return;
       }
@@ -782,7 +777,7 @@ export class Sessions {
         const chat = this.store.canonical(account, stored.chatId);
         const seen = this.store.db
           .prepare(
-            "SELECT 1 FROM messages WHERE account=? AND chat=? AND id=? AND from_me=0",
+            "SELECT 1 FROM qr_messages WHERE account=? AND target=? AND id=? AND from_me=0",
           )
           .get(account, chat, stored.id);
         const prior = this.store.db
@@ -812,8 +807,59 @@ export class Sessions {
       });
     } else this.store.saveMessage(account, stored);
   }
-  private lastBatch(id: string) {
-    return this.store.get<{ at: number }>("history", id, "latest")?.at ?? null;
+  private recordHistoryBatch(id: string, history: EventBatch) {
+    const { INITIAL_BOOTSTRAP, RECENT, FULL } =
+      proto.HistorySync.HistorySyncType;
+    const phases = [INITIAL_BOOTSTRAP, RECENT, FULL];
+    const syncType = history.syncType ?? undefined;
+    // Manual requests and contact updates have their own progress.
+    if (
+      history.peerDataRequestSessionId ||
+      (syncType !== undefined && !phases.includes(syncType))
+    )
+      return;
+    const { epoch } = this.store.account(id);
+    const last = this.store.historyBatch(id, epoch);
+    const progress =
+      Number.isFinite(history.progress) &&
+      history.progress >= 0 &&
+      history.progress <= 100
+        ? history.progress
+        : null;
+    const chunkOrder =
+      Number.isSafeInteger(history.chunkOrder) && history.chunkOrder >= 0
+        ? history.chunkOrder
+        : undefined;
+    if (last) {
+      if (
+        last.syncType !== undefined &&
+        phases.indexOf(syncType) < phases.indexOf(last.syncType)
+      )
+        return;
+      if (
+        last.syncType === syncType &&
+        ((last.chunkOrder != null &&
+          chunkOrder != null &&
+          chunkOrder < last.chunkOrder) ||
+          (last.progress != null &&
+            (progress == null || progress < last.progress)))
+      )
+        return;
+    }
+    this.store.transaction(() => {
+      this.store.assertLease();
+      this.store.updateAccount(id, {
+        syncStatus: progress === 100 ? "latest_batch_received" : "partial",
+        syncProgress: progress,
+      });
+      this.store.put("history", id, "latest", {
+        at: Date.now(),
+        epoch,
+        syncType,
+        chunkOrder,
+        progress,
+      });
+    });
   }
   historyStatus(
     a: Account,
@@ -826,20 +872,25 @@ export class Sessions {
           .prepare("SELECT 1 FROM messages WHERE account=? LIMIT 1")
           .get(a.id);
     if (!hasMessages) {
-      const last = summary ? summary.lastBatch : this.lastBatch(a.id);
+      const last = summary
+        ? summary.lastBatch
+        : this.store.historyBatch(a.id, a.epoch)?.at;
       const since = last ?? this.active.get(a.id)?.opened ?? 0;
       if (Date.now() - since <= 120000) return "syncing";
     }
     return a.syncProgress === 100 ? "latest_batch_received" : "partial";
   }
   historySummary(id: string) {
+    const account = this.store.account(id);
+    const batch = this.store.historyBatch(id, account.epoch);
     const summary = {
       ...this.store.historyCounts(id),
-      lastBatch: this.lastBatch(id),
+      lastBatch: batch?.at ?? null,
+      batchProgress: batch?.progress ?? null,
     };
     return {
       ...summary,
-      status: this.historyStatus(this.store.account(id), summary),
+      status: this.historyStatus(account, summary),
     };
   }
   async requestHistory(id: string, jid: string, count: number) {
@@ -949,7 +1000,12 @@ export class Sessions {
     }
     await this.disconnect(a.id);
     this.store.clear("auth", a.id);
-    this.store.updateAccount(a.id, { state: "logged_out", epoch: a.epoch + 1 });
+    this.store.updateAccount(a.id, {
+      state: "logged_out",
+      epoch: a.epoch + 1,
+      syncStatus: "unknown",
+      syncProgress: null,
+    });
     return this.store.account(a.id);
   }
   private checkRemoval(id: string): void {

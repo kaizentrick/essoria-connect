@@ -114,8 +114,8 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
     a.query || multi ? JSON.stringify(ids) : ids[0]!,
   ];
   const fields =
-    "m.rowid AS rid,m.account,m.chat,m.id,m.ts,m.from_me,m.text,m.type";
-  let sql = `SELECT ${multi ? "m.rowid" : fields} FROM messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
+    "m.rowid AS rid,m.account,m.target AS chat,m.id,m.ts,m.from_me,m.text,m.type";
+  let sql = `SELECT ${multi ? "m.rowid" : fields} FROM qr_messages m WHERE m.account ${account} AND m.type NOT IN ('protocolMessage','senderKeyDistributionMessage','messageContextInfo')`;
   // Let SQLite seek to the tighter cursor bound before the original cutoff.
   const timeFilter = pos ? "(m.ts,m.rowid)<(?,?) AND m.ts<?" : "m.ts<?";
   const times = pos ? [pos.at / 1000, pos.row] : [];
@@ -123,8 +123,10 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   sql += " AND " + timeFilter;
   args.push(...times);
   if (a.chat) {
-    sql += " AND m.chat=?";
-    args.push(store.canonical(ids[0]!, a.chat));
+    const chat = store.canonical(ids[0]!, a.chat);
+    sql +=
+      " AND m.chat IN (?,(SELECT alias FROM phone_links WHERE account=? AND canonical=?))";
+    args.push(chat, ids[0]!, chat);
   }
   if (a.fromMe !== undefined) {
     sql += " AND m.from_me=?";
@@ -197,7 +199,7 @@ function qrMessages(store: Store, ids: string[], a: Input, pos?: Position) {
   args.push(a.limit + 1);
   if (multi) {
     // Merge one page of rowids per authorized account before loading message text.
-    sql = `SELECT ${fields} FROM messages m WHERE m.rowid IN (
+    sql = `SELECT ${fields} FROM qr_messages m WHERE m.rowid IN (
       SELECT m.rowid FROM json_each(?) src CROSS JOIN messages m
       WHERE m.rowid IN (${sql})${page}
     )${order}`;

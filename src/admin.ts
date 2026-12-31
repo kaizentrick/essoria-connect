@@ -280,7 +280,7 @@ import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
         a.label ? a.name : "",
         a.selfJid && !["logged_out","identity_mismatch","qr"].includes(a.state)
           ? "+"+a.selfJid.split("@")[0].split(":")[0] : "Sin teléfono vinculado",
-        ({latest_batch_received:"Último lote de historial recibido",syncing:"Sincronizando mensajes",partial:"Sincronización parcial"})[a.syncStatus] || "Historial sin sincronizar"
+        ({latest_batch_received:"Último lote de historial recibido",syncing:"Sincronizando mensajes",partial:"Historial parcial",available:"Historial disponible · Total sin confirmar"})[a.syncStatus] || "Historial sin sincronizar"
       ].filter(Boolean).join(" · ");
       row.append(heading, state);
       if (allowed.has("whatsapp_pairing_start")) {

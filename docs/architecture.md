@@ -62,9 +62,18 @@ cannot create operator sessions.
 The dashboard checks response generation and expiry before displaying a QR.
 
 History synchronization is incremental and bounded by the linked-device
-protocol. `latest_batch_received` means a latest history batch was observed, not
-that all phone history is available. Message reads query the local store. Group
-membership and recipient checks query the connected account.
+protocol. `available` means local messages exist but the legacy percentage has
+no verified batch. `syncProgress` refers to a saved batch, and
+`latest_batch_received` only confirms that batch reached 100%. Older chunks
+and manual requests still contribute messages without resetting the checkpoint.
+The checkpoint is scoped to a pairing and committed after messages and receipts.
+
+QR history reads group a phone address and a LID only within the account. For
+historical sent echoes without an alias, the temporary view requires reciprocal
+device mappings and a shared outgoing provider ID with matching text. The view
+retains the highest receipt and unread count and leaves the original encrypted
+rows in place. It is rebuilt on open. Group membership and recipient checks
+query the connected account.
 
 Primary transport references: [QR pairing](https://baileys.wiki/authentication/qr-code),
 [session persistence](https://baileys.wiki/authentication/session-management),
