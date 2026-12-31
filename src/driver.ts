@@ -14,6 +14,8 @@ import { setTimeout as delay } from "node:timers/promises";
 export type EventBatch = Record<string, any>;
 export interface SocketPort {
   user(): { id: string; name?: string } | undefined;
+  // Emit buffered events synchronously before the session stops accepting input.
+  flush?(): void;
   close(): Promise<void>;
   logout(): Promise<void>;
   typing?(jid: string, source?: "agent" | "web"): Promise<() => Promise<void>>;
@@ -65,6 +67,7 @@ export const baileysDriver: DriverFactory = async (options) => {
   });
   return {
     user: () => sock.user,
+    flush: () => sock.ev.flush(),
     async close() {
       await sock.destroy();
       const deadline = Date.now() + 5000;

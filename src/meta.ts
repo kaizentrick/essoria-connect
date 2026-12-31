@@ -80,6 +80,8 @@ export class Meta {
   private readonly graph?: MetaGraph;
   private timer?: NodeJS.Timeout;
   private busy = new Set<string>();
+  private replies = new Set<Promise<unknown>>();
+  private stopped = false;
   constructor(
     private portal: Portal,
     private config: MetaConfig | undefined,
@@ -175,10 +177,22 @@ export class Meta {
     this.timer = setInterval(() => this.inbox.purge(), 30 * 60000);
     this.timer.unref();
   }
-  stop() {
+  async stop() {
+    this.stopped = true;
     clearInterval(this.timer);
     this.history.close();
     this.sync.stop();
+    await Promise.allSettled(this.replies);
+  }
+  private async send(...args: Parameters<MetaInbox["send"]>) {
+    if (this.stopped) throw new Error("El servicio se está cerrando.");
+    const pending = this.inbox.send(...args);
+    this.replies.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.replies.delete(pending);
+    }
   }
   allowed(u: { email: string }) {
     return (
@@ -572,7 +586,7 @@ export class Meta {
         if (!canReply) throw missing();
         const { route } = find(channel);
         this.portal.count("meta:send:" + customer, 30, 60000);
-        return this.inbox.send(
+        return this.send(
           this.graph!,
           customer,
           route,
@@ -1314,15 +1328,9 @@ export class Meta {
         .strict()
         .parse(req.body);
       res.json(
-        await this.inbox.send(
-          graph,
-          us,
-          v.route,
-          v.thread,
-          v.requestId,
-          v.text,
-          { history: true },
-        ),
+        await this.send(graph, us, v.route, v.thread, v.requestId, v.text, {
+          history: true,
+        }),
       );
     });
   }

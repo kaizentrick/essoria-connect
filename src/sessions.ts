@@ -42,6 +42,7 @@ type Runtime = {
   socket?: SocketPort;
   creds: any;
   closed: boolean;
+  sealed?: boolean;
   generation: number;
   qrTimer?: NodeJS.Timeout;
   qr?: Readonly<{
@@ -150,6 +151,8 @@ export class Sessions {
   private importQueue = Promise.resolve();
   private removing = new Set<string>();
   private stopped = false;
+  private closing?: Promise<void>;
+  private drainFailed = false;
   constructor(
     readonly store: Store,
     private driver: DriverFactory = baileysDriver,
@@ -240,6 +243,8 @@ export class Sessions {
     return this.startAccount(nameOrId);
   }
   private startAccount(nameOrId: string, sweep?: SeatSweep): Promise<Account> {
+    if (this.stopped)
+      return Promise.reject(new Error("Service is shutting down"));
     const account = this.store.account(nameOrId),
       pending = this.starting.get(account.id);
     this.checkRemoval(account.id);
@@ -253,7 +258,6 @@ export class Sessions {
     return work;
   }
   private async connect(account: Account, sweep?: SeatSweep): Promise<Account> {
-    if (this.stopped) throw new Error("Service is shutting down");
     this.store.assertLease();
     const old = this.active.get(account.id);
     if (old && !old.closed) return this.store.account(account.id);
@@ -283,9 +287,9 @@ export class Sessions {
     });
     if (sweep && updated) sweep.starts++;
     const guard = () => {
-      this.store.assertLease();
-      if (this.active.get(account.id) !== rt || rt.closed)
+      if (this.active.get(account.id) !== rt || rt.closed || rt.sealed)
         throw new Error("Stale WhatsApp session");
+      this.store.assertLease();
     };
     const auth: AuthenticationState = {
       creds: rt.creds,
@@ -328,21 +332,29 @@ export class Sessions {
             })[0]?.raw as any
           )?.message,
         onEvents: (events) => {
+          if (rt.sealed || rt.closed || this.active.get(account.id) !== rt)
+            return Promise.resolve();
           rt.queue = rt.queue
             .catch(() => {})
             .then(() => this.events(account.id, rt, events));
-          return rt.queue.catch((error) =>
-            this.providerError(account.id, rt, error),
-          );
+          return rt.queue.catch((error) => {
+            // A later successful batch must not mask a failed commit at shutdown.
+            if (this.stopped) this.drainFailed = true;
+            this.providerError(account.id, rt, error);
+          });
         },
-        onError: (error) => this.providerError(account.id, rt, error),
+        onError: (error) => {
+          if (!rt.sealed) this.providerError(account.id, rt, error);
+        },
       });
-      if (this.active.get(account.id) !== rt || this.stopped) {
+      if (this.active.get(account.id) !== rt) {
         await rt.socket.close();
         throw new Error("Pairing was cancelled");
       }
+      if (this.stopped) throw new Error("Service is shutting down");
       return this.store.account(account.id);
     } catch (error) {
+      if (this.stopped) throw error;
       this.providerError(account.id, rt, error);
       if (this.active.get(account.id) === rt) {
         rt.closed = true;
@@ -354,6 +366,7 @@ export class Sessions {
     }
   }
   private retry(id: string, rt: Runtime, immediate = false): void {
+    if (this.stopped) return;
     if (rt.retry) clearTimeout(rt.retry);
     if (rt.opened && Date.now() - rt.opened >= 60000) rt.attempts = 0;
     const attempt = rt.attempts++;
@@ -390,8 +403,7 @@ export class Sessions {
     rows: any[],
     apply: (row: any) => void,
   ): Promise<void> {
-    const valid = () =>
-      !this.stopped && this.active.get(id) === rt && !rt.closed;
+    const valid = () => this.active.get(id) === rt && !rt.closed;
     if (!rows.length || !valid()) return;
     if (rows.length === 1) {
       this.store.assertLease();
@@ -421,14 +433,14 @@ export class Sessions {
     rt: Runtime,
     events: EventBatch,
   ): Promise<void> {
-    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
+    if (this.active.get(id) !== rt || rt.closed) return;
     this.store.assertLease();
     if (events["creds.update"]) {
       Object.assign(rt.creds, events["creds.update"]);
       this.store.put("auth", id, "creds", rt.creds);
     }
     const connection = events["connection.update"];
-    if (connection?.qr) {
+    if (connection?.qr && !this.stopped) {
       clearQr(rt);
       const at = Date.now(),
         ttl = 43000;
@@ -575,7 +587,7 @@ export class Sessions {
       (row) =>
         this.ingest(id, row, events["messages.upsert"]?.type === "notify"),
     );
-    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
+    if (this.active.get(id) !== rt || rt.closed) return;
     if (hasHistory) {
       // isLatest identifies a batch, not a guarantee that all chats arrived.
       const progress =
@@ -653,7 +665,7 @@ export class Sessions {
         }
       },
     );
-    if (this.active.get(id) !== rt || rt.closed || this.stopped) return;
+    if (this.active.get(id) !== rt || rt.closed) return;
     if (events["group-participants.update"]?.id)
       this.invalidateGroup(rt, id, events["group-participants.update"].id);
     if (connection?.connection === "close") {
@@ -900,7 +912,7 @@ export class Sessions {
   private socket(id: string): SocketPort {
     const a = this.store.account(id),
       rt = this.active.get(a.id);
-    if (a.state !== "open" || !rt?.socket || rt.closed)
+    if (a.state !== "open" || !rt?.socket || rt.closed || rt.sealed)
       throw qrOffline(id, a.state);
     this.store.assertLease();
     return rt.socket;
@@ -1053,6 +1065,7 @@ export class Sessions {
       );
     }
     // Preserve the request ID when failure is known to precede submission.
+    if (this.stopped) throw qrOffline(a.id, "reconnecting");
     this.socket(a.id);
     const providerId = generateMessageIDV2(a.selfJid ?? undefined);
     this.store.assertLease();
@@ -1379,19 +1392,40 @@ export class Sessions {
       mediaType,
     };
   }
-  async shutdown(): Promise<void> {
+  shutdown(): Promise<void> {
+    return (this.closing ??= this.drain());
+  }
+  private async drain(): Promise<void> {
     this.stopped = true;
-    // Detach every generation before the first close can emit events.
-    const closing: Runtime[] = [];
-    for (const [id, rt] of this.active) {
+    const closing = [...this.active].map(async ([id, rt]) => {
       if (rt.retry) clearTimeout(rt.retry);
       clearQr(rt);
-      this.active.delete(id);
-      closing.push(rt);
-    }
-    await Promise.allSettled(closing.map(async (rt) => rt.socket?.close()));
-    await Promise.allSettled(closing.map((rt) => rt.queue));
-    await Promise.allSettled(this.starting.values());
-    await Promise.allSettled(this.sending.values());
+      // Finish admitted sends while this phone can still receive receipts.
+      const starting = this.starting.get(id),
+        sending = this.sendQueues.get(id);
+      if (starting || sending) await Promise.allSettled([starting, sending]);
+      if (this.active.get(id) !== rt) return;
+      // Seal input after the final flush. Accepted batches keep this generation
+      // through their last SQLite commit, including across event-loop yields.
+      try {
+        rt.socket?.flush?.();
+      } finally {
+        rt.sealed = true;
+        try {
+          await rt.socket?.close();
+        } catch (error) {
+          this.failure?.("connections", "Provider", error);
+        }
+        await rt.queue.catch(() => {});
+        if (this.active.get(id) === rt) this.active.delete(id);
+      }
+    });
+    const results = await Promise.allSettled(closing);
+    await Promise.allSettled([
+      ...this.starting.values(),
+      ...this.sending.values(),
+    ]);
+    if (this.drainFailed || results.some((r) => r.status === "rejected"))
+      throw new Error("Failed to drain WhatsApp events during shutdown");
   }
 }

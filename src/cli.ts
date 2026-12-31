@@ -99,18 +99,18 @@ async function main() {
   if (command === "serve") {
     const { Service } = await import("./service.js");
     const service = new Service(config);
-    await service.start();
-    console.error(
-      `Essoria listening on ${config.host}:${config.port}; data ${config.dataDir}`,
-    );
     const stop = () => {
       void service
         .close()
         .then(() => process.exit(0))
         .catch(() => process.exit(1));
     };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    await service.start();
+    console.error(
+      `Essoria listening on ${config.host}:${config.port}; data ${config.dataDir}`,
+    );
     return;
   }
   const store = new Store(
