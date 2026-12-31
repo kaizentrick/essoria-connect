@@ -192,10 +192,35 @@ La copia diaria es opcional. Requiere un servidor Linux con systemd, Python 3.12
 
 1. Prepara un depósito R2 Standard privado y exclusivo, sin dominio público ni URL de desarrollo. Configura vencimiento a los 27 días para todos los objetos. Limita la credencial a lectura y escritura de objetos en ese depósito. Cifra el JSON de conexión (campos `account`, `bucket`, `access`, `secret`) por entrada estándar con `systemd-creds encrypt --with-key=host --name=essoria-r2 - /etc/essoria-recovery/r2.cred`. No lo escribas en texto plano. La protección ligada al host no sustituye cifrar el volumen.
 2. Genera la identidad age en el equipo de recuperación y conserva la parte privada en la bóveda del propietario. Guarda en `/etc/essoria-recovery/settings.json` solo `recipient` (clave pública age) y `alert` (correo del operador). El directorio debe pertenecer a root con modo 0700 y los dos archivos con 0600. El aviso utiliza la cuenta de correo configurada de Essoria.
-3. Instala `deploy/backup.py` y `deploy/daily_backup.py` en `/usr/local/lib/essoria-recovery/` y crea `/var/lib/essoria-connect/maintenance/` como root, modo 0755. Instala `deploy/r2.conf` en `/etc/systemd/system/essoria-connect-backup-retention.service.d/r2.conf`. Ejecuta `systemctl daemon-reload`, verifica el servicio y comprueba el próximo disparo del temporizador existente. Al retirar este complemento y recargar systemd se conserva la limpieza manual.
-4. Inicia el servicio de retención y comprueba su resultado. Genera las instantáneas de SQLite en línea, prueba su integridad y relaciones, cifra y comprueba la lectura con una identidad efímera. Sube un solo objeto `daily/AAAA-MM-DD.tar.gz.age` por fecha UTC. Cada reintento verifica la misma copia sin sobrescribirla. La confirmación requiere volver a descargar el objeto, comparar el tamaño y SHA-256 y verificar su caducidad.
+3. Instala juntos `deploy/backup.py`, `deploy/differential.py`, `deploy/restore.py` y `deploy/daily_backup.py` de la misma revisión en `/usr/local/lib/essoria-recovery/` y crea `/var/lib/essoria-connect/maintenance/` como root, modo 0755. Instala `deploy/r2.conf` en `/etc/systemd/system/essoria-connect-backup-retention.service.d/r2.conf`. Ejecuta `systemctl daemon-reload`, verifica el servicio y comprueba el próximo disparo del temporizador existente. Al retirar este complemento y recargar systemd se conserva la limpieza manual.
+4. Ejecuta primero `python3 -EsB /usr/local/lib/essoria-recovery/daily_backup.py` como root y verifica la recuperación antes de confiar en el temporizador. Este comando evita ejecutar la limpieza de la unidad durante la prueba. Cada fecha UTC tiene un punto y los reintentos verifican el archivo ya cifrado. Si había una copia diaria del formato anterior en curso, se puede terminar con ese formato.
 5. Revisa **Dashboard → Usuarios**. Un fallo del servicio intenta avisar al operador por correo. Una copia con más de 26 horas se muestra vencida al consultar el panel. Si el servidor está apagado no puede enviar correo. Consulta el journal local y verifica permisos, red y capacidad antes de volver a iniciar el servicio.
 
 Se bloquea la carga si el depósito superaría 8 GB, si hay cargas parciales o si el inventario es incompleto. No se eliminan objetos remotos para hacer espacio. La [cuota de R2](https://developers.cloudflare.com/r2/pricing/) se comparte entre los depósitos de la cuenta. Supervisa el consumo conjunto y la expiración efectiva antes de añadir otros usos.
 
-**Prueba de recuperación.** Compara el cifrado descargado con el comprobante local si está disponible. Descifra con `age -d` usando la identidad de la bóveda por un descriptor privado. Verifica en aislamiento el archivo, la versión, ambas bases con `integrity_check` y `foreign_key_check`, los proveedores, las sesiones y los permisos. No arranques un segundo escritor ni sobrescribas datos activos. Para otro host crea una credencial de R2 nueva antes de habilitar el servicio. El archivo de recuperación excluye esa credencial y su clave de host.
+### Qué conservar
+
+- Cada punto `v2/AAAA-MM-DD.tar.gz.age` contiene el código exacto, configuración, claves de la aplicación, proveedores, unidades, mantenimiento y OAuth. Para WhatsApp alterna una instantánea completa con los bloques de 4096 bytes que cambiaron desde la completa del día anterior. Puede haber puntos adicionales con hora UTC para simulacros.
+- `v2/software-<huella>.tar.gz.age` conserva Node, dependencias y el túnel, cuando está instalado. Se reutiliza mientras coincidan contenido, rutas, permisos, propietarios y destinatario. Una actualización del código puede reutilizar el software.
+- El manifiesto cifrado identifica el software y, para un diferencial, una sola completa. El índice privado local `.pages` permite calcular el siguiente diferencial. Si falta la base local, cambió el paquete de software o el destinatario, falló la validación del índice o falta espacio en memoria para el diferencial, se intenta una completa.
+- Se comprueban las bases en línea, la lectura del cifrado y la descarga de cada objeto con su tamaño, SHA-256 y vencimiento. Cuando hace falta extender la vida de una dependencia, R2 copia los mismos bytes sobre la misma clave con la condición del ETag verificado. Se vuelve a descargar y se exige que dure al menos hasta el vencimiento del punto. La fecha de modificación de una base puede cambiar. Elige el día por su nombre.
+
+### Recuperación aislada desde R2
+
+1. Usa un equipo de recuperación aislado con Linux, Python 3.12 actualizado, age y los scripts de esta revisión. Descarga el punto de R2 a un directorio privado. Compara el cifrado con el comprobante de origen cuando esté disponible. Para archivos antiguos bajo `daily/`, descifra el único objeto con age y revisa el tar completo por separado.
+2. En v2, consulta los nombres de las dependencias desde el manifiesto. Usa un descriptor privado nuevo para la identidad age de la bóveda en cada comando. El ejemplo usa el descriptor 3 y la variable `PUNTO` con la ruta local al archivo descargado.
+
+   ```sh
+   set -o pipefail
+   age -d -i /dev/fd/3 "$PUNTO" | tar -xzOf - essoria-recovery.json |
+     python3 -c 'import sys,json; m=json.load(sys.stdin); print(*(x["name"]+".tar.gz.age" for x in (m["software"],m["base"]) if x), sep="\n")'
+   ```
+
+3. Descarga de `v2/` esos archivos al mismo directorio, conservando sus nombres. Basta con los dos o tres objetos cifrados y la identidad de recuperación. El destino debe ser una ruta nueva en almacenamiento privado con espacio para toda la instalación. Para conservar los identificadores numéricos de usuario y grupo, ejecuta como root en el equipo aislado.
+
+   ```sh
+   python3 -EsB deploy/restore.py "$PUNTO" "$DESTINO" <&3
+   ```
+
+4. El restaurador reconstruye el árbol y el enlace `current` dentro del destino. Comprueba ambas huellas de base, `integrity_check`, `foreign_key_check` y los archivos requeridos antes de entregar la carpeta. Revisa las cuentas vinculadas, permisos, mensajes, no leídos, estados y operaciones pendientes. No arranques otro escritor ni sobrescribas datos activos.
+5. Cada copia cubre los datos confirmados hasta la lectura de cada base. Antes de un corte real, detén el escritor original, conserva los eventos posteriores y concilia las operaciones de resultado incierto. Una sesión antigua puede requerir otro QR. La credencial de R2 ligada al servidor y su clave de host quedan excluidas. En otro host, emite una credencial propia antes de habilitar el servicio. Si perdiste los comprobantes locales del software, usa un nuevo destinatario age para las copias futuras y conserva la identidad anterior hasta retirar sus puntos.
