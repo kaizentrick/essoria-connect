@@ -1,5 +1,5 @@
 import { themeButton } from "./theme.js";
-import { amountLabel, money, plan, maxQuantity } from "./plan.js";
+import { amountLabel, money, plan, maxQuantity, trialDays } from "./plan.js";
 
 // The public website uses only the availability flags supplied by the server.
 export type Availability = {
@@ -263,7 +263,7 @@ export function home(state: Availability, chatPreview: string) {
         <h1 id="headline">Conecta tu IA<br>con <span>tus chats.</span></h1>
         <p>Escanea el QR de WhatsApp. Tu agente puede buscar en tus chats, preparar respuestas y enviar mensajes con tu permiso.</p>
         <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
-        ${state.signupOpen ? '<small class="trial">7 días de prueba · Sin tarjeta de crédito</small>' : ""}
+        ${state.signupOpen ? `<small class="trial">${trialDays(state.trialRef)} días de prueba · Sin tarjeta de crédito</small>` : ""}
       </div>
       ${art}
     </div>

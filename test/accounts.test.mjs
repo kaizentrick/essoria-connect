@@ -296,6 +296,82 @@ test("social invitations name Essoria and preserve each enabled source for the o
   assert.doesNotMatch(unknown, /name="ref"/);
 });
 
+test("invitations follow public links through the guides without changing a separate visit", async (t) => {
+  const f = await fixture(t, {
+    trialPartners: ["essoria-instagram", "essoria-facebook", "kaizentrick"],
+  });
+  const follow = async (html, destination) => {
+    const href = [...html.matchAll(/<a [^>]*?href="([^"]+)"/g)]
+      .map((m) => m[1])
+      .find((path) => path.split("?")[0] === destination);
+    assert.ok(href, "missing link to " + destination);
+    const response = await f.get(href);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("set-cookie"), null);
+    return response.text();
+  };
+  const check = async (entry, ref) => {
+    let html = await (await f.get(entry)).text();
+    if (entry.startsWith("/linktree")) html = await follow(html, "/agentes");
+    for (const path of [
+      "/guias",
+      "/guias/whatsapp-chatgpt",
+      "/docs",
+      "/",
+      "/precios",
+      "/guias/dos-numeros-whatsapp",
+    ]) {
+      html = await follow(html, path);
+      assert.ok(
+        html.includes('href="/registro?ref=' + ref + '"'),
+        path + " lost " + ref,
+      );
+      assert.doesNotMatch(
+        html,
+        /href="\/registro"|7 días (de prueba|sin tarjeta)/,
+      );
+      assert.ok(html.includes('rel="canonical" href="' + origin + path + '"'));
+      if (
+        path === "/" ||
+        path === "/precios" ||
+        path.endsWith("dos-numeros-whatsapp")
+      )
+        assert.match(html, /30 días (de prueba|sin tarjeta)/);
+    }
+    const offer = await follow(html, "/registro");
+    assert.ok(offer.includes('name="ref" value="' + ref + '"'));
+    assert.match(offer, /30 días sin tarjeta/);
+    const login = await follow(offer, "/entrar");
+    assert.ok(login.includes('data-ref="' + ref + '"'));
+    assert.doesNotMatch(login, /name="ref"|30 días sin tarjeta/);
+    const back = await follow(login, "/registro");
+    assert.ok(back.includes('name="ref" value="' + ref + '"'));
+  };
+  await Promise.all([
+    check("/linktree?via=instagram&utm_source=example", "essoria-instagram"),
+    check("/linktree?via=facebook", "essoria-facebook"),
+    check("/registro?ref=kaizentrick", "kaizentrick"),
+  ]);
+  for (const query of [
+    "",
+    "?via=linkedin",
+    "?via=instagram&via=facebook",
+    "?ref=unknown",
+    "?ref=kaizentrick&via=instagram",
+  ]) {
+    const page = await (await f.get("/precios" + query)).text();
+    assert.match(page, /7 días sin tarjeta/);
+    assert.doesNotMatch(page, /[?](?:ref|via)=/);
+    for (const url of ["/registro", "/entrar", "/linktree"]) {
+      const other = await (await f.get(url + query)).text();
+      assert.doesNotMatch(
+        other,
+        /30 días|name="ref"|data-ref=|[?](?:ref|via)=/,
+      );
+    }
+  }
+});
+
 test("profile links cannot grant a disabled offer, inject a source or reopen signup", async (t) => {
   const trialPartners = [
     "kaizentrick",
@@ -309,6 +385,7 @@ test("profile links cannot grant a disabled offer, inject a source or reopen sig
     "via=kaizentrick",
     "via=other",
     "via=facebook&via=linktree",
+    "via=facebook&ref=kaizentrick",
     "via=%22%3E%3Cscript%3E",
   ]) {
     const html = await (await f.get("/linktree?" + query)).text();

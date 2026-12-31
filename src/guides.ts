@@ -1,5 +1,5 @@
 import { icon, startLink, type Availability } from "./home.js";
-import { amountLabel, money, plan } from "./plan.js";
+import { amountLabel, money, plan, trialDays } from "./plan.js";
 import { guidePath, type Track } from "./operations.js";
 import type { Request } from "express";
 
@@ -161,7 +161,7 @@ export function guidePages(state: Availability) {
       <h2>Calcula el costo mensual</h2>
       <p>Una instancia permite vincular un número. Los importes se expresan en dólares estadounidenses y se suman en una sola suscripción por empresa.</p>
       <table><caption>Plan ${plan.name} por mes</caption><thead><tr><th scope="col">Números por QR</th><th scope="col">Total mensual</th></tr></thead><tbody>${[1, 2, 3, 5].map((n) => `<tr><th scope="row">${n}</th><td>${amountLabel(n)}</td></tr>`).join("")}</tbody></table>
-      <p>${state.signupOpen ? `La prueba de ${plan.trialDays} días sin tarjeta incluye un número por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Para tener dos líneas a la vez necesitas un plan de pago y cupo disponible.` : "El registro está limitado a cuentas con acceso."}</p>
+      <p>${state.signupOpen ? `La prueba de ${trialDays(state.trialRef)} días sin tarjeta incluye un número por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Para tener dos líneas a la vez necesitas un plan de pago y cupo disponible.` : "El registro está limitado a cuentas con acceso."}</p>
       <h2>Separa ventas de soporte</h2>
       <p>En Instancias, asigna un nombre distinto a cada línea. Al autorizar tu agente elige ambas para buscar en las dos, o elige solo Ventas para limitar su acceso. El permiso de envío por QR se aplica al conjunto de líneas elegidas en esa autorización. Para que un agente lea ambas y otro solo responda en Ventas, crea dos autorizaciones con esos permisos.</p>
       <p>Si cambias de teléfono puedes reutilizar la instancia. Si dejas de necesitar la segunda línea, reduce también la cantidad contratada en Mi cuenta. Quitar el teléfono por sí solo mantiene el precio.</p>

@@ -51,12 +51,20 @@ const profileLinks = [
   ["/contacto", "Hablar con el equipo", "chat"],
 ] as const;
 
-function profileVisit(state: Availability, via: unknown): Availability {
-  const ref =
-    typeof via === "string" &&
-    ["linktree", "facebook", "linkedin", "instagram", "tiktok"].includes(via)
-      ? "essoria-" + via
-      : undefined;
+function publicVisit(
+  state: Availability,
+  ref: unknown,
+  via?: unknown,
+): Availability {
+  if (via !== undefined) {
+    if (
+      ref !== undefined ||
+      typeof via !== "string" ||
+      !["linktree", "facebook", "linkedin", "instagram", "tiktok"].includes(via)
+    )
+      return state;
+    ref = "essoria-" + via;
+  }
   return state.signupOpen && isTrialPartner(ref, state.trialPartners)
     ? { ...state, trialRef: ref }
     : state;
@@ -237,7 +245,7 @@ function publicPages(state: Availability) {
     "/precios": {
       title: "Precios de WhatsApp por QR",
       description: `${state.paidPlan ? "Essoria" : "Precio propuesto de Essoria"} para WhatsApp por QR. Un número cuesta ${amountLabel()} al mes y dos suman ${amountLabel(2)}. El servicio de IA se paga aparte.`,
-      body: `<div class="document-opening"><h1>Precios</h1>${state.signupOpen ? `<p class="lead">${plan.trialDays} días sin tarjeta</p>` : ""}</div>
+      body: `<div class="document-opening"><h1>Precios</h1>${state.signupOpen ? `<p class="lead">${trialDays(state.trialRef)} días sin tarjeta</p>` : ""}</div>
       ${pricing(state, true)}
       <article class="reading-copy"><p><a href="/guias/dos-numeros-whatsapp">Dos números por ${amountLabel(2)} al mes</a> · <a href="/terminos">Pago y cancelación</a> · <a href="/contacto">Contacto</a></p></article>`,
     },
@@ -403,7 +411,7 @@ function shell(
     ${showChats ? '<link rel="stylesheet" href="/assets/product.css?v=3.0"><script type="module" src="/assets/product.js?v=2.0"></script>' : ""}
     ${profile ? '<link rel="stylesheet" href="/assets/linktree.css?v=1">' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.1">' : ""}
-    ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.6" type="module"></script>' : ""}
+    ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.7" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${profile ? "" : app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${showChats || app || profile ? "" : ' class="page wrap"'}>${body}</main>
@@ -458,6 +466,18 @@ export function siteRouter(
   state: Availability = { signupOpen: false, paidPlan: false },
 ) {
   const pages = publicPages(state);
+  // Carry the validated invitation only on links to public pages, without cookies.
+  function publicLinks(html: string, visit: Availability) {
+    if (!visit.trialRef) return html;
+    const suffix = "?ref=" + encodeURIComponent(visit.trialRef);
+    return html.replace(
+      /<a\b[^>]*?\shref="(\/[a-z0-9/-]*)(?=["#])/g,
+      (link, path: string) =>
+        Object.hasOwn(pages, path) || path === "/entrar" || path === "/registro"
+          ? link + suffix
+          : link,
+    );
+  }
   const router = express.Router();
   router.use((req, res, next) => {
     res.set(
@@ -485,7 +505,11 @@ export function siteRouter(
   );
   router.get("/acceso-meta", (_req, res) => res.redirect(302, "/app/canales"));
   router.get("/linktree", (req, res) => {
-    const visit = profileVisit(state, req.query.via ?? "linktree");
+    const visit = publicVisit(
+      state,
+      req.query.ref,
+      req.query.via ?? "linktree",
+    );
     res
       .set("Cache-Control", "no-store, no-transform")
       .type("html")
@@ -502,23 +526,25 @@ export function siteRouter(
         ),
       );
   });
-  for (const [path, p] of Object.entries(pages))
+  for (const path of Object.keys(pages))
     router.get(path, (req, res) => {
-      const visit = profileLinks.some(([href]) => href === path)
-        ? profileVisit(state, req.query.via)
-        : state;
+      const visit = publicVisit(state, req.query.ref, req.query.via);
+      const p = (visit.trialRef ? publicPages(visit) : pages)[path]!;
       res
         .set("Cache-Control", "no-store, no-transform")
         .type("html")
         .send(
-          shell(
-            p.title,
-            p.description,
-            typeof p.body === "function" ? p.body(visit) : p.body,
-            path,
-            config.publicUrl,
+          publicLinks(
+            shell(
+              p.title,
+              p.description,
+              typeof p.body === "function" ? p.body(visit) : p.body,
+              path,
+              config.publicUrl,
+              visit,
+              p.updated,
+            ),
             visit,
-            p.updated,
           ),
         );
     });
@@ -535,6 +561,10 @@ export function siteRouter(
         return void res.redirect("/contacto");
       if (!state.google && mode === "alta-google")
         return void res.redirect("/entrar");
+      const visit =
+        mode === "registro" || mode === "entrar"
+          ? publicVisit(state, req.query.ref, req.query.via)
+          : state;
       res
         .set({
           "X-Robots-Tag": "noindex",
@@ -543,17 +573,18 @@ export function siteRouter(
         })
         .type("html")
         .send(
-          shell(
-            access
-              ? "Solicita tu acceso"
-              : signInPages[mode][0].replace(/\.$/, ""),
-            "Tu cuenta privada de Essoria.",
-            access
-              ? contactBody("access")
-              : signInBody(mode, state, req.query.ref),
-            "/" + mode,
-            config.publicUrl,
-            state,
+          publicLinks(
+            shell(
+              access
+                ? "Solicita tu acceso"
+                : signInPages[mode][0].replace(/\.$/, ""),
+              "Tu cuenta privada de Essoria.",
+              access ? contactBody("access") : signInBody(mode, visit),
+              "/" + mode,
+              config.publicUrl,
+              visit,
+            ),
+            visit,
           ),
         );
     });
