@@ -30,7 +30,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    stop_grace_period: 45s
+    stop_grace_period: 90s
     mem_limit: 600m
 volumes:
   essoria-data:

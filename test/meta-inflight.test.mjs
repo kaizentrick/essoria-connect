@@ -1,9 +1,65 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { MetaInbox } from "../dist/meta-inbox.js";
 import { fb, fixture } from "./meta-fixture.mjs";
 import { fixture as local } from "./helpers.mjs";
+
+test("shutdown preserves a Meta reply even when the HTTP client disconnects before Graph answers", async (t) => {
+  const f = await fixture(t);
+  const {
+    channels: [page],
+  } = await f.connect();
+  await f.hook(fb());
+  const [one] = await f.thread(page.key);
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  let calls = 0;
+  f.intercept(async (url) => {
+    if (!url.pathname.endsWith("/12345/messages")) return;
+    calls++;
+    entered.resolve();
+    await release.promise;
+    return Response.json({ message_id: "sent-before-stop" });
+  });
+  const data = {
+    route: page.key,
+    thread: one.thread,
+    requestId: randomUUID(),
+    text: "Gracias",
+  };
+  const sending = f.api("send", data).catch(() => null);
+  let closing;
+  try {
+    await Promise.race([
+      entered.promise,
+      sending.then(() => assert.fail("Missing Graph call")),
+    ]);
+    assert.equal((await (await f.api("send", data)).json()).status, "sending");
+    closing = f.service.close();
+    await sending;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(f.service.store.db.isOpen);
+  } finally {
+    release.resolve();
+    await closing;
+  }
+  const db = new DatabaseSync(
+    join(f.service.config.dataDir, "whatsapp.sqlite"),
+    { readOnly: true },
+  );
+  t.after(() => db.close());
+  assert.deepEqual(
+    db
+      .prepare("SELECT status FROM meta_messages WHERE outgoing=1")
+      .all()
+      .map((r) => r.status),
+    ["accepted"],
+  );
+  assert.equal(calls, 1);
+});
 
 test("only a matching in-flight route retains receipts that precede the send response", async (t) => {
   const f = await fixture(t);

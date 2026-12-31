@@ -100,7 +100,7 @@ export class Service {
   private oauth: any;
   private heartbeat?: NodeJS.Timeout;
   private sessionCheck?: NodeJS.Timeout;
-  private closing = false;
+  private closing?: Promise<void>;
   constructor(
     readonly config: Config,
     driver?: DriverFactory,
@@ -696,6 +696,7 @@ export class Service {
           resolve();
         });
       });
+      if (this.closing) return;
       this.diagnostics.start();
       this.diagnostics.track({
         event: "service",
@@ -711,11 +712,15 @@ export class Service {
           this.store.heartbeat();
         } catch (error) {
           this.diagnostics.failure("storage", "Lease", error);
-          void this.close();
+          clearInterval(this.heartbeat);
+          void this.close().catch(() => {
+            process.exitCode = 1;
+          });
         }
       }, 5000);
       this.heartbeat.unref();
       if (this.config.autoStart) await this.sessions.resume();
+      if (this.closing) return;
       this.sessionCheck = setInterval(() => {
         void this.portal.billing.recoverExpiredCheckout().catch(() => {
           if (!this.closing) this.diagnostics.failure("portal", "Provider");
@@ -739,28 +744,33 @@ export class Service {
       throw new Error("Service is not listening");
     return `http://127.0.0.1:${a.port}`;
   }
-  async close(): Promise<void> {
-    if (this.closing) return;
-    this.closing = true;
-    this.diagnostics.track({
-      event: "service",
-      outcome: "stopped",
-      source: "worker",
-    });
-    if (this.heartbeat) clearInterval(this.heartbeat);
+  close(): Promise<void> {
+    return (this.closing ??= this.stop());
+  }
+  private async stop(): Promise<void> {
     if (this.sessionCheck) clearInterval(this.sessionCheck);
+    const httpClosed = new Promise<void>((r) => this.http.close(() => r()));
     this.http.closeAllConnections();
-    await new Promise<void>((r) => this.http.close(() => r()));
-    await this.sessions.shutdown();
-    this.portal.meta.stop();
-    await Promise.all([
+    const results = await Promise.allSettled([
+      httpClosed,
+      this.sessions.shutdown(),
+      this.portal.meta.stop(),
       this.portal.wake.stop(),
       this.portal.events.stop(),
       this.portal.accounts.outbox.stop(),
       this.support.stop(),
     ]);
+    // Keep renewing the writer lease while any queued work can still commit.
+    if (this.heartbeat) clearInterval(this.heartbeat);
     this.oauth.store.db.close();
     this.store.close();
+    const failed = results.find((r) => r.status === "rejected");
+    this.diagnostics.track({
+      event: "service",
+      outcome: failed ? "error" : "stopped",
+      source: "worker",
+    });
     await this.diagnostics.close();
+    if (failed) throw failed.reason;
   }
 }

@@ -103,6 +103,16 @@ existing message in the same source when forwarding an attachment.
 
 ## Persistence, backups and upgrades
 
+For a planned stop, pause clients and let outstanding sends finish. Use SIGTERM
+and wait for a successful exit before taking a final snapshot or starting a
+replacement. Essoria flushes accepted WhatsApp events, waits for replies in
+flight and keeps the SQLite writer lease until the workers finish. It closes
+the transport without logging the phone out. The systemd and Compose definitions
+allow 90 seconds because a Meta attachment can take up to 45 seconds to upload
+plus 11.5 seconds for the reply. A forced kill can still interrupt pending work.
+After an interrupted stop, check message status using the original request IDs
+and reconcile missing events before resuming traffic.
+
 The service stores `whatsapp.sqlite`, `oauth.sqlite`, their WAL files,
 `master.key` and `admin.token` in its data directory. Credential slots, raw
 message records and OAuth records are authenticated encrypted. Message text,
