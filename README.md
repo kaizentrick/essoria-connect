@@ -6,13 +6,13 @@ El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentric
 
 ## Qué incluye
 
-- Registro, acceso, prueba de siete días o 30 días con invitación de marca y eliminación de la cuenta.
+- Registro y acceso con 50 envíos gratis al mes al habilitar el modelo por mensajes.
 - Una cuenta de empresa puede vincular varios números. En OAuth se seleccionan los números que cada agente puede leer y responder. El portal permite revocar cada conexión.
 - `essoria_search` busca cuentas, chats, contactos y mensajes. Hay 21 herramientas para WhatsApp por QR y nueve para las bandejas oficiales de Meta. Permiten consultar el historial disponible, abrir y enviar fotos, audio, videos y documentos y comprobar el estado de un envío. El catálogo se filtra según los permisos.
 - MCP 2026-07-28 en `/mcp`, compatibilidad con clientes anteriores, OAuth con PKCE y puente stdio. Cada agente recibe una autorización revocable.
 - `/mcp/code` opcional: `search` + `execute` del SDK Code Mode de Cloudflare y un ejecutor QuickJS/WASM autoalojado. Conserva los permisos y la separación por cuenta.
 - Avisos HTTPS opcionales por conexión para cada mensaje entrante, el primer mensaje de un chat o contactos elegidos. Para Grok se admite la firma Standard Webhooks. El receptor del agente determina si el aviso inicia una ejecución.
-- Suscripción mensual de Stripe con Checkout, portal y webhooks firmados. La primera instancia QR cuesta USD 10 y cada adicional USD 7.50. La prueba sin tarjeta incluye un número. Tanto en la prueba como en cada ciclo pagado hay hasta cinco conexiones de agente, QR sin tope mensual con controles de frecuencia y 5,000 respuestas oficiales por empresa cuando Meta habilite los canales. El modelo de IA se paga por separado. Las instalaciones nuevas mantienen los cobros cerrados por defecto.
+- Recargas de 500, 1,000, 3,000 o 10,000 mensajes vía Stripe Checkout. Un saldo compartido por empresa y webhooks firmados. La apertura comercial está cerrada por defecto. Consulta [Facturación](docs/billing.md) para activar la modalidad por mensajes y gestionar las suscripciones anteriores.
 - [Diagnóstico opcional de errores](docs/diagnostico.md) de la web y el servidor en Sentry y PostHog.
 - Docker sin root, SQLite persistente, credenciales y registros originales cifrados, pruebas y CI.
 
@@ -32,7 +32,7 @@ Durante la prueba privada de Meta, `/acceso-meta` recoge un correo y el consenti
 
 ## Invitaciones de marca
 
-Con el registro abierto, habilita `ESSORIA_TRIAL_PARTNERS=kaizentrick` en el servidor para ofrecer 30 días en total a nuevas cuentas desde `/registro?ref=kaizentrick`. Para varias marcas, separa los códigos por comas. Cada código admite de 1 a 40 caracteres entre letras minúsculas ASCII, dígitos y guiones. Debe empezar por una letra o un dígito. Si omites la variable o el enlace no contiene un código válido se ofrece la prueba normal de siete días.
+Con `ESSORIA_MESSAGE_PRICING=true`, los enlaces de marca conservan la atribución y el beneficio es de 50 envíos al mes. En la modalidad anterior, con el registro abierto, habilita `ESSORIA_TRIAL_PARTNERS=kaizentrick` en el servidor para ofrecer 30 días en total a nuevas cuentas desde `/registro?ref=kaizentrick`. Para varias marcas, separa los códigos por comas. Cada código admite de 1 a 40 caracteres entre letras minúsculas ASCII, dígitos y guiones. Debe empezar por una letra o un dígito. Si omites la variable o el enlace no contiene un código válido se ofrece la prueba normal de siete días.
 
 En **Dashboard → Usuarios**, busca `ref=kaizentrick` para contar solo las altas de esa marca. Revisa **Enlace de registro** en cada ficha. El código identifica el enlace utilizado, incluso si alguien lo reenvía. No acredita visitas al sitio de la marca. La promoción no se acumula, no modifica cuentas existentes y mantiene un número QR sin tope mensual de envíos y cero cobros automáticos. Al deshabilitar una marca se conservan los plazos ya concedidos.
 

@@ -71,10 +71,11 @@ function field(label, value) {
 function access({ billing: b }) {
   if (b.ownerAccess) return "owner";
   if (!b.accessActive) return "inactive";
-  return b.paid ? "paid" : "trial";
+  return b.paid || b.balance?.cycle === "paid" ? "paid" : "trial";
 }
 function billingLabel({ billing: b }) {
   if (b.ownerAccess) return "Propietario";
+  if (b.balance) return b.balance.renews ? "Gratis" : "Prepago";
   if (b.state === "beta" || b.state === "trialing")
     return b.accessActive ? "En prueba" : "Prueba vencida";
   if (b.state === "active") {
@@ -90,6 +91,12 @@ function trialEnd(user) {
 }
 function period(user) {
   const b = user.billing;
+  if (b.balance?.graceEnds)
+    return "Pasa a gratis el " + date(b.balance.graceEnds);
+  if (b.balance)
+    return b.balance.renews
+      ? "Renueva el " + date(b.balance.renews)
+      : "Sin vencimiento";
   if (b.ownerAccess) return "Sin vencimiento";
   if (b.paid && b.cancelAt) return "Fin el " + date(b.cancelAt);
   if (b.paid) return "Hasta el " + date(b.paidUntil);
@@ -111,6 +118,11 @@ function quota(u) {
   );
 }
 function usageLines({ billing: b, usage: u }) {
+  if (b.balance)
+    return [
+      format(b.balance.remaining) + " disponibles",
+      format(b.balance.used) + " enviados",
+    ];
   const meter = quota(u);
   if (u.cycle === "month") return [meter + " por QR", "Este mes · UTC"];
   return [format(b.qrUsed) + " por QR", meter + " oficiales"];
@@ -131,7 +143,11 @@ function userDetails(user, states) {
   const subscription = [b.plan, b.monthlyPrice && b.monthlyPrice + " al mes"]
     .filter(Boolean)
     .join(" · ");
-  account.append(field("Suscripción", subscription || "Sin suscripción"));
+  account.append(
+    b.balance
+      ? field("Plan", billingLabel(user))
+      : field("Suscripción", subscription || "Sin suscripción"),
+  );
   if (u.cycle === "subscription") {
     account.append(field("Inicio del ciclo", date(b.paidFrom, true)));
     if (b.paidUntil)
@@ -143,7 +159,12 @@ function userDetails(user, states) {
   } else if (b.trial || b.state === "trialing") {
     account.append(field("Fin de la prueba", date(trialEnd(user), true)));
   }
-  if (u.cycle === "month") {
+  if (b.balance) {
+    account.append(
+      field("Envíos disponibles", format(b.balance.remaining)),
+      field("Envíos aceptados", format(b.balance.used)),
+    );
+  } else if (u.cycle === "month") {
     account.append(
       field(
         "Solicitudes por QR del mes UTC",

@@ -168,7 +168,12 @@ if (auth) {
     request("/api/app/google/pending")
       .then((v) => {
         byId("google-identity").textContent =
-          "Google · " + v.email + " · " + v.trialDays + " días de prueba";
+          "Google · " +
+          v.email +
+          " · " +
+          (v.trialDays
+            ? v.trialDays + " días de prueba"
+            : "Plan gratis mensual");
         busy(false);
       })
       .catch(() => {

@@ -20,6 +20,7 @@ import type { Tools } from "./mcp.js";
 import type { Config } from "./config.js";
 import Stripe from "stripe";
 import { Billing, InvalidWebhook } from "./billing.js";
+import { Credits, type Grace } from "./credits.js";
 import { QrCapacity } from "./capacity.js";
 import { qrInbox } from "./qr-inbox.js";
 import { metaAccessRequest } from "./support.js";
@@ -38,6 +39,7 @@ export type PortalOptions = IdentityOptions & {
   signupOpen: boolean;
   trialPartners?: string[];
   commercialReady: boolean;
+  messagePricing?: boolean;
   maxCustomers?: number;
   maxNumbers?: number;
   minFreeMiB?: number;
@@ -52,6 +54,7 @@ export const portalOptions = (env = process.env): PortalOptions => ({
   signupOpen: env.ESSORIA_SIGNUP_OPEN === "true",
   trialPartners: env.ESSORIA_TRIAL_PARTNERS?.split(",").map((s) => s.trim()),
   commercialReady: env.ESSORIA_COMMERCIAL_READY === "true",
+  messagePricing: env.ESSORIA_MESSAGE_PRICING === "true",
   maxCustomers: Number(env.ESSORIA_MAX_CUSTOMERS?.trim() || 25),
   maxNumbers: Number(env.ESSORIA_MAX_QR_SLOTS ?? 0),
   minFreeMiB: Number(env.ESSORIA_QR_MIN_FREE_MIB ?? 0),
@@ -65,6 +68,7 @@ export const portalOptions = (env = process.env): PortalOptions => ({
 export class Portal {
   readonly router = express.Router();
   readonly billing: Billing;
+  readonly credits?: Credits;
   readonly capacity: QrCapacity;
   readonly accounts: Accounts;
   readonly connections: Connections;
@@ -159,9 +163,15 @@ export class Portal {
       options.maxNumbers,
       options.minFreeMiB,
     );
-    if (this.capacity.limit) {
-      sessions.beforePairing = (id) =>
-        this.capacity.beforePairing(id, this.customerForAccount(id)?.id);
+    if (this.capacity.limit || options.messagePricing) {
+      sessions.beforePairing = (id) => {
+        const u = this.customerForAccount(id);
+        if (u && this.freeMessages(u) && this.meta.hasCloud(u.id))
+          throw new Error(
+            "El plan gratis incluye un WhatsApp. Ya tienes WhatsApp Cloud conectado.",
+          );
+        this.capacity.beforePairing(id, u?.id);
+      };
     }
     this.wake = new Wake(store, undefined, options.diagnostics?.failure);
     this.events = new AgentEvents(store);
@@ -296,6 +306,10 @@ export class Portal {
       },
     );
     this.accounts = new Accounts(this, route);
+    if (options.messagePricing) {
+      this.credits = new Credits(this.accounts.outbox);
+      sessions.settleSend = (key, ok) => this.credits!.settle(key, ok);
+    }
     const track = options.diagnostics?.track;
     sessions.track = track;
     tools.track = track;
@@ -444,8 +458,12 @@ export class Portal {
         const seats = this.numberLimit(u);
         if (seats !== null && this.numbers(u).length >= seats)
           throw new Error(
-            "Ya usas todos los números de tu plan. Amplía tu suscripción desde Mi cuenta.",
+            this.usesMessages(u)
+              ? "El plan gratis incluye un WhatsApp. Recarga mensajes en Mi cuenta para conectar más."
+              : "Ya usas todos los números de tu plan. Amplía tu suscripción desde Mi cuenta.",
           );
+        if (this.usesMessages(u))
+          this.capacity.checkOrder(u.id, this.numbers(u).length + 1);
         const a = store.createAccount("WA-" + randomUUID());
         store.updateAccount(a.id, { label });
         if (u.account)
@@ -509,7 +527,8 @@ export class Portal {
       const u = this.user(req),
         agentChannels = this.meta.agentChannels(u),
         ownerAccess = u.owner_access === 1,
-        plan = this.billing.publicState();
+        catalog = this.billing.publicState(),
+        grace = this.usesMessages(u) ? this.credits!.grace(u.id) : undefined;
       res.json({
         identity: {
           googleEnabled: !!options.google,
@@ -529,6 +548,8 @@ export class Portal {
         ),
         numbers: this.numbers(u).map((a) => ({
           ...a,
+          ...(grace?.converted &&
+            !this.includedQr(u, a.id) && { archived: true }),
           linked: sessions.hasLinkedSession(a.id),
           history: sessions.historySummary(a.id),
           readReceipts:
@@ -546,8 +567,18 @@ export class Portal {
           events: this.events.status(members),
         })),
         billing: {
-          ...plan,
-          trialDays: trialDays(u.referral),
+          ...(!this.usesMessages(u) ? plan : {}),
+          ...catalog,
+          keep:
+            grace && !grace.converted ? this.keepOptions(u, grace) : undefined,
+          processing: this.credits
+            ? !!store.db
+                .prepare(
+                  "SELECT 1 FROM message_orders WHERE user_id=? AND state='processing'",
+                )
+                .get(u.id)
+            : undefined,
+          trialDays: this.usesMessages(u) ? 0 : trialDays(u.referral),
           maxQuantity: this.capacity.maximum(u.id),
           metaAvailable: this.meta.allowed(u),
           ...(ownerAccess && {
@@ -636,9 +667,57 @@ export class Portal {
       track?.({ event: "agent", outcome: "revoked", source: "web" });
       res.json({ ok: true });
     });
+    if (this.credits)
+      route("post", "/api/app/billing/keep", (req, res) => {
+        const u = this.user(req);
+        const grace = this.credits!.grace(u.id);
+        if (
+          !grace ||
+          grace.converted ||
+          grace.ends <= Date.now() ||
+          !this.usesMessages(u) ||
+          !this.entitled(u)
+        )
+          throw new Error("Actualiza tu saldo antes de elegir tus cuentas.");
+        const id = z.string().min(1).max(64).nullable();
+        const chosen = z
+          .strictObject({
+            whatsapp: id,
+            messenger: id,
+            instagram: id,
+            ends: z.literal(grace.ends),
+          })
+          .parse(req.body);
+        for (const { kind, options } of this.keepOptions(u, grace)) {
+          if (
+            options.length
+              ? !options.some((o) => o.key === chosen[kind])
+              : chosen[kind] !== null
+          )
+            throw new Error(
+              "Actualiza la página y elige una cuenta conectada de cada tipo.",
+            );
+        }
+        this.store.db
+          .prepare(
+            "UPDATE message_grace SET whatsapp=?,messenger=?,instagram=? WHERE user_id=?",
+          )
+          .run(chosen.whatsapp, chosen.messenger, chosen.instagram, u.id);
+        res.json({ ok: true });
+      });
     route("post", "/api/app/checkout", async (req, res) => {
       const u = this.user(req);
       this.rate(req, "checkout", 10, 3600000);
+      if (this.credits) {
+        const { messages, cents } = z
+          .strictObject({
+            messages: z.int().positive(),
+            cents: z.int().positive(),
+          })
+          .parse(req.body);
+        res.json({ url: await this.billing.topUp(u, messages, cents) });
+        return;
+      }
       const { quantity, quote } = z
         .object({
           quantity: z.number().int().min(1).max(maxQuantity).default(1),
@@ -800,13 +879,115 @@ export class Portal {
         .map((r) => this.store.account(String(r.account))),
     ];
   }
+  private keepOptions(u: any, grace: Grace) {
+    const qr = this.numbers(u)
+      .filter((n) => n.state === "open" || this.sessions.hasLinkedSession(n.id))
+      .map((n) => ({
+        kind: "whatsapp" as const,
+        key: n.id,
+        name: (n.label || n.selfJid?.split(/[:@]/)[0] || n.name) + " · QR",
+        offline: n.state !== "open",
+      }));
+    const meta = this.meta.connectedRoutes(u.id).map((c) => ({
+      kind: c.kind,
+      key: c.key,
+      name: c.name + (c.kind === "whatsapp" ? " · Cloud" : ""),
+      offline: c.connection === "blocked" || c.connection === "relink",
+    }));
+    const available = [...qr, ...meta];
+    return (["whatsapp", "messenger", "instagram"] as const).map((kind) => {
+      const options = available.filter((c) => c.kind === kind);
+      const selected =
+        options.find((c) => c.key === grace[kind]) ??
+        options.find((c) => !c.offline) ??
+        options[0];
+      return { kind, options, selected: selected?.key ?? null };
+    });
+  }
+  // Keep the choice separate from the primary account. Never move a chat or
+  // rewrite the customer's account while changing its plan.
+  includedQr(u: any, id: string) {
+    const grace = this.usesMessages(u) ? this.credits!.grace(u.id) : undefined;
+    if (!grace?.converted) return true;
+    if (grace.whatsapp && this.ownsNumber(u, grace.whatsapp))
+      return grace.whatsapp === id;
+    return !this.meta.hasCloud(u.id) && u.account === id;
+  }
+  async reviewBalances() {
+    if (!this.credits) return;
+    const db = this.store.db;
+    for (const due of this.credits.due()) {
+      try {
+        const user = String(due.user_id);
+        const u = db.prepare("SELECT * FROM customers WHERE id=?").get(user);
+        if (!u || !this.usesMessages(u)) continue;
+        if (due.ends > Date.now()) {
+          this.store.transaction(() =>
+            this.credits!.notice(user, due.ends, true),
+          );
+          continue;
+        }
+        // Check an outstanding Checkout before retiring connections if its
+        // payment notification has not arrived.
+        if (
+          db
+            .prepare(
+              "SELECT 1 FROM message_orders WHERE user_id=? AND session IS NOT NULL AND state IN ('open','processing')",
+            )
+            .get(user)
+        )
+          await this.billing.refresh(u);
+        const current = db
+          .prepare("SELECT * FROM customers WHERE id=?")
+          .get(user);
+        const grace = this.credits.grace(user);
+        if (
+          !current ||
+          !this.usesMessages(current) ||
+          !grace ||
+          grace.converted ||
+          grace.ends !== due.ends
+        )
+          continue;
+        const keep = {
+          whatsapp: null,
+          messenger: null,
+          instagram: null,
+        } as Pick<Grace, "whatsapp" | "messenger" | "instagram">;
+        for (const row of this.keepOptions(current, grace))
+          keep[row.kind] = row.selected;
+        const extra = this.numbers(current).filter(
+          (n) => n.id !== keep.whatsapp,
+        );
+        const detach = this.store.transaction(() => {
+          db.prepare(
+            "UPDATE message_grace SET whatsapp=?,messenger=?,instagram=?,converted=1 WHERE user_id=?",
+          ).run(keep.whatsapp, keep.messenger, keep.instagram, user);
+          this.accounts.outbox.cancel(String(current.email), "balance");
+          for (const n of extra) this.access.removeNumber(n.id);
+          return this.meta.retainRoutes(user, keep);
+        });
+        await Promise.all([
+          detach(),
+          ...extra.map((n) => this.sessions.disconnect(n.id)),
+        ]);
+      } catch (error) {
+        this.options.diagnostics?.failure("connections", "Provider", error);
+      }
+    }
+  }
   private billingStatus(u: any) {
     const paid = this.isPaid(u);
+    const balance = this.usesMessages(u)
+      ? this.credits!.balance(u.id)
+      : undefined;
     return {
+      balance,
       numberLimit: this.numberLimit(u),
       paid: u.owner_access !== 1 && paid,
       qrUsed: u.owner_access === 1 ? undefined : this.cycleUsage(u, "qr/"),
       trial:
+        !balance &&
         u.owner_access !== 1 &&
         !u.paid_from &&
         (u.trial_until > Date.now() ||
@@ -822,6 +1003,10 @@ export class Portal {
     };
   }
   private usageStatus(u: any) {
+    if (this.usesMessages(u)) {
+      const b = this.credits!.balance(u.id);
+      return { requests: b.used, monthlyLimit: b.renews ? b.total : null };
+    }
     return {
       requests: this.companyUsage(u),
       monthlyLimit: this.requestLimit(u),
@@ -848,11 +1033,13 @@ export class Portal {
     const users = records.slice(0, size).map((u) => {
       const ownerAccess = u.owner_access === 1;
       const billing = this.billingStatus(u);
-      const cycle = ownerAccess
-        ? "month"
-        : u.paid_from
-          ? "subscription"
-          : "trial";
+      const cycle = billing.balance
+        ? billing.balance.cycle
+        : ownerAccess
+          ? "month"
+          : u.paid_from
+            ? "subscription"
+            : "trial";
       return {
         name: u.name,
         email: u.email,
@@ -1217,6 +1404,19 @@ export class Portal {
     );
   }
   private holdLookup?: StatementSync;
+  usesMessages(u: any): boolean {
+    return (
+      !!this.credits &&
+      u.owner_access !== 1 &&
+      !this.isPaid(u) &&
+      !isSubscriptionOpen(u) &&
+      !(u.trial_until > Date.now()) &&
+      !(u.billing_state === "trialing" && u.paid_until > Date.now())
+    );
+  }
+  freeMessages(u: any): boolean {
+    return this.usesMessages(u) && this.credits!.free(u.id);
+  }
   entitled(u: any): boolean {
     if (u.owner_access === 1) return true;
     this.holdLookup ??= this.store.db.prepare(
@@ -1224,6 +1424,7 @@ export class Portal {
     );
     if (this.holdLookup.get(u.id, u.stripe_subscription ?? "")) return false;
     return (
+      this.usesMessages(u) ||
       this.isPaid(u) ||
       u.trial_until > Date.now() ||
       (u.billing_state === "trialing" && u.paid_until > Date.now())
@@ -1232,6 +1433,7 @@ export class Portal {
   numberLimit(u: any): number | null {
     if (u.owner_access === 1) return null;
     if (!this.entitled(u)) return 0;
+    if (this.usesMessages(u)) return this.freeMessages(u) ? 1 : null;
     return this.isPaid(u) ? u.billing_quantity : plan.trialNumbers;
   }
   private seatIds?: StatementSync;
@@ -1254,14 +1456,19 @@ export class Portal {
     orders?: Map<string, string[]>,
   ): boolean {
     const cap = this.numberLimit(u);
-    if (cap === null) return true;
-    if (!cap) return false;
+    if (cap === null && u.owner_access === 1) return true;
+    if (cap === 0) return false;
     let seats = orders?.get(u.id);
     if (!seats) {
       seats = this.numberIds(u);
       orders?.set(u.id, seats);
     }
-    const eligible = seats.slice(0, cap);
+    const eligible =
+      cap === null
+        ? seats
+        : this.usesMessages(u) && this.credits!.grace(u.id)?.converted
+          ? seats.filter((id) => this.includedQr(u, id)).slice(0, cap)
+          : seats.slice(0, cap);
     if (ids.length === 1) return eligible.includes(ids[0]!);
     const permitted = new Set(eligible);
     return ids.every((id) => permitted.has(id));
@@ -1318,7 +1525,7 @@ export class Portal {
       );
     return archived + Number(counts.active ?? 0);
   }
-  checkSend(account: string, requestId: string): void {
+  checkSend(account: string, requestId: string, key?: string): void {
     const u = this.customerForAccount(account);
     if (!u) return;
     this.store.transaction(() => {
@@ -1331,11 +1538,17 @@ export class Portal {
             "SELECT request_id FROM send_usage WHERE account=? AND request_id=?",
           )
           .get(account, requestId)
-      )
+      ) {
+        if (this.usesMessages(u))
+          throw new Error("El envío ya se procesó. Consulta su estado.");
         return;
+      }
       if (u.owner_access !== 1) {
+        if (this.usesMessages(u)) {
+          if (!key) throw new Error("Falta la referencia del envío.");
+          this.credits!.reserve(u.id, key);
+        } else this.bump(u, "qr/");
         this.reservePace(u, account);
-        this.bump(u, "qr/");
       }
       db.prepare("INSERT INTO send_usage VALUES(?,?,?,?)").run(
         account,
@@ -1354,8 +1567,13 @@ export class Portal {
       .run(u.id, prefix + this.usageCycle(u));
   }
   // Called in the same transaction that accepts a unique official reply.
-  reserveReply(u: any) {
+  reserveReply(u: any, key?: string) {
     if (u.owner_access === 1) return;
+    if (this.usesMessages(u)) {
+      if (!key || !this.entitled(u))
+        throw new Error("El envío no está autorizado.");
+      return this.credits!.reserve(u.id, key);
+    }
     if (this.companyUsage(u) >= plan.officialSendRequests)
       throw Object.assign(
         new Error(

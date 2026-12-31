@@ -843,6 +843,48 @@ button:disabled {
 .plan-list li + li {
   margin-top: 18px;
 }
+.pack-price {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.message-pricing .plan-list > h3 {
+  font-size: clamp(1.25rem,2.1vw,1.55rem);
+  font-weight: 540;
+  letter-spacing: -0.035em;
+}
+.message-pricing .plan-list ul {
+  margin: 12px 0 14px;
+}
+.message-pricing .plan-list li {
+  padding: 11px 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid #ffffff25;
+}
+.message-pricing .plan-list strong {
+  color: #66e6d6;
+  font-weight: 580;
+}
+.message-pricing p a {
+  display: inline-block;
+  margin-top: 5px;
+}
+.price-questions {
+  max-width: 780px;
+  margin: clamp(34px,5vw,64px) auto 0;
+}
+.price-questions p {
+  font-size: 1rem;
+  max-width: 64ch;
+}
+.price-questions summary .icon {
+  flex: none;
+}
+.plan p a:not(.button) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .plan-list .icon {
   color: var(--accent, #006f68);
 }

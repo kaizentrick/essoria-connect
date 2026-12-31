@@ -1,8 +1,17 @@
 import { themeButton } from "./theme.js";
-import { amountLabel, money, plan, maxQuantity, trialDays } from "./plan.js";
+import {
+  amountLabel,
+  money,
+  plan,
+  maxQuantity,
+  trialDays,
+  monthlyFree,
+  packs,
+} from "./plan.js";
 
 // The public website uses only the availability flags supplied by the server.
 export type Availability = {
+  messagePricing?: boolean;
   signupOpen: boolean;
   trialPartners?: string[];
   trialRef?: string;
@@ -199,6 +208,19 @@ const guide = `<section class="setup" id="como-funciona" aria-labelledby="setup-
     <a class="text-link" href="/docs">Guía paso a paso ${icon("next")}</a>
   </div><ol class="steps">${steps.map(([title, text], i) => `<li data-enter><span>0${i + 1}</span><div><h3>${title}</h3><p>${text}</p></div></li>`).join("")}</ol></div></section>`;
 export function pricing(state: Availability, calculator = false) {
+  if (state.messagePricing)
+    return `<section class="plan message-pricing" aria-labelledby="plan-name">
+      <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Plan gratis</h2></div>
+        <p class="amount"><strong>${monthlyFree}</strong> envíos al mes</p>
+        <p>Un WhatsApp, un Instagram y un Facebook.<br><a href="/acceso-meta">Ver requisitos de Meta</a></p>
+        ${startLink(state)}
+      </div>
+      <div class="plan-list">
+        <h3>${state.paidPlan ? "Recargas sin vencimiento" : "Recargas previstas"}</h3>
+        <ul>${packs.map((p) => `<li>${p.messages.toLocaleString("es-MX")} envíos <strong class="pack-price">${money(p.cents)}</strong></li>`).join("")}</ul>
+        <p>Pago único. Comparte el saldo entre tus cuentas.</p>
+      </div>
+    </section>`;
   return `<section class="plan" aria-labelledby="plan-name">
     <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Essoria Inicio</h2></div>
     <p class="amount"><strong>$${plan.price / 100}</strong> USD / mes</p>
@@ -263,7 +285,7 @@ export function home(state: Availability, chatPreview: string) {
         <h1 id="headline">Conecta tu IA<br>con <span>tus chats.</span></h1>
         <p>Escanea el QR de WhatsApp. Tu agente puede buscar en tus chats, preparar respuestas y enviar mensajes con tu permiso.</p>
         <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
-        ${state.signupOpen ? `<small class="trial">${trialDays(state.trialRef)} días de prueba · Sin tarjeta de crédito</small>` : ""}
+        ${state.signupOpen ? `<small class="trial">${state.messagePricing ? `${monthlyFree} envíos gratis cada mes` : `${trialDays(state.trialRef)} días de prueba`} · Sin tarjeta de crédito</small>` : ""}
       </div>
       ${art}
     </div>

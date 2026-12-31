@@ -95,7 +95,9 @@ export async function messages({
     );
   // Seat limits apply in account order, before sorting or hiding empty slots.
   const entitled = me.billing.accessActive
-    ? me.numbers.slice(0, me.billing.numberLimit ?? me.numbers.length)
+    ? me.billing.balance
+      ? me.numbers
+      : me.numbers.slice(0, me.billing.numberLimit ?? me.numbers.length)
     : [];
   const priority = (n) => (n.state === "open" ? 0 : n.linked ? 1 : 2);
   const qr = entitled
@@ -107,6 +109,7 @@ export async function messages({
       name: numberName(n),
       state: n.state,
       sync: n.history,
+      archived: n.archived,
       href: instanceUrl(n),
     }));
   let state,
@@ -143,7 +146,10 @@ export async function messages({
     );
   const allRoutes = () => [...qr, ...(state.enabled ? metaRoutes() : [])];
   const ready = () => allRoutes().length > 0;
-  const whatsapps = () => state.channels.filter((c) => c.type === "whatsapp");
+  const whatsapps = () =>
+    state.channels.filter(
+      (c) => c.type === "whatsapp" && !c.channels[0]?.archived,
+    );
   const selected = () => allRoutes().find((c) => c.key === chosen);
   const isQR = () => qr.some((c) => c.key === chosen);
   const inboxUrl = (c) =>
@@ -206,7 +212,7 @@ export async function messages({
         pending
           ? ""
           : `<small>${unavailable(a) ? "Vuelve a vincular esta cuenta" : a.status === "PENDING" ? "Registro pendiente" : "Acceso hasta el " + esc(new Date(a.expires).toLocaleDateString("es-MX"))}</small>
-        ${a.channels.map((c) => `<small>${names[c.kind]} · ${esc(c.connection === "blocked" ? "Revisa la conexión" : historyStatus(c.sync))}</small>`).join("")}`
+        ${a.channels.map((c) => `<small>${names[c.kind]} · ${esc(c.archived ? "Solo historial" : c.connection === "blocked" ? "Revisa la conexión" : historyStatus(c.sync))}</small>`).join("")}`
       }
       </div><div class="mc-actions">
       ${
@@ -395,7 +401,8 @@ export async function messages({
     if (tab === "templates") templates();
   }
   function optionName(c) {
-    return c.kind === "qr" && c.state !== "open" && c.sync?.messages
+    return c.archived ||
+      (c.kind === "qr" && c.state !== "open" && c.sync?.messages)
       ? c.name + " · Solo historial"
       : c.name;
   }
@@ -419,8 +426,9 @@ export async function messages({
   function inbox() {
     if (!chosen)
       chosen =
-        allRoutes().find((o) => o.kind !== "qr" || o.state === "open")?.key ??
-        qr[0]?.key;
+        allRoutes().find(
+          (o) => !o.archived && (o.kind !== "qr" || o.state === "open"),
+        )?.key ?? qr[0]?.key;
     const c = selected();
     if (!c) {
       const empty = entitled.find((n) => n.id === chosen);
@@ -670,16 +678,27 @@ export async function messages({
   function compose(item) {
     const c = selected();
     const stopped = c.expires <= Date.now() || c.connection === "relink";
+    const outOfCredit =
+      me.billing.balance?.remaining === 0 && !me.billing.balance.pending;
     const active =
-      c.kind === "qr"
+      !c.archived &&
+      !outOfCredit &&
+      (c.kind === "qr"
         ? c.state === "open" && item.canReply === true && canReply === true
         : item.until > Date.now() &&
           !stopped &&
           c.connection !== "blocked" &&
-          c.status !== "PENDING";
+          c.status !== "PENDING");
     $("mc-closed").hidden = active;
     $("mc-entry").hidden = !active;
     $("mc-entry").querySelector("textarea").disabled = !active;
+    if (c.archived || outOfCredit) {
+      $("mc-until").textContent = "";
+      $("mc-closed").innerHTML = c.archived
+        ? "Cuenta desconectada. Puedes consultar el historial guardado."
+        : 'No quedan envíos disponibles. <a href="/app/cuenta#facturacion">Ver saldo y recargar</a>.';
+      return;
+    }
     if (c.kind === "qr") {
       $("mc-until").textContent = "";
       $("mc-closed").innerHTML =

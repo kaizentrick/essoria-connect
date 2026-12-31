@@ -203,7 +203,12 @@ export class Accounts {
             salt: u ? String(u.salt) : undefined,
           };
           store.put("auth-link", addr, hash(key), link, now + 15 * 60000);
-          this.outbox.enqueue(v.email, purpose, key, trialDays(link.ref));
+          this.outbox.enqueue(
+            v.email,
+            purpose,
+            key,
+            options.messagePricing ? 0 : trialDays(link.ref),
+          );
         }
       });
       res.status(202).json({ ok: true });
@@ -371,7 +376,10 @@ export class Accounts {
     };
     route("get", "/api/app/google/pending", (req, res) => {
       const { intent } = pending(req);
-      res.json({ email: intent.email, trialDays: trialDays(intent.ref) });
+      res.json({
+        email: intent.email,
+        trialDays: options.messagePricing ? 0 : trialDays(intent.ref),
+      });
     });
     route("post", "/api/app/google/complete", (req, res) => {
       portal.rate(req, "register", 5, 86400000);
@@ -460,7 +468,7 @@ export class Accounts {
       );
     const id = randomUUID(),
       a = store.createAccount("Cuenta-" + id.slice(0, 12)),
-      days = trialDays(referral),
+      days = options.messagePricing ? 0 : trialDays(referral),
       now = Date.now();
     db.prepare(
       "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version,referral) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -472,8 +480,8 @@ export class Accounts {
       salt,
       a.id,
       now,
-      now + days * 86400000,
-      "2026-12-30",
+      days ? now + days * 86400000 : 0,
+      options.messagePricing ? "2026-12-31" : "2026-12-30",
       referral ?? null,
     );
     this.invalidate(email);

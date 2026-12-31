@@ -39,6 +39,7 @@ export const metaOptions = (dir: string) => ({
 export type Kind = "messenger" | "instagram" | "whatsapp";
 export type Flow = "pages" | "existing" | "embedded";
 export type Asset = {
+  archived?: Kind[];
   kind: "pages" | "whatsapp";
   id: string;
   name: string;
@@ -79,6 +80,7 @@ export const assetDisplay = (a: Asset) => ({
     kind,
     name,
     key: routeKey(kind, id),
+    ...(a.archived?.includes(kind) && { archived: true }),
   })),
 });
 

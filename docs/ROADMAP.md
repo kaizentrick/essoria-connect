@@ -2,7 +2,7 @@
 
 ## Base disponible
 
-Transporte propio de WhatsApp QR con Baileys, cuentas y credenciales separadas, búsquedas/recibos/envíos idempotentes, MCP HTTP/OAuth/stdio, Code Mode opcional, web multipágina y panel de instancias, agentes, mensajes y cuenta. Stripe permite contratar varias instancias en una sola suscripción mensual, con gestión de cantidades y cancelación. El despliegue mantiene el control independiente del registro y de las ventas.
+Transporte propio de WhatsApp QR con Baileys, cuentas y credenciales separadas, búsquedas/recibos/envíos idempotentes, MCP HTTP/OAuth/stdio, Code Mode opcional, web multipágina y panel de instancias, agentes, mensajes y cuenta. Stripe permite comprar recargas de mensajes con saldo compartido y gestionar las suscripciones anteriores. El despliegue mantiene el control independiente del registro y de las ventas.
 
 ## Verificación antes de ampliar una instalación
 

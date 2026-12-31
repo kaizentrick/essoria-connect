@@ -157,10 +157,15 @@ export class Sessions {
     readonly store: Store,
     private driver: DriverFactory = baileysDriver,
     readonly maxMediaBytes = 5 * 1024 * 1024,
-    private beforeSend?: (account: string, requestId: string) => void,
+    private beforeSend?: (
+      account: string,
+      requestId: string,
+      key: string,
+    ) => void,
     private failure?: Failure,
   ) {}
   track?: Track;
+  settleSend?: (key: string, accepted: boolean) => void;
   onConnection?: (
     id: string,
     change: ConnectionChange,
@@ -596,6 +601,13 @@ export class Sessions {
       status: string,
       participant?: string,
     ) => {
+      if (
+        key.id &&
+        key.fromMe !== false &&
+        key.remoteJid &&
+        ["SERVER_ACK", "DELIVERY_ACK", "READ", "PLAYED"].includes(status)
+      )
+        this.settleSend?.(hash("qr:" + account + ":" + key.id), true);
       if (!this.store.receipt(account, key, status, participant)) return;
       const outcome = (
         { DELIVERY_ACK: "delivered", READ: "read", PLAYED: "played" } as const
@@ -1209,19 +1221,23 @@ export class Sessions {
             throw qrOffline(a.id, "reconnecting");
           this.checkRemoval(a.id);
           verify?.();
-          this.beforeSend?.(a.id, requestId);
-          this.store.put("outbox", a.id, requestId, {
-            fingerprint,
-            state: "sending",
-            providerId,
-            target: jid,
-            createdAt: Date.now(),
+          const credit = hash("qr:" + a.id + ":" + providerId);
+          this.store.transaction(() => {
+            this.beforeSend?.(a.id, requestId, credit);
+            this.store.put("outbox", a.id, requestId, {
+              fingerprint,
+              state: "sending",
+              providerId,
+              target: jid,
+              createdAt: Date.now(),
+            });
           });
           try {
             this.store.assertLease();
             const sent = await socket.send(jid, payload, providerId);
             if (!sent?.key?.id)
               throw new Error("Provider did not return a message ID");
+            this.settleSend?.(credit, true);
             this.ingest(a.id, sent);
             this.track?.({
               event: file ? "media" : "message",
@@ -1246,6 +1262,7 @@ export class Sessions {
             });
             return result;
           } catch (error) {
+            this.settleSend?.(credit, false);
             this.store.put("outbox", a.id, requestId, {
               fingerprint,
               state: "unknown",

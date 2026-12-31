@@ -1,5 +1,32 @@
 # Facturación de Essoria
 
+## Envíos y recargas
+
+Con `ESSORIA_MESSAGE_PRICING=true`, los clientes de la modalidad gratuita pueden enviar 50 mensajes en total cada mes. El contador se renueva el día 1 a las 00:00 UTC sin arrastrar sobrantes. Se permite una cuenta de WhatsApp en total, mediante QR o Cloud, una página de Facebook y una cuenta profesional de Instagram. Los permisos y el acceso a Meta siguen siendo independientes del saldo.
+
+| Envíos de la recarga | Pago único en USD |
+| ---: | ---: |
+| 500 | 6 |
+| 1,000 | 10 |
+| 3,000 | 24 |
+| 10,000 | 69 |
+
+La primera compra confirmada cambia la cuenta a prepago. Las recargas se suman sin caducidad. Solo el plan gratis recibe 50 envíos por mes. La compra permite conectar más cuentas según disponibilidad. Cada QR conserva los límites de frecuencia y el cupo global de la instalación.
+
+Al quedar 100 o 50 envíos confirmados se avisa al titular por correo. El último envío aceptado activa un plazo de 15 días. Se avisa al llegar a cero y 72 horas antes de vencer. Una recarga cancela los avisos pendientes y restablece los envíos. Durante el plazo se pueden recibir y leer mensajes en todas las cuentas.
+
+Si vence el plazo, se conservan las conexiones elegidas en Mi cuenta o las mostradas por defecto, una por canal. Se desconectan las demás y se retira el acceso de los agentes a esas conexiones. El titular puede consultar los mensajes guardados dentro del plazo de conservación habitual. Los 50 envíos gratuitos comienzan el primer día del mes siguiente al cambio, a las 00:00 UTC.
+
+El portal y los agentes reservan una unidad antes del envío dentro de la misma transacción que registra la operación. El contador se confirma al aceptar el mensaje el transporte o con un acuse posterior válido. La entrega y la lectura no generan cargos adicionales. Una consulta, una recepción, un error o un reintento con la misma referencia tampoco. Ante una respuesta incierta consulta el estado antes de reintentar. Los débitos se asocian a la empresa y se conservan aunque quite el número.
+
+El servidor valida el paquete de `src/plan.ts` y abre Checkout con `mode=payment`. El acceso comercial sigue requiriendo `ESSORIA_COMMERCIAL_READY=true`, cuenta verificada, credencial de Stripe y firma del webhook. Checkout solo identifica un pedido local. Para acreditarlo se consulta a Stripe y se verifica cliente, entorno, moneda, total y pago capturado. La firma del webhook, el registro de eventos y la unicidad de sesión e intento protegen contra repeticiones. Reembolsos y disputas ajustan la recarga afectada. El retorno del navegador solicita una verificación independiente.
+
+Los propietarios y los períodos vigentes conservan sus beneficios. Esta modalidad cierra la venta de suscripciones nuevas y los cambios de cantidad, con gestión y cancelación de contratos anteriores. Los códigos de registro conservan la atribución. No se ofrecen períodos de prueba nuevos.
+
+## Modalidad anterior por instancia
+
+Las siguientes reglas económicas son para instalaciones con `ESSORIA_MESSAGE_PRICING=false` y suscripciones anteriores. Las variables de cuenta, la validación de marca, el entorno y la ruta de notificaciones son comunes.
+
 La empresa contrata una sola suscripción mensual. El precio final se muestra en dólares estadounidenses. La primera instancia cuesta USD 10 y cada adicional USD 7.50. Las instalaciones nuevas arrancan con los cobros cerrados.
 
 | Instancias QR | Mensualidad |
@@ -37,10 +64,11 @@ Al solicitar un aumento en el [portal del cliente](https://docs.stripe.com/custo
 
 ## Configuración en el servidor
 
-Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, el dominio HTTPS de la marca, el estado del producto y el precio. En producción comprueba que Stripe permita cobros y depósitos. Mantén los secretos en la configuración privada del servidor, fuera de Git, del navegador y de los registros.
+Usa una cuenta de Stripe exclusiva de Essoria. El servidor verifica la cuenta, el dominio HTTPS de la marca, el importe y, para suscripciones, el producto y el precio recurrente. En producción comprueba que Stripe permita cobros y depósitos. Mantén los secretos en la configuración privada del servidor, fuera de Git, del navegador y de los registros.
 
 | Variable | Función |
 | --- | --- |
+| `ESSORIA_MESSAGE_PRICING` | Activa envíos por saldo. El valor inicial es falso. |
 | `ESSORIA_STRIPE_ACCOUNT_ID` | Identidad de la cuenta de Essoria del modo elegido |
 | `ESSORIA_STRIPE_PRICE_ID` | Precio mensual graduado en USD para **Essoria Inicio** |
 | `ESSORIA_STRIPE_PORTAL_ID` | Portal de gestión, facturas, método de pago y cancelación a fin de período |

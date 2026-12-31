@@ -100,6 +100,7 @@ export class Service {
   private oauth: any;
   private heartbeat?: NodeJS.Timeout;
   private sessionCheck?: NodeJS.Timeout;
+  private balanceCheck?: Promise<void>;
   private closing?: Promise<void>;
   constructor(
     readonly config: Config,
@@ -125,7 +126,8 @@ export class Service {
       this.store,
       driver,
       config.maxMediaBytes,
-      (account, requestId) => this.portal.checkSend(account, requestId),
+      (account, requestId, key) =>
+        this.portal.checkSend(account, requestId, key),
       this.diagnostics.failure,
     );
     this.access = new Access(this.store, config);
@@ -148,8 +150,12 @@ export class Service {
       diagnostics: this.diagnostics.enabled,
       config: { ...config, ownerProfileId: this.access.ownerProfileId },
       revokeCompany: (id: string) => this.access.revoke(id),
-      companyNumbers: (req: Request) =>
-        this.portal.numbers(this.portal.user(req)),
+      companyNumbers: (req: Request) => {
+        const user = this.portal.user(req);
+        return this.portal
+          .numbers(user)
+          .filter((n) => this.portal.includedQr(user, n.id));
+      },
       companyChannels: (req: Request) =>
         this.portal.meta.agentChannels(this.portal.user(req)),
       authorizeNumbers: (
@@ -287,6 +293,7 @@ export class Service {
     this.app.use(
       siteRouter(config, {
         signupOpen: options.signupOpen,
+        messagePricing: options.messagePricing,
         trialPartners: options.trialPartners,
         qrAvailable: this.portal.capacity.limit
           ? () => this.portal.capacity.status()!.available > 0
@@ -719,9 +726,23 @@ export class Service {
         }
       }, 5000);
       this.heartbeat.unref();
-      if (this.config.autoStart) await this.sessions.resume();
+      const balances = () => {
+        if (this.portal.credits && !this.balanceCheck && !this.closing)
+          this.balanceCheck = this.portal
+            .reviewBalances()
+            .catch((error) =>
+              this.diagnostics.failure("connections", "Provider", error),
+            )
+            .finally(() => {
+              this.balanceCheck = undefined;
+            });
+        return this.balanceCheck;
+      };
+      await balances();
+      if (this.config.autoStart && !this.closing) await this.sessions.resume();
       if (this.closing) return;
       this.sessionCheck = setInterval(() => {
+        void balances();
         void this.portal.billing.recoverExpiredCheckout().catch(() => {
           if (!this.closing) this.diagnostics.failure("portal", "Provider");
         });
@@ -753,6 +774,7 @@ export class Service {
     this.http.closeAllConnections();
     const results = await Promise.allSettled([
       httpClosed,
+      this.balanceCheck,
       this.sessions.shutdown(),
       this.portal.meta.stop(),
       this.portal.wake.stop(),

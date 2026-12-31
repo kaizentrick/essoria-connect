@@ -153,20 +153,25 @@ export function guidePages(state: Availability) {
       path: "/guias/dos-numeros-whatsapp",
       glyph: "stack",
       label: "Dos números y un solo agente",
-      summary:
-        "Calcula el costo de cada línea y separa los permisos de ventas y soporte.",
+      summary: "Organiza tus líneas y separa los permisos de ventas y soporte.",
       title: "¿Cuánto cuesta conectar dos números de WhatsApp a una IA?",
-      description: `Dos números por QR en Essoria suman ${amountLabel(2)} al mes. La primera línea cuesta ${amountLabel()} y la segunda ${money(plan.extraPrice)}. Tu proveedor de IA se paga aparte.`,
+      description: state.messagePricing
+        ? "Conecta dos números con una recarga y comparte los envíos entre ventas y soporte."
+        : `Dos números por QR en Essoria suman ${amountLabel(2)} al mes. La primera línea cuesta ${amountLabel()} y la segunda ${money(plan.extraPrice)}. Tu proveedor de IA se paga aparte.`,
       body: `${state.paidPlan ? "" : "<p>Estos precios son informativos. Los cobros están desactivados en esta instalación.</p>"}
-      <h2>Calcula el costo mensual</h2>
+      ${
+        state.messagePricing
+          ? `<h2>Comparte una recarga</h2><p>El plan gratis incluye un WhatsApp. Para usar dos números a la vez, comprueba el cupo y compra una recarga en Mi cuenta. Si compras 500 envíos y Ventas usa 120 y Soporte 80, quedan 300 entre ambos. Recibir y consultar mensajes no consume saldo.</p>`
+          : `<h2>Calcula el costo mensual</h2>
       <p>Una instancia permite vincular un número. Los importes se expresan en dólares estadounidenses y se suman en una sola suscripción por empresa.</p>
       <table><caption>Plan ${plan.name} por mes</caption><thead><tr><th scope="col">Números por QR</th><th scope="col">Total mensual</th></tr></thead><tbody>${[1, 2, 3, 5].map((n) => `<tr><th scope="row">${n}</th><td>${amountLabel(n)}</td></tr>`).join("")}</tbody></table>
-      <p>${state.signupOpen ? `La prueba de ${trialDays(state.trialRef)} días sin tarjeta incluye un número por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Para tener dos líneas a la vez necesitas un plan de pago y cupo disponible.` : "El registro está limitado a cuentas con acceso."}</p>
+      <p>${state.signupOpen ? `La prueba de ${trialDays(state.trialRef)} días sin tarjeta incluye un número por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Para tener dos líneas a la vez necesitas un plan de pago y cupo disponible.` : "El registro está limitado a cuentas con acceso."}</p>`
+      }
       <h2>Separa ventas de soporte</h2>
       <p>En Instancias, asigna un nombre distinto a cada línea. Al autorizar tu agente elige ambas para buscar en las dos, o elige solo Ventas para limitar su acceso. El permiso de envío por QR se aplica al conjunto de líneas elegidas en esa autorización. Para que un agente lea ambas y otro solo responda en Ventas, crea dos autorizaciones con esos permisos.</p>
-      <p>Si cambias de teléfono puedes reutilizar la instancia. Si dejas de necesitar la segunda línea, reduce también la cantidad contratada en Mi cuenta. Quitar el teléfono por sí solo mantiene el precio.</p>
+      <p>Si cambias de teléfono puedes reutilizar la instancia. ${state.messagePricing ? "Tu saldo está asociado a la cuenta y se conserva al retirar un teléfono." : "Si dejas de necesitar la segunda línea, reduce también la cantidad contratada en Mi cuenta. Quitar el teléfono por sí solo mantiene el precio."}</p>
       ${qrNotice}
-      <p><a href="/precios">Calcula otra cantidad y revisa los límites de envío</a>.</p>`,
+      <p><a href="/precios">Consulta los precios y los límites de envío</a>.</p>`,
     },
     {
       path: "/guias/whatsapp-qr-o-api",
@@ -198,7 +203,7 @@ export function guidePages(state: Availability) {
     "/guias": {
       title: "Guías de WhatsApp con IA y MCP",
       description:
-        "Busca mensajes y archivos de WhatsApp con tu agente de IA, calcula el precio por número y compara el QR con la API oficial de Meta.",
+        "Busca mensajes y archivos de WhatsApp con tu agente de IA, consulta los precios y compara el QR con la API oficial de Meta.",
       updated: "2026-12-30",
       body: `<div class="document-opening"><p class="eyebrow">Guías de Essoria</p><h1>WhatsApp con tu IA.</h1><p class="lead">Elige tu agente o empieza por lo que quieres resolver con tus mensajes.</p></div>
       <div class="catalog guide-index">${guides.map((g) => `<section><h2><a href="${g.path}">${icon(g.glyph)}${g.label}${icon("next")}</a></h2><p>${g.summary}</p></section>`).join("")}</div>
