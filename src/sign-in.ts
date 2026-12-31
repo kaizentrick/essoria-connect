@@ -1,6 +1,5 @@
-import { art, icon, type Availability } from "./home.js";
+import { art, icon, welcomeOffer, type Availability } from "./home.js";
 import {
-  creditInvitation,
   isTrialPartner,
   monthlyFree,
   trialDays,
@@ -60,8 +59,7 @@ export function signInBody(mode: LoginPage, state: Availability) {
       : ref?.startsWith("essoria-")
         ? "Essoria"
         : ref;
-  const gift =
-    register && state.messagePricing && state.mail && creditInvitation(ref);
+  const gift = register && welcomeOffer(state);
   const intro =
     state.messagePricing && (register || enroll)
       ? (full ? "Por ahora no hay plazas QR libres. " : "") +

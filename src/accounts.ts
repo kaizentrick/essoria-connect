@@ -395,6 +395,8 @@ export class Accounts {
         email: intent.email,
         trialDays: options.messagePricing ? 0 : trialDays(intent.ref),
         credits:
+          options.signupOpen &&
+          this.outbox.enabled &&
           creditInvitation(intent.ref) &&
           portal.credits?.eligible(
             intent.email,
@@ -512,6 +514,7 @@ export class Accounts {
     );
     const granted =
       verified &&
+      this.outbox.enabled &&
       creditInvitation(referral) &&
       this.portal.credits?.redeem(
         id,

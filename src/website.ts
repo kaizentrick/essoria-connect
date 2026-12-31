@@ -4,6 +4,7 @@ import { guidePages } from "./guides.js";
 import {
   amountLabel,
   invitations,
+  socialSources,
   welcomeAmount,
   isTrialPartner,
   money,
@@ -37,6 +38,7 @@ import {
   signupUrl,
   socialProfiles,
   startLink,
+  welcomeOffer,
   type Availability,
 } from "./home.js";
 import {
@@ -64,7 +66,7 @@ function publicVisit(
     if (
       ref !== undefined ||
       typeof via !== "string" ||
-      !["linktree", "facebook", "linkedin", "instagram", "tiktok"].includes(via)
+      !socialSources.includes(via)
     )
       return state;
     ref = "essoria-" + via;
@@ -75,6 +77,9 @@ function publicVisit(
 }
 
 function profileBody(state: Availability) {
+  const offer = welcomeOffer(state)
+    ? `${welcomeAmount} créditos gratis<small>Sin caducidad · Sin tarjeta</small>`
+    : `${state.messagePricing ? `${monthlyFree} envíos gratis al mes` : `Probar ${trialDays(state.trialRef)} días gratis`}<small>Sin tarjeta · Cuentas nuevas</small>`;
   const via = state.trialRef
     ? "?via=" + state.trialRef.slice("essoria-".length)
     : "";
@@ -84,7 +89,7 @@ function profileBody(state: Availability) {
     <p>Conecta tu IA con <strong>tus chats.</strong></p>
     <nav aria-label="Enlaces de Essoria">
       <a class="profile-trial" href="${signupUrl(state)}">${icon("agent")}
-        <span>${state.signupOpen ? `${state.messagePricing ? `${monthlyFree} envíos gratis al mes` : `Probar ${trialDays(state.trialRef)} días gratis`}<small>Sin tarjeta · Cuentas nuevas</small>` : "Solicitar acceso a Essoria"}</span>${icon("next")}
+        <span>${state.signupOpen ? offer : "Solicitar acceso a Essoria"}</span>${icon("next")}
       </a>
       ${profileLinks
         .map(
@@ -250,16 +255,16 @@ function publicPages(state: Availability) {
       ? {
           title: "Precios por mensaje",
           updated: "2026-12-31",
-          description: `${monthlyFree} envíos gratis al mes o recargas desde ${money(packs[0].cents)} por ${packs[0].messages} mensajes. Comparte tu saldo entre cuentas.`,
+          description: `${welcomeOffer(state) ? `${welcomeAmount} créditos gratis con tu invitación` : `${monthlyFree} envíos gratis al mes`} o recargas desde ${money(packs[0].cents)} por ${packs[0].messages} mensajes. Comparte tu saldo entre cuentas.`,
           body: `<div class="document-opening"><h1>Precios por mensaje</h1><p class="lead">Recibir, consultar y buscar mensajes es gratis.</p></div>
       ${pricing(state, true)}
       <div class="faqs price-questions">
         <details><summary>¿Qué se descuenta? ${icon("down")}</summary>
           <p>Un envío por cada mensaje que el canal acepta, lo envíes tú o tu agente. Recibir, consultar y reintentar la misma operación es gratis.</p></details>
         <details><summary>¿Qué incluye el plan gratis? ${icon("down")}</summary>
-          <p>Un WhatsApp por QR o Cloud, un Instagram profesional y una página de Facebook. Comparten ${monthlyFree} envíos. Se renuevan el día 1 a las 00:00 UTC y no se acumulan. Los canales oficiales requieren <a href="/acceso-meta">acceso a Meta</a>.</p></details>
+          <p>Un WhatsApp por QR o Cloud, un Instagram profesional y una página de Facebook. Comparten ${monthlyFree} envíos. Se renuevan el día 1 a las 00:00 UTC y no se acumulan. Los canales oficiales requieren autorización.</p></details>
         <details><summary>¿Caducan las recargas? ${icon("down")}</summary>
-          <p>No. Las recargas se suman y el saldo no vence. Al comprar pasas a prepago y dejas de recibir los ${monthlyFree} envíos gratuitos. Puedes <a href="/guias/dos-numeros-whatsapp">conectar más cuentas</a> sin pagar por número, según disponibilidad.</p></details>
+          <p>No. Las recargas se suman y el saldo no vence. Al recargar o activar una invitación pasas a prepago y dejas de recibir los ${monthlyFree} envíos gratuitos. Puedes <a href="/guias/dos-numeros-whatsapp">conectar más cuentas</a> sin pagar por número, según disponibilidad.</p></details>
         <details><summary>¿Qué pasa si se agota mi saldo? ${icon("down")}</summary>
           <p>Te avisamos por correo cuando te queden 100 envíos y de nuevo al llegar a 50. Cuando se agoten, tienes 15 días para recargar. Puedes recibir y consultar mensajes. Te avisamos al llegar a cero y 72 horas antes del cambio.</p>
           <p>Si no recargas, vuelves al plan gratis. En <a href="/app/cuenta#facturacion">Mi cuenta</a> elige una conexión por canal. Las demás se desconectan. El historial guardado sigue disponible durante el plazo de cada canal. Los ${monthlyFree} envíos comienzan el primer día del mes siguiente.</p></details>
@@ -408,7 +413,8 @@ function shell(
 ) {
   const app = path.startsWith("/app");
   const profile = path === "/linktree";
-  const invitation = path === "/invitacion";
+  const invitation =
+    path === "/invitacion" || (path === "/registro" && welcomeOffer(state));
   const guide = path.startsWith("/guias/");
   const url = esc(origin + path);
   const card = esc(origin + socialCard);
@@ -432,13 +438,13 @@ function shell(
     ${
       app
         ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.8"><script src="/assets/workspace.js?v=5.9" type="module"></script>'
-        : `<link rel="stylesheet" href="/assets/home.css?v=5.2"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
+        : `<link rel="stylesheet" href="/assets/home.css?v=5.3"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
     }
     ${showChats ? '<link rel="stylesheet" href="/assets/product.css?v=3.0"><script type="module" src="/assets/product.js?v=2.0"></script>' : ""}
     ${profile ? '<link rel="stylesheet" href="/assets/linktree.css?v=1">' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.1">' : ""}
     ${guide || invitation || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.9" type="module"></script>' : ""}
-  ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
+  ${themeHead}</head><body data-route="${path}"${invitation ? " data-invitation" : ""}><a class="skip-link" href="#main">Saltar al contenido</a>
   ${invitation ? `<header class="invite-header wrap"><a href="/">${logo()}</a>${themeButton}</header>` : profile ? "" : app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${showChats || app || profile ? "" : ' class="page wrap"'}>${body}</main>
   ${profile || invitation ? "" : app ? workspaceFooter : footer}
@@ -545,8 +551,7 @@ export function siteRouter(
         ? invitations[via]
         : undefined,
     );
-    if (!visit.messagePricing || !visit.mail || !visit.trialRef)
-      return void res.redirect(302, signupUrl(state));
+    if (!welcomeOffer(visit)) return void res.redirect(302, signupUrl(state));
     res
       .type("html")
       .send(
@@ -574,12 +579,16 @@ export function siteRouter(
       .type("html")
       .send(
         shell(
-          visit.messagePricing
-            ? `${monthlyFree} envíos gratis al mes`
-            : visit.trialRef
-              ? `Prueba ${referralDays} días gratis sin tarjeta`
-              : "Enlaces",
-          "Conecta tu IA con tus chats. Prueba Essoria, mira cómo funciona y encuentra la guía de tu agente.",
+          welcomeOffer(visit)
+            ? `${welcomeAmount} créditos gratis`
+            : visit.messagePricing
+              ? `${monthlyFree} envíos gratis al mes`
+              : visit.trialRef
+                ? `Prueba ${referralDays} días gratis sin tarjeta`
+                : "Enlaces",
+          welcomeOffer(visit)
+            ? "Conecta tu IA con tus chats. Créditos sin caducidad para cuentas nuevas. Sin tarjeta."
+            : "Conecta tu IA con tus chats. Prueba Essoria, mira cómo funciona y encuentra la guía de tu agente.",
           profileBody(visit),
           "/linktree",
           config.publicUrl,

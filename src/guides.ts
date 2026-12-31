@@ -1,5 +1,5 @@
-import { icon, startLink, type Availability } from "./home.js";
-import { amountLabel, money, plan, trialDays } from "./plan.js";
+import { icon, startLink, welcomeOffer, type Availability } from "./home.js";
+import { amountLabel, money, plan, trialDays, welcomeAmount } from "./plan.js";
 import { guidePath, type Track } from "./operations.js";
 import type { Request } from "express";
 
@@ -155,14 +155,18 @@ export function guidePages(state: Availability) {
       label: "Dos números y un solo agente",
       summary: "Organiza tus líneas y separa los permisos de ventas y soporte.",
       title: "¿Cuánto cuesta conectar dos números de WhatsApp a una IA?",
-      description: state.messagePricing
-        ? "Conecta dos números con una recarga y comparte los envíos entre ventas y soporte."
-        : `Dos números por QR en Essoria suman ${amountLabel(2)} al mes. La primera línea cuesta ${amountLabel()} y la segunda ${money(plan.extraPrice)}. Tu proveedor de IA se paga aparte.`,
+      description: welcomeOffer(state)
+        ? "Comparte los créditos de tu invitación entre dos números de WhatsApp y separa los permisos de ventas y soporte."
+        : state.messagePricing
+          ? "Conecta dos números con una recarga y comparte los envíos entre ventas y soporte."
+          : `Dos números por QR en Essoria suman ${amountLabel(2)} al mes. La primera línea cuesta ${amountLabel()} y la segunda ${money(plan.extraPrice)}. Tu proveedor de IA se paga aparte.`,
       body: `${state.paidPlan ? "" : "<p>Estos precios son informativos. Los cobros están desactivados en esta instalación.</p>"}
       ${
-        state.messagePricing
-          ? `<h2>Comparte una recarga</h2><p>El plan gratis incluye un WhatsApp. Para usar dos números a la vez, comprueba el cupo y compra una recarga en Mi cuenta. Si compras 500 envíos y Ventas usa 120 y Soporte 80, quedan 300 entre ambos. Recibir y consultar mensajes no consume saldo.</p>`
-          : `<h2>Calcula el costo mensual</h2>
+        welcomeOffer(state)
+          ? `<h2>Comparte tu saldo</h2><p>Al crear tu cuenta con esta invitación recibes ${welcomeAmount} créditos. Puedes conectar ambos números si hay cupo. Si Ventas envía 120 mensajes y Soporte 80, entre los dos usan 200 créditos. Recibir y consultar mensajes es gratis.</p>`
+          : state.messagePricing
+            ? `<h2>Comparte una recarga</h2><p>El plan gratis incluye un WhatsApp. Para usar dos números a la vez, comprueba el cupo y compra una recarga en Mi cuenta. Si compras 500 envíos y Ventas usa 120 y Soporte 80, quedan 300 entre ambos. Recibir y consultar mensajes no consume saldo.</p>`
+            : `<h2>Calcula el costo mensual</h2>
       <p>Una instancia permite vincular un número. Los importes se expresan en dólares estadounidenses y se suman en una sola suscripción por empresa.</p>
       <table><caption>Plan ${plan.name} por mes</caption><thead><tr><th scope="col">Números por QR</th><th scope="col">Total mensual</th></tr></thead><tbody>${[1, 2, 3, 5].map((n) => `<tr><th scope="row">${n}</th><td>${amountLabel(n)}</td></tr>`).join("")}</tbody></table>
       <p>${state.signupOpen ? `La prueba de ${trialDays(state.trialRef)} días sin tarjeta incluye un número por QR sin tope mensual de envíos. Puedes enviar hasta ${plan.qrHourlyRequests} por hora, con al menos ${plan.qrIntervalSeconds} segundos entre envíos. Para tener dos líneas a la vez necesitas un plan de pago y cupo disponible.` : "El registro está limitado a cuentas con acceso."}</p>`
