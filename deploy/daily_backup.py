@@ -16,7 +16,8 @@ import subprocess
 import sys
 import time
 
-from backup import AgeRecipient, backup, digest
+from backup import AgeRecipient, digest, private_json
+from differential import POINT, SOFTWARE, SUFFIX, checked, create
 
 ROOT = Path('/var/backups/essoria-connect')
 DATA = Path('/var/lib/essoria-connect')
@@ -33,14 +34,6 @@ STAGES = {
     'verify': 'No se pudo verificar el contenido o el vencimiento de la copia en R2.',
     'service': 'El mantenimiento diario terminó antes de completar la verificación.',
 }
-
-
-def private_json(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
-        meta = os.fstat(f.fileno())
-        if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077 or meta.st_size > 16384:
-            raise ValueError('Unsafe configuration')
-        return json.load(f)
 
 
 def r2():
@@ -66,12 +59,13 @@ def r2():
 def local_copy(root, day, recipient):
     # Reuse the same verified file after a timeout or interrupted R2 handoff.
     existing = sorted(root.glob(day.replace('-', '') + 'T??????Z.tar.gz.age'))
-    if existing:
-        path = existing[0]
-        receipt = private_json(root / (path.name.split('.')[0] + '.receipt.json'))
-    else:
-        receipt = backup(AgeRecipient(recipient))
-        path = Path(receipt['archive'])
+    if not existing or (root / (day + SUFFIX)).exists():
+        previous = (datetime.fromisoformat(day).date() - timedelta(days=1)).isoformat()
+        receipt = create(AgeRecipient(recipient), day, previous)
+        return root / (day + SUFFIX), receipt
+    # A retry during rollout can still belong to the original single-object format.
+    path = existing[0]
+    receipt = private_json(root / (path.name.split('.')[0] + '.receipt.json'))
     if (path.parent != root or path.is_symlink() or not path.is_file()
             or receipt['archive'] != str(path) or receipt['recipient'] != recipient
             or not receipt['encrypted'] or not receipt['online_snapshot']
@@ -87,16 +81,17 @@ def local_copy(root, day, recipient):
     return path, receipt
 
 
-def inventory(client, bucket, name, size):
+def inventory(client, bucket, planned):
     listing = client.list_objects_v2(Bucket=bucket, MaxKeys=128)
     objects = listing.get('Contents', [])
     if (listing.get('IsTruncated', True) or listing.get('KeyCount') != len(objects)
             or any(o.get('StorageClass') != 'STANDARD' for o in objects)
             or client.list_multipart_uploads(Bucket=bucket, MaxUploads=1).get('Uploads')):
         raise ValueError('Cannot establish storage usage')
-    present = any(o['Key'] == name for o in objects)
-    total = sum(o['Size'] for o in objects) + (0 if present else size)
-    if not 0 < size <= 5_000_000_000 or total > MAX_BYTES:
+    present = {o['Key'] for o in objects}
+    total = sum(o['Size'] for o in objects)
+    total += sum(ref['bytes'] for name, (_, ref) in planned.items() if name not in present)
+    if total > MAX_BYTES or any(not 0 < ref['bytes'] <= 5_000_000_000 for _, ref in planned.values()):
         raise ValueError('Storage limit')
     return present, total
 
@@ -109,28 +104,63 @@ def check_download(client, bucket, name, receipt):
                 or not timedelta(days=26) <= parsedate_to_datetime(expiry[1]) - obj['LastModified'] <= timedelta(days=28)
                 or digest(body) != receipt['sha256']):
             raise ValueError('Unverified object')
+        return parsedate_to_datetime(expiry[1]), obj.get('ETag')
 
 
 def publish(status, client, bucket, day, path, receipt):
-    name = 'daily/' + day + '.tar.gz.age'
+    planned = {}
+    if receipt.get('format') == 2:
+        if receipt['name'] != day or not receipt['software'] or bool(receipt['base']) == ('index' in receipt):
+            raise ValueError('Invalid recovery receipt')
+        for ref, pattern in ((receipt['base'], POINT), (receipt['software'], SOFTWARE)):
+            if ref:
+                part = checked(path.parent, ref, pattern)
+                planned['v2/' + part.name] = part, ref
+        point = 'v2/' + path.name
+    else:
+        point = 'daily/' + day + SUFFIX
+    planned[point] = path, receipt
     status['state'] = 'access'
     try:
-        present, total = inventory(client, bucket, name, receipt['bytes'])
+        present, total = inventory(client, bucket, planned)
     except ValueError:
         status['state'] = 'budget'
         raise
-    if not present:
-        status['state'] = 'upload'
-        with path.open('rb') as source:
-            try:
-                client.put_object(Bucket=bucket, Key=name, Body=source,
-                                  ContentType='application/octet-stream', StorageClass='STANDARD')
-            except Exception:
-                # A lost acknowledgement may still mean the PUT committed.
-                check_download(client, bucket, name, receipt)
-                return total
+    verified = {}
+    for name, (part, ref) in planned.items():
+        if name not in present:
+            status['state'] = 'upload'
+            with part.open('rb') as source:
+                try:
+                    client.put_object(Bucket=bucket, Key=name, Body=source,
+                                      ContentType='application/octet-stream', StorageClass='STANDARD')
+                except Exception:
+                    # A lost acknowledgement may still mean the PUT committed.
+                    verified[name] = check_download(client, bucket, name, ref)
+                    continue
+        status['state'] = 'verify'
+        verified[name] = check_download(client, bucket, name, ref)
     status['state'] = 'verify'
-    check_download(client, bucket, name, receipt)
+    # Extending a full point also extends its need for the shared software.
+    through = verified[point][0]
+    for name, (expiry, etag) in verified.items():
+        if name == point:
+            continue
+        part, ref = planned[name]
+        if expiry < through:
+            # Renew the identical ciphertext inside R2, only if it still has the verified ETag.
+            if not etag:
+                raise ValueError('Unverified dependency')
+            client.copy_object(Bucket=bucket, Key=name, CopySource={'Bucket': bucket, 'Key': name},
+                               CopySourceIfMatch=etag, MetadataDirective='REPLACE',
+                               ContentType='application/octet-stream', Metadata={'needed-by': day})
+            expiry, _ = check_download(client, bucket, name, ref)
+            if expiry < through:
+                raise ValueError('Dependency expires before recovery point')
+        through = expiry
+        # Local retention is also based on age. Never prune a referenced part first.
+        os.utime(part, follow_symlinks=False)
+        os.utime(part.parent / (ref['name'] + '.receipt.json'), follow_symlinks=False)
     return total
 
 
