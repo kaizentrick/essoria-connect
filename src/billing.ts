@@ -9,6 +9,9 @@ import {
   isSubscriptionOpen,
   maxQuantity,
   monthlyTotal,
+  money,
+  monthlyFree,
+  packs,
   plan,
   validQuantity,
 } from "./plan.js";
@@ -49,6 +52,15 @@ type Attempt = {
   price: string;
 };
 type Hold = { id: string; reason: string };
+type Order = {
+  id: string;
+  user_id: string;
+  session: string | null;
+  messages: number;
+  cents: number;
+  created: number;
+  state: string;
+};
 export class InvalidWebhook extends Error {}
 
 const priceQuote = z.strictObject({
@@ -109,13 +121,25 @@ export class Billing {
     const ready = !!(
       manageable &&
       this.options.stripeWebhook &&
-      this.options.stripePrice &&
       this.options.commercialReady &&
-      (mode === "test" ||
-        (this.options.stripePortal && this.options.stripeChanges))
+      (this.options.messagePricing ||
+        (this.options.stripePrice &&
+          (mode === "test" ||
+            (this.options.stripePortal && this.options.stripeChanges))))
     );
     return {
-      ...plan,
+      ...(this.options.messagePricing
+        ? {
+            name: "Essoria",
+            packs,
+            monthlyFree,
+            currency: plan.currency,
+            maxAgents: plan.maxAgents,
+            qrIntervalSeconds: plan.qrIntervalSeconds,
+            qrHourlyRequests: plan.qrHourlyRequests,
+            trialDays: 0,
+          }
+        : plan),
       mode,
       maxQuantity: this.options.maxNumbers || maxQuantity,
       enabled: ready,
@@ -132,7 +156,7 @@ export class Billing {
       throw new Error("Los cobros todavía no están habilitados para Essoria.");
     const [account, price] = await Promise.all([
       this.stripe.rawRequest("GET", "/v1/account") as Promise<Stripe.Account>,
-      checkout
+      checkout && !this.options.messagePricing
         ? this.stripe.prices.retrieve(this.options.stripePrice!, {
             expand: ["product", "tiers"],
           })
@@ -151,6 +175,7 @@ export class Billing {
       );
     if (
       checkout &&
+      !this.options.messagePricing &&
       (!price ||
         price.id !== this.options.stripePrice ||
         price.livemode !== (state.mode === "live") ||
@@ -362,6 +387,227 @@ export class Billing {
       throw new Error("Stripe no devolvió una página de pago.");
     return session.url;
   }
+  private async ensureCustomer(stripe: Stripe, u: any) {
+    if (u.stripe_customer) return;
+    const customer = await stripe.customers.create(
+      {
+        email: u.email,
+        name: u.name,
+        metadata: { essoria_user: u.id, brand: "essoria" },
+      },
+      { idempotencyKey: "essoria-customer-" + u.id },
+    );
+    this.portal.store.db
+      .prepare("UPDATE customers SET stripe_customer=? WHERE id=?")
+      .run(customer.id, u.id);
+    u.stripe_customer = customer.id;
+  }
+
+  private pendingOrder(user: string) {
+    return this.portal.store.db
+      .prepare(
+        "SELECT * FROM message_orders WHERE user_id=? AND state IN ('open','processing')",
+      )
+      .get(user) as Order | undefined;
+  }
+
+  private validateOrder(
+    u: any,
+    order: Order,
+    session: Stripe.Checkout.Session,
+  ) {
+    if (
+      !session.id ||
+      (order.session && session.id !== order.session) ||
+      session.mode !== "payment" ||
+      session.livemode !== (this.publicState().mode === "live") ||
+      order.user_id !== u.id ||
+      !u.stripe_customer ||
+      idOf(session.customer) !== u.stripe_customer ||
+      session.client_reference_id !== order.id ||
+      session.currency !== plan.currency ||
+      session.amount_total !== order.cents ||
+      session.automatic_tax?.enabled ||
+      session.adaptive_pricing?.enabled
+    )
+      throw new Error("El pago de Stripe no coincide con tu recarga.");
+  }
+
+  private async readOrder(u: any, order: Order, failed = false) {
+    const s = await this.stripe!.checkout.sessions.retrieve(order.session!, {
+      expand: ["payment_intent.latest_charge"],
+    });
+    this.validateOrder(u, order, s);
+    const db = this.portal.store.db;
+    if (s.status === "open") return s;
+    if (s.status !== "complete" || s.payment_status !== "paid") {
+      db.prepare(
+        "UPDATE message_orders SET state=? WHERE id=? AND state IN ('open','processing')",
+      ).run(
+        s.status === "expired" ? "expired" : failed ? "failed" : "processing",
+        order.id,
+      );
+      return s;
+    }
+    const intent = s.payment_intent;
+    const charge = typeof intent === "object" && intent?.latest_charge;
+    if (
+      !intent ||
+      typeof intent === "string" ||
+      intent.status !== "succeeded" ||
+      !intent.id ||
+      intent.amount_received !== order.cents ||
+      intent.currency !== plan.currency ||
+      idOf(intent.customer) !== u.stripe_customer ||
+      !charge ||
+      typeof charge === "string" ||
+      !charge.id ||
+      !charge.paid ||
+      !charge.captured ||
+      charge.amount !== order.cents ||
+      charge.currency !== plan.currency ||
+      !Number.isSafeInteger(charge.amount_refunded) ||
+      charge.amount_refunded < 0 ||
+      charge.amount_refunded > order.cents ||
+      idOf(charge.payment_intent) !== intent.id ||
+      idOf(charge.customer) !== u.stripe_customer
+    )
+      throw new Error("Falta confirmar la recarga con Stripe.");
+    // The session and intent are unique. Late success events cannot undo a refund or hold.
+    this.portal.store.transaction(() => {
+      const credited = db
+        .prepare(
+          `UPDATE message_orders SET state='paid',intent=?,credited=?,blocked=?
+      WHERE id=? AND state<>'paid'`,
+        )
+        .run(
+          intent.id,
+          Math.floor(
+            (order.messages * (order.cents - charge.amount_refunded)) /
+              order.cents,
+          ),
+          charge.disputed ? "disputed" : null,
+          order.id,
+        );
+      if (credited.changes && !charge.disputed)
+        this.portal.credits!.adjusted(
+          u.id,
+          u.email,
+          charge.amount_refunded < order.cents,
+        );
+    });
+    return s;
+  }
+
+  async topUp(user: any, messages: number, cents: number) {
+    const pack = packs.find(
+      (p) => p.messages === messages && p.cents === cents,
+    );
+    if (!pack || !this.options.messagePricing)
+      throw new Error("Actualiza la página para ver los paquetes vigentes.");
+    return this.forUser(user.id, async (u) => {
+      if (
+        !this.portal.usesMessages(u) ||
+        !this.portal.entitled(u) ||
+        this.attempt(u.id)
+      )
+        throw new Error("Revisa primero el estado de tu plan actual.");
+      const stripe = await this.verified();
+      await this.ensureCustomer(stripe, u);
+      const db = this.portal.store.db;
+      let order = this.pendingOrder(u.id);
+      if (order?.session) {
+        const prior = await this.readOrder(u, order);
+        if (prior.status === "open") {
+          if (order.messages === messages && order.cents === cents)
+            return this.stripeUrl(prior);
+          const ended = await stripe.checkout.sessions.expire(prior.id);
+          if (ended.status !== "expired")
+            throw new Error("El pago anterior sigue abierto.");
+          db.prepare(
+            "UPDATE message_orders SET state='expired' WHERE id=? AND state='open'",
+          ).run(order.id);
+        } else if (prior.status !== "expired") {
+          throw new Error(
+            "Ya recibimos el pedido anterior. Actualiza tu saldo antes de volver a comprar.",
+          );
+        }
+        order = undefined;
+      }
+      // A session URL is never handed out until its ID has been persisted.
+      if (
+        order &&
+        (order.messages !== messages ||
+          order.cents !== cents ||
+          Date.now() - order.created > 240000)
+      ) {
+        db.prepare(
+          "UPDATE message_orders SET state='expired' WHERE id=? AND session IS NULL",
+        ).run(order.id);
+        order = undefined;
+      }
+      if (!order) {
+        const id =
+          "essoria-pack-" +
+          randomUUID() +
+          "-" +
+          Array.from(randomBytes(8), (b) =>
+            String.fromCharCode(97 + (b % 26)),
+          ).join("");
+        db.prepare(
+          "INSERT INTO message_orders(id,user_id,messages,cents,created) VALUES(?,?,?,?,?)",
+        ).run(id, u.id, messages, cents, Date.now());
+        order = this.pendingOrder(u.id)!;
+      }
+      const label = messages.toLocaleString("es-MX") + " envíos";
+      const session = await stripe.checkout.sessions.create(
+        {
+          mode: "payment",
+          customer: u.stripe_customer,
+          client_reference_id: order.id,
+          integration_identifier: "essoria-pack-" + order.id.slice(-8),
+          expires_at: Math.ceil((order.created + checkoutWindow) / 1000),
+          automatic_tax: { enabled: false },
+          adaptive_pricing: { enabled: false },
+          line_items: [
+            {
+              quantity: 1,
+              price_data: {
+                currency: plan.currency,
+                unit_amount: cents,
+                product_data: {
+                  name: "Essoria · " + label,
+                  description: "Saldo compartido sin vencimiento. Pago único.",
+                  metadata: { brand: "essoria" },
+                },
+              },
+            },
+          ],
+          custom_text: {
+            submit: {
+              message: `Pago único de ${money(cents)}. Sin renovación automática. [Condiciones](https://essoria.app/terminos)`,
+            },
+          },
+          success_url: this.accountUrl + "?checkout=returned#facturacion",
+          cancel_url: this.accountUrl + "?checkout=cancelled#facturacion",
+          locale: "es",
+        },
+        { idempotencyKey: order.id },
+      );
+      this.validateOrder(u, order, session);
+      if (
+        session.status !== "open" ||
+        !db
+          .prepare(
+            "UPDATE message_orders SET session=? WHERE id=? AND state='open' AND session IS NULL",
+          )
+          .run(session.id, order.id).changes
+      )
+        throw new Error("Actualiza tu saldo antes de continuar.");
+      return this.stripeUrl(session);
+    });
+  }
+
   private requireQuantity(u: any, quantity: number) {
     if (this.portal.numbers(u).length > quantity)
       throw new Error(
@@ -370,6 +616,10 @@ export class Billing {
     this.portal.capacity.checkOrder(u.id, quantity);
   }
   async checkout(user: any, quantity = 1, quote?: unknown): Promise<string> {
+    if (this.options.messagePricing)
+      throw new Error(
+        "Actualiza la página para elegir una recarga de mensajes.",
+      );
     return this.forUser(user.id, async (u) => {
       if (u.owner_access === 1)
         throw new Error("Tu acceso de propietario ya está activo.");
@@ -381,21 +631,8 @@ export class Billing {
         );
       this.requireQuantity(u, quantity);
       const db = this.portal.store.db;
-      if (!u.stripe_customer) {
-        const customer = await stripe.customers.create(
-          {
-            email: u.email,
-            name: u.name,
-            metadata: { essoria_user: u.id, brand: "essoria" },
-          },
-          { idempotencyKey: "essoria-customer-" + u.id },
-        );
-        db.prepare("UPDATE customers SET stripe_customer=? WHERE id=?").run(
-          customer.id,
-          u.id,
-        );
-        u.stripe_customer = customer.id;
-      } else {
+      if (!u.stripe_customer) await this.ensureCustomer(stripe, u);
+      else {
         // A lost webhook must not open a second subscription.
         const existing = await stripe.subscriptions.list({
           customer: u.stripe_customer,
@@ -482,6 +719,8 @@ export class Billing {
   ): Promise<string> {
     return this.forUser(user.id, async (u) => {
       const changing = quantity !== undefined;
+      if (changing && this.options.messagePricing)
+        throw new Error("Ya no se venden instancias adicionales.");
       let undoReservation: (() => void) | undefined;
       if (cancel && changing) throw new Error("Elige una sola operación.");
       if (changing) checkQuote(quantity, quote, u.paid_until);
@@ -593,6 +832,21 @@ export class Billing {
         return;
       }
       const stripe = await this.verified(false);
+      if (this.options.messagePricing) {
+        const order = this.pendingOrder(u.id);
+        if (order?.session) {
+          const session = await this.readOrder(u, order);
+          if (session.status === "open") {
+            const expired = await stripe.checkout.sessions.expire(session.id);
+            if (expired.status !== "expired")
+              throw new Error("El pago sigue abierto.");
+          } else if (session.status !== "expired") {
+            throw new Error(
+              "Hay una recarga en proceso o recién pagada. Actualiza tu saldo antes de eliminar la cuenta.",
+            );
+          }
+        }
+      }
       const pending = this.attempt(u.id);
       if (pending) {
         const session = await this.openSession(stripe, u, pending);
@@ -661,6 +915,11 @@ export class Billing {
         .prepare("SELECT * FROM customers WHERE id=? AND stripe_customer=?")
         .get(user.id, user.stripe_customer);
       if (!latest) return;
+      if (this.options.messagePricing) {
+        const order = this.pendingOrder(user.id);
+        if (order?.session) await this.readOrder(latest, order);
+        if (!latest.stripe_subscription) return;
+      }
       let subscription = latest.stripe_subscription as string | null;
       if (!isSubscriptionOpen(latest)) {
         const list = await stripe.subscriptions.list({
@@ -726,6 +985,28 @@ export class Billing {
     if (!billingEvents.some((t) => t === event.type))
       return this.record(event.id);
     const object = event.data.object as any;
+    if (
+      this.options.messagePricing &&
+      event.type.startsWith("checkout.session.") &&
+      object.mode === "payment"
+    ) {
+      const order = db
+        .prepare("SELECT * FROM message_orders WHERE session=?")
+        .get(object.id) as Order | undefined;
+      if (order && order.state !== "paid") {
+        const user = db
+          .prepare("SELECT * FROM customers WHERE id=?")
+          .get(order.user_id);
+        if (!user || idOf(object.customer) !== user.stripe_customer)
+          throw new InvalidWebhook("Unexpected payment customer");
+        await this.readOrder(
+          user,
+          order,
+          event.type === "checkout.session.async_payment_failed",
+        );
+      }
+      return this.record(event.id);
+    }
     if (event.type === "checkout.session.expired") {
       db.prepare("DELETE FROM billing_attempts WHERE session=?").run(object.id);
       return this.record(event.id);
@@ -735,7 +1016,7 @@ export class Billing {
       refund = event.type === "charge.refunded";
     if (
       (warning && object.actionable === false) ||
-      (refund && !object.refunded)
+      (refund && !object.refunded && !this.options.messagePricing)
     )
       return this.record(event.id);
     const charge =
@@ -749,6 +1030,82 @@ export class Billing {
           .get(customer)
       : undefined;
     if (!u) return this.record(event.id);
+    if (
+      this.options.messagePricing &&
+      (refund || warning || dispute) &&
+      idOf(charge.payment_intent)
+    ) {
+      const intent = idOf(charge.payment_intent);
+      const find = () =>
+        db
+          .prepare("SELECT * FROM message_orders WHERE intent=? AND user_id=?")
+          .get(intent, String(u.id));
+      let order = find();
+      if (!order) {
+        // A refund or dispute can arrive before the Checkout webhook.
+        const pending = this.pendingOrder(String(u.id));
+        if (pending?.session) await this.readOrder(u, pending);
+        order = find();
+      }
+      if (order) {
+        if (charge.currency !== plan.currency || charge.amount !== order.cents)
+          throw new InvalidWebhook("Unexpected charge");
+        this.portal.store.transaction(() => {
+          if (refund) {
+            const refunded = charge.amount_refunded;
+            if (
+              !Number.isSafeInteger(refunded) ||
+              refunded < 0 ||
+              refunded > charge.amount
+            )
+              throw new InvalidWebhook();
+            db.prepare(
+              "UPDATE message_orders SET credited=MIN(credited,?) WHERE intent=?",
+            ).run(
+              Math.floor(
+                (Number(order.messages) * (charge.amount - refunded)) /
+                  charge.amount,
+              ),
+              intent,
+            );
+            this.portal.credits!.adjusted(String(u.id), String(u.email), false);
+          } else if (
+            dispute &&
+            event.type === "charge.dispute.closed" &&
+            object.status === "won"
+          ) {
+            db.prepare(
+              "INSERT OR IGNORE INTO billing_resolutions VALUES(?,?)",
+            ).run(object.id, String(u.id));
+            const restored = db
+              .prepare(
+                "UPDATE message_orders SET blocked=NULL WHERE intent=? AND blocked IN (?,'disputed')",
+              )
+              .run(intent, object.id);
+            if (restored.changes && Number(order.credited) > 0)
+              this.portal.credits!.adjusted(
+                String(u.id),
+                String(u.email),
+                true,
+              );
+          } else if (
+            warning ||
+            !db
+              .prepare(
+                "SELECT 1 FROM billing_resolutions WHERE dispute=? AND user_id=?",
+              )
+              .get(object.id, String(u.id))
+          ) {
+            db.prepare(
+              "UPDATE message_orders SET blocked=? WHERE intent=?",
+            ).run(object.id, intent);
+          }
+          this.record(event.id);
+        });
+        return;
+      }
+      if (refund && !object.refunded) return this.record(event.id);
+    }
     let subscription = event.type.startsWith("customer.subscription.")
       ? object.id
       : invoiceSubscription(object);

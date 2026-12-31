@@ -8,6 +8,8 @@ import {
   plan,
   referralDays,
   trialDays,
+  monthlyFree,
+  packs,
 } from "./plan.js";
 import {
   privacy,
@@ -80,7 +82,7 @@ function profileBody(state: Availability) {
     <p>Conecta tu IA con <strong>tus chats.</strong></p>
     <nav aria-label="Enlaces de Essoria">
       <a class="profile-trial" href="${signupUrl(state)}">${icon("agent")}
-        <span>${state.signupOpen ? `Probar ${trialDays(state.trialRef)} días gratis<small>Sin tarjeta · Cuentas nuevas</small>` : "Solicitar acceso a Essoria"}</span>${icon("next")}
+        <span>${state.signupOpen ? `${state.messagePricing ? `${monthlyFree} envíos gratis al mes` : `Probar ${trialDays(state.trialRef)} días gratis`}<small>Sin tarjeta · Cuentas nuevas</small>` : "Solicitar acceso a Essoria"}</span>${icon("next")}
       </a>
       ${profileLinks
         .map(
@@ -242,13 +244,34 @@ function publicPages(state: Availability) {
         "Configura Essoria en Muse, Grok, ChatGPT, Claude, Codex, Gemini CLI o Cursor por MCP y OAuth. Tú eliges qué canales puede leer tu agente.",
       body: `<div class="document-opening"><p class="eyebrow">Agentes</p><h1>Elige tu agente.</h1><p class="lead">Necesitas un cliente con MCP remoto y OAuth. La disponibilidad de conectores depende de tu plan y proveedor.</p></div>${guideList}<p class="guide-note">Elige las conexiones que podrá leer el agente. Si también necesita responder, activa el permiso para los canales de Meta o el envío por QR. <a href="/docs">Guía de conexión</a> · <a href="/guias">Ejemplos por agente</a></p>`,
     },
-    "/precios": {
-      title: "Precios de WhatsApp por QR",
-      description: `${state.paidPlan ? "Essoria" : "Precio propuesto de Essoria"} para WhatsApp por QR. Un número cuesta ${amountLabel()} al mes y dos suman ${amountLabel(2)}. El servicio de IA se paga aparte.`,
-      body: `<div class="document-opening"><h1>Precios</h1>${state.signupOpen ? `<p class="lead">${trialDays(state.trialRef)} días sin tarjeta</p>` : ""}</div>
+    "/precios": state.messagePricing
+      ? {
+          title: "Precios por mensaje",
+          updated: "2026-12-31",
+          description: `${monthlyFree} envíos gratis al mes o recargas desde ${money(packs[0].cents)} por ${packs[0].messages} mensajes. Comparte tu saldo entre cuentas.`,
+          body: `<div class="document-opening"><h1>Precios por mensaje</h1><p class="lead">Recibir, consultar y buscar mensajes es gratis.</p></div>
+      ${pricing(state, true)}
+      <div class="faqs price-questions">
+        <details><summary>¿Qué se descuenta? ${icon("down")}</summary>
+          <p>Un envío por cada mensaje que el canal acepta, lo envíes tú o tu agente. Recibir, consultar y reintentar la misma operación es gratis.</p></details>
+        <details><summary>¿Qué incluye el plan gratis? ${icon("down")}</summary>
+          <p>Un WhatsApp por QR o Cloud, un Instagram profesional y una página de Facebook. Comparten ${monthlyFree} envíos. Se renuevan el día 1 a las 00:00 UTC y no se acumulan. Los canales oficiales requieren <a href="/acceso-meta">acceso a Meta</a>.</p></details>
+        <details><summary>¿Caducan las recargas? ${icon("down")}</summary>
+          <p>No. Las recargas se suman y el saldo no vence. Al comprar pasas a prepago y dejas de recibir los ${monthlyFree} envíos gratuitos. Puedes <a href="/guias/dos-numeros-whatsapp">conectar más cuentas</a> sin pagar por número, según disponibilidad.</p></details>
+        <details><summary>¿Qué pasa si se agota mi saldo? ${icon("down")}</summary>
+          <p>Te avisamos por correo cuando te queden 100 envíos y de nuevo al llegar a 50. Cuando se agoten, tienes 15 días para recargar. Puedes recibir y consultar mensajes. Te avisamos al llegar a cero y 72 horas antes del cambio.</p>
+          <p>Si no recargas, vuelves al plan gratis. En <a href="/app/cuenta#facturacion">Mi cuenta</a> elige una conexión por canal. Las demás se desconectan. El historial guardado sigue disponible durante el plazo de cada canal. Los ${monthlyFree} envíos comienzan el primer día del mes siguiente.</p></details>
+        <details><summary>¿Hay otros límites o costos? ${icon("down")}</summary>
+          <p>Por QR puedes enviar hasta ${plan.qrHourlyRequests} mensajes por hora y número, con ${plan.qrIntervalSeconds} segundos entre solicitudes. Las tarifas externas y el proveedor de IA se pagan por separado. <a href="/terminos#envios">Ver condiciones</a></p></details>
+      </div>`,
+        }
+      : {
+          title: "Precios de WhatsApp por QR",
+          description: `${state.paidPlan ? "Essoria" : "Precio propuesto de Essoria"} para WhatsApp por QR. Un número cuesta ${amountLabel()} al mes y dos suman ${amountLabel(2)}. El servicio de IA se paga aparte.`,
+          body: `<div class="document-opening"><h1>Precios</h1>${state.signupOpen ? `<p class="lead">${trialDays(state.trialRef)} días sin tarjeta</p>` : ""}</div>
       ${pricing(state, true)}
       <article class="reading-copy"><p><a href="/guias/dos-numeros-whatsapp">Dos números por ${amountLabel(2)} al mes</a> · <a href="/terminos">Pago y cancelación</a> · <a href="/contacto">Contacto</a></p></article>`,
-    },
+        },
     "/docs": {
       title: "Cómo vincular WhatsApp y autorizar un agente de IA",
       updated: "2026-12-30",
@@ -280,11 +303,11 @@ function publicPages(state: Availability) {
     "/privacidad": privacy,
     "/eliminacion-de-datos": deletion,
     "/terminos": {
-      updated: "2026-12-30",
+      updated: state.messagePricing ? "2026-12-31" : "2026-12-30",
       title: "Términos de uso de Essoria",
       description:
         "Condiciones de uso de Essoria, acceso por QR, permisos, facturación y límites del servicio.",
-      body: `<div class="document-opening"><h1>Condiciones para conectar.</h1><p>Versión del 30 de diciembre de 2026.</p></div><article class="reading-copy"><h2>Tu cuenta y tus permisos</h2><p>Debes contar con autorización para vincular cada número o canal y compartir su contenido con el proveedor del agente que elijas. Conserva tu contraseña en privado. Las acciones de tus agentes están bajo los permisos y las instrucciones que tú les concedas.</p><h2 id="envios">Qué ofrece Essoria</h2><p>Conexión QR a WhatsApp y herramientas para clientes MCP compatibles. La prueba estándar dura siete días desde el registro cuando esté habilitado. Si creas tu cuenta con una invitación vigente que ofrece ${referralDays} días de prueba, ese es el plazo total. Las promociones no se acumulan ni amplían pruebas de cuentas existentes. La prueba incluye un número QR sin tarjeta. El plan de pago incluye una línea QR por instancia. En ambos casos, los envíos por QR no tienen tope mensual. Requieren al menos ${plan.qrIntervalSeconds} segundos entre solicitudes y admiten hasta ${plan.qrHourlyRequests} por hora y número. El QR es un método de vinculación no oficial y WhatsApp puede restringir tu cuenta. Essoria no está afiliada a WhatsApp ni a Meta. Consulta las <a href="https://www.whatsapp.com/legal/messaging-guidelines?lang=es_LA">normas de mensajería</a> y los <a href="/guias/whatsapp-qr-o-api">riesgos de la conexión QR</a>. Cuando se habiliten los canales oficiales, compartirán ${plan.officialSendRequests.toLocaleString("es-MX")} respuestas por empresa durante la prueba y la misma cantidad en cada período mensual de pago. Los envíos por QR se cuentan por separado. Solo se contabilizan solicitudes únicas admitidas, incluso con resultado incierto. Las lecturas y las respuestas recibidas no consumen el saldo. Al llegar a un límite se pausa el envío correspondiente sin cobrar excedentes. Hay hasta cinco conexiones de agente por empresa. El consumo de IA se paga aparte.</p><h2>Mensajería de Meta</h2><p>La bandeja de Messenger, Instagram profesional y WhatsApp Business Platform está reservada a cuentas de prueba autorizadas hasta obtener aprobación y habilitar el acceso público. Puedes responder a quienes escriben a tu negocio durante la ventana de atención. La creación de plantillas queda sujeta a la revisión de Meta. Los canales oficiales requieren autorización del negocio. Puedes habilitar por separado la lectura y la respuesta de un agente por MCP para atender tus conversaciones. La lectura puede incluir fotos, audios, videos y documentos. El permiso opcional de historial incluye los mensajes anteriores disponibles en Instagram y Messenger y los que WhatsApp Business haya compartido al conectar la aplicación. Usa únicamente proveedores y configuraciones que permitan cumplir las condiciones del canal y las obligaciones de privacidad. No autorices el uso de mensajes para entrenar modelos ni para fines ajenos a la atención del negocio. Respeta las <a href="https://business.whatsapp.com/policy">políticas de mensajería de WhatsApp</a> y las condiciones de cada plataforma. Solo conecta activos bajo tu administración. Las condiciones y los posibles cargos de la plataforma externa se rigen por tu relación con ese proveedor.</p><h2>Uso permitido</h2><p>No uses el servicio para envíos masivos por QR, mensajes no solicitados, fraude, suplantación, acoso o acceso a cuentas ajenas. Cumple las condiciones de WhatsApp y respeta la voluntad de los destinatarios. Tener acceso técnico a un grupo o contacto no autoriza cualquier tratamiento o mensaje.</p><h2>Disponibilidad</h2><p>Las nuevas conexiones QR están sujetas a disponibilidad. Antes de contratar revisamos que haya espacio para tu empresa. Es posible que debas volver a vincular el teléfono. No garantizamos un historial completo ni disponibilidad continua. La aceptación por el transporte, entrega y lectura son estados distintos. No se deben reintentar automáticamente envíos con resultado incierto.</p><h2>Suscripción mensual</h2><p>${state.paidPlan ? "La primera instancia cuesta" : "El precio previsto para la primera instancia es"} ${amountLabel()} al mes y cada adicional ${money(plan.extraPrice)}, precios finales en dólares estadounidenses. No se cobra al terminar la prueba. Al confirmar en Stripe comienza la suscripción de pago en Stripe, termina la prueba y se autoriza la renovación mensual hasta que la canceles. Stripe muestra el ajuste proporcional de los cambios de cantidad antes de confirmarlos. Una reducción puede generar saldo a favor para próximas facturas.</p><p>Quitar un teléfono o eliminar una instancia no cambia la cantidad contratada. Puedes reducirla o cancelar la renovación en <a href="/app/cuenta#facturacion">Mi cuenta</a>. Si cancelas la renovación conservas acceso hasta el fin del período pagado. Eliminar la cuenta cancela de inmediato la suscripción. Los impagos, reembolsos y disputas pueden suspender el servicio. Revisa los <a href="/precios">precios y límites</a>.</p><h2>Cerrar la cuenta</h2><p>Puedes revocar agentes, pausar WhatsApp o eliminar tu cuenta. Si no se puede retirar el dispositivo remotamente, deberás hacerlo desde WhatsApp → Dispositivos vinculados. Para incidencias y solicitudes de cancelación o reembolso, usa <a href="/contacto">Contacto</a>.</p></article>`,
+      body: `<div class="document-opening"><h1>Condiciones para conectar.</h1><p>Versión del ${state.messagePricing ? 31 : 30} de diciembre de 2026.</p></div><article class="reading-copy"><h2>Tu cuenta y tus permisos</h2><p>Debes contar con autorización para vincular cada número o canal y compartir su contenido con el proveedor del agente que elijas. Conserva tu contraseña en privado. Las acciones de tus agentes están bajo los permisos y las instrucciones que tú les concedas.</p><h2 id="envios">Qué ofrece Essoria</h2><p>Conexión QR a WhatsApp y herramientas para clientes MCP compatibles. ${state.messagePricing ? `El plan gratis incluye ${monthlyFree} envíos al mes por cliente entre todos los canales, un WhatsApp por QR o Cloud, una cuenta profesional de Instagram y una página de Facebook, donde estén disponibles. La cuota se renueva el primer día de cada mes a las 00:00 UTC sin acumularse. Al comprar pasas a prepago. Los envíos por QR` : `La prueba estándar dura siete días desde el registro cuando esté habilitado. Si creas tu cuenta con una invitación vigente que ofrece ${referralDays} días de prueba, ese es el plazo total. Las promociones no se acumulan ni amplían pruebas de cuentas existentes. La prueba incluye un número QR sin tarjeta. El plan de pago incluye una línea QR por instancia. En ambos casos, los envíos por QR no tienen tope mensual.`} Requieren al menos ${plan.qrIntervalSeconds} segundos entre solicitudes y admiten hasta ${plan.qrHourlyRequests} por hora y número. El QR es un método de vinculación no oficial y WhatsApp puede restringir tu cuenta. Essoria no está afiliada a WhatsApp ni a Meta. Consulta las <a href="https://www.whatsapp.com/legal/messaging-guidelines?lang=es_LA">normas de mensajería</a> y los <a href="/guias/whatsapp-qr-o-api">riesgos de la conexión QR</a>. ${state.messagePricing ? "Se descuenta un envío por cada mensaje saliente aceptado por el canal desde Essoria, incluido el que envía un agente. Al tramitarlo se reserva saldo. Recibir, consultar y reintentar con la misma referencia no genera cargos. Si el resultado es incierto, solo se descuenta al confirmar la aceptación. Una aceptación no garantiza la entrega. Sin saldo puedes consultar y recibir mensajes." : `Cuando se habiliten los canales oficiales, compartirán ${plan.officialSendRequests.toLocaleString("es-MX")} respuestas por empresa durante la prueba y la misma cantidad en cada período mensual de pago. Los envíos por QR se cuentan por separado. Solo se contabilizan solicitudes únicas admitidas, incluso con resultado incierto. Las lecturas y las respuestas recibidas no consumen el saldo. Al llegar a un límite se pausa el envío correspondiente sin cobrar excedentes.`} Hay hasta cinco conexiones de agente por empresa. El consumo de IA se paga aparte.</p><h2>Mensajería de Meta</h2><p>La bandeja de Messenger, Instagram profesional y WhatsApp Business Platform está reservada a cuentas de prueba autorizadas hasta obtener aprobación y habilitar el acceso público. Puedes responder a quienes escriben a tu negocio durante la ventana de atención. La creación de plantillas queda sujeta a la revisión de Meta. Los canales oficiales requieren autorización del negocio. Puedes habilitar por separado la lectura y la respuesta de un agente por MCP para atender tus conversaciones. La lectura puede incluir fotos, audios, videos y documentos. El permiso opcional de historial incluye los mensajes anteriores disponibles en Instagram y Messenger y los que WhatsApp Business haya compartido al conectar la aplicación. Usa únicamente proveedores y configuraciones que permitan cumplir las condiciones del canal y las obligaciones de privacidad. No autorices el uso de mensajes para entrenar modelos ni para fines ajenos a la atención del negocio. Respeta las <a href="https://business.whatsapp.com/policy">políticas de mensajería de WhatsApp</a> y las condiciones de cada plataforma. Solo conecta activos bajo tu administración. Las condiciones y los posibles cargos de la plataforma externa se rigen por tu relación con ese proveedor.</p><h2>Uso permitido</h2><p>No uses el servicio para envíos masivos por QR, mensajes no solicitados, fraude, suplantación, acoso o acceso a cuentas ajenas. Cumple las condiciones de WhatsApp y respeta la voluntad de los destinatarios. Tener acceso técnico a un grupo o contacto no autoriza cualquier tratamiento o mensaje.</p><h2>Disponibilidad</h2><p>Las nuevas conexiones QR están sujetas a disponibilidad. ${state.messagePricing ? "Las recargas cubren mensajes y no reservan espacio para nuevos teléfonos." : "Antes de contratar revisamos que haya espacio para tu empresa."} Es posible que debas volver a vincular el teléfono. No garantizamos un historial completo ni disponibilidad continua. La aceptación por el transporte, entrega y lectura son estados distintos. No se deben reintentar automáticamente envíos con resultado incierto.</p>${state.messagePricing ? `<h2>Recargas de mensajes</h2><p>${packs.map((p) => p.messages.toLocaleString("es-MX") + " envíos por " + money(p.cents)).join(" · ")}. El importe es un pago único en dólares estadounidenses que confirmas en Stripe. No hay renovación automática. El saldo pagado se comparte entre las conexiones del cliente, se acumula y no caduca mientras exista la cuenta. En prepago se pueden conectar más cuentas sin pagar por número, según la capacidad y las autorizaciones disponibles. Si se agota el saldo, tienes 15 días para recargar. Mientras tanto podrás recibir y consultar mensajes, y se pausarán los envíos. Te avisaremos por correo al quedar 100 y 50 envíos, al agotarse y 72 horas antes de que venza el plazo. Si no recargas, vuelves al plan gratis y se desconectan las cuentas adicionales. Elige en <a href="/app/cuenta#facturacion">Mi cuenta</a> qué conexiones conservar o se aplicará la selección indicada. El cambio de plan conserva el historial guardado con los plazos de cada canal. Los ${monthlyFree} envíos mensuales estarán disponibles el primer día del mes siguiente a las 00:00 UTC.</p><p>Los reembolsos y disputas pueden reducir o bloquear el saldo de la compra correspondiente. Si tienes un plan o una prueba anterior, conservas sus beneficios vigentes. Puedes gestionar una suscripción previa desde <a href="/app/cuenta#facturacion">Mi cuenta</a>. Eliminar tu cuenta cancela tu suscripción y borra tu saldo. Para aclarar un pago contacta con soporte antes de eliminarla.</p>` : `<h2>Suscripción mensual</h2><p>${state.paidPlan ? "La primera instancia cuesta" : "El precio previsto para la primera instancia es"} ${amountLabel()} al mes y cada adicional ${money(plan.extraPrice)}, precios finales en dólares estadounidenses. No se cobra al terminar la prueba. Al confirmar en Stripe comienza la suscripción de pago en Stripe, termina la prueba y se autoriza la renovación mensual hasta que la canceles. Stripe muestra el ajuste proporcional de los cambios de cantidad antes de confirmarlos. Una reducción puede generar saldo a favor para próximas facturas.</p><p>Quitar un teléfono o eliminar una instancia no cambia la cantidad contratada. Puedes reducirla o cancelar la renovación en <a href="/app/cuenta#facturacion">Mi cuenta</a>. Si cancelas la renovación conservas acceso hasta el fin del período pagado. Eliminar la cuenta cancela de inmediato la suscripción. Los impagos, reembolsos y disputas pueden suspender el servicio. Revisa los <a href="/precios">precios y límites</a>.</p>`}<h2>Cerrar la cuenta</h2><p>Puedes revocar agentes, pausar WhatsApp o eliminar tu cuenta. Si no se puede retirar el dispositivo remotamente, deberás hacerlo desde WhatsApp → Dispositivos vinculados. Para incidencias y solicitudes de cancelación o reembolso, usa <a href="/contacto">Contacto</a>.</p></article>`,
     },
     "/estado": {
       title: "Estado del servicio",
@@ -405,13 +428,13 @@ function shell(
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
-        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.7"><script src="/assets/workspace.js?v=5.8" type="module"></script>'
-        : `<link rel="stylesheet" href="/assets/home.css?v=5.0"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.8"><script src="/assets/workspace.js?v=5.9" type="module"></script>'
+        : `<link rel="stylesheet" href="/assets/home.css?v=5.1"><script src="/assets/home.js?v=${showChats ? "4.3" : "4.2"}" defer></script>`
     }
     ${showChats ? '<link rel="stylesheet" href="/assets/product.css?v=3.0"><script type="module" src="/assets/product.js?v=2.0"></script>' : ""}
     ${profile ? '<link rel="stylesheet" href="/assets/linktree.css?v=1">' : ""}
     ${path === "/app/mensajes" || path === "/app/canales" ? '<link rel="stylesheet" href="/assets/messages.css?v=4.1">' : ""}
-    ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.7" type="module"></script>' : ""}
+    ${guide || isSignIn(path) || ["/estado", "/agentes", "/contacto", "/solicitar-acceso"].includes(path) ? '<script src="/assets/essoria.js?v=3.8" type="module"></script>' : ""}
   ${themeHead}</head><body data-route="${path}"><a class="skip-link" href="#main">Saltar al contenido</a>
   ${profile ? "" : app ? workspaceHeader(path) : header(path, state)}
   <main id="main"${showChats || app || profile ? "" : ' class="page wrap"'}>${body}</main>
@@ -515,9 +538,11 @@ export function siteRouter(
       .type("html")
       .send(
         shell(
-          visit.trialRef
-            ? `Prueba ${referralDays} días gratis sin tarjeta`
-            : "Enlaces",
+          visit.messagePricing
+            ? `${monthlyFree} envíos gratis al mes`
+            : visit.trialRef
+              ? `Prueba ${referralDays} días gratis sin tarjeta`
+              : "Enlaces",
           "Conecta tu IA con tus chats. Prueba Essoria, mira cómo funciona y encuentra la guía de tu agente.",
           profileBody(visit),
           "/linktree",
@@ -625,7 +650,7 @@ export function siteRouter(
       })
       .type("html")
       .send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=4.7"><link rel="stylesheet" href="/assets/messages.css?v=4.1">
+    <title>Registro en WhatsApp Business · Essoria</title><link rel="stylesheet" href="/assets/essoria.css?v=4.8"><link rel="stylesheet" href="/assets/messages.css?v=4.1">
     ${state.diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
     ${themeHead}<script type="module" src="/assets/whatsapp-signup.js?v=3.2"></script></head>
     <body class="mc-embedded" data-route="/app/whatsapp"><main><div class="theme-row"><a href="/app/canales">← Volver a Conexiones</a>${themeButton}</div>

@@ -23,6 +23,7 @@ import {
   GraphError,
   type Asset,
   type Flow,
+  type Kind,
   type MetaConfig,
 } from "./meta-graph.js";
 
@@ -90,7 +91,7 @@ export class Meta {
     this.inbox = new MetaInbox(
       this.store,
       portal.options.diagnostics?.failure,
-      (customer) => {
+      (customer, key) => {
         const user = this.store.db
           .prepare("SELECT * FROM customers WHERE id=?")
           .get(customer);
@@ -101,8 +102,9 @@ export class Meta {
         )
           throw noAccess();
         // The time-limited Meta review pass is inbox-only and never a paid plan.
-        this.portal.reserveReply(user);
+        this.portal.reserveReply(user, key);
       },
+      portal.credits && ((key, ok) => portal.credits!.settle(key, ok)),
     );
     if (config) this.graph = new MetaGraph(config, portal.config.publicUrl);
     this.sync = new MetaSync(
@@ -250,6 +252,70 @@ export class Meta {
     const { channels } = assetDisplay(asset);
     return this.sync.profile(channels[0]!.key)?.name || asset.name;
   }
+  hasCloud(customer: string) {
+    return this.channels(customer).some(
+      (a) => a.kind === "whatsapp" && !!a.token,
+    );
+  }
+  connectedRoutes(customer: string) {
+    return this.channels(customer)
+      .filter((a) => a.token)
+      .flatMap((a) => this.sync.display(customer, a, false).channels)
+      .filter((c) => !c.archived);
+  }
+  // A Page may supply two separate inboxes, and a WhatsApp subscription
+  // can serve several phones. Never unsubscribe a group still in use.
+  retainRoutes(customer: string, keep: Record<Kind, string | null>) {
+    const detach = new Map<string, Asset>();
+    const live = new Set<string>();
+    const removed: string[] = [];
+    for (const asset of this.channels(customer)) {
+      if (!asset.token) continue;
+      const { key, channels } = assetDisplay(asset);
+      const extra = channels.filter(
+        (c) => !c.archived && keep[c.kind] !== c.key,
+      );
+      const retained = channels.some(
+        (c) => !c.archived && keep[c.kind] === c.key,
+      );
+      if (retained) live.add(group(asset));
+      if (!extra.length) continue;
+      if (this.busy.has(group(asset))) throw new Error("Conexión en curso");
+      for (const c of extra) removed.push(this.inbox.archive(customer, c.key));
+      const archived = [...(asset.archived ?? []), ...extra.map((c) => c.kind)];
+      this.store.put("meta-channel", customer, key, {
+        ...asset,
+        archived,
+        ...(!retained && { token: "", expires: 0 }),
+      });
+      if (!retained) {
+        this.sync.forget(customer, key);
+        this.store.clear("meta-operation", key);
+        detach.set(group(asset), asset);
+      }
+    }
+    if (removed.length) {
+      this.history.forget(removed);
+      this.portal.access.removeChannels(customer, removed);
+      this.store.clear("meta-grant", customer);
+    }
+    return async () => {
+      await Promise.all(
+        [...detach].map(async ([name, asset]) => {
+          if (live.has(name) || !this.graph) return;
+          try {
+            await this.locked(name, () => this.graph!.unsubscribe(asset));
+          } catch (error) {
+            this.portal.options.diagnostics?.failure(
+              "integration",
+              "Provider",
+              error,
+            );
+          }
+        }),
+      );
+    };
+  }
   private channels(customer: string, only?: string | Set<string>): Asset[] {
     const db = this.store.db;
     const sql = "SELECT id FROM slots WHERE kind='meta-channel' AND account=?";
@@ -280,8 +346,9 @@ export class Meta {
       )
         return [];
       const { key, channels } = this.sync.display(user.id, asset, false);
-      return channels.flatMap(
-        ({ kind, name, key: route, connection, handle }) => {
+      return channels
+        .filter((c) => !c.archived)
+        .flatMap(({ kind, name, key: route, connection, handle }) => {
           const id = this.inbox.channelId(user.id, key, route);
           const historyAvailable =
             kind !== "whatsapp" ||
@@ -301,8 +368,7 @@ export class Meta {
                 },
               ]
             : [];
-        },
-      );
+        });
     });
   }
   // A channel ID includes the customer, asset key and generation. Remember
@@ -335,7 +401,7 @@ export class Meta {
     }
     return selected;
   }
-  private installed(customer: string, route: string) {
+  private installed(customer: string, route: string, localRead = false) {
     const link = this.store.get<{ key: string; customer: string }>(
       "meta-route",
       "",
@@ -345,7 +411,7 @@ export class Meta {
     const asset = this.asset(customer, link.key);
     const channel = assetDisplay(asset).channels.find((c) => c.key === route);
     const id = this.inbox.channelId(customer, link.key, route);
-    if (!channel || !id) throw missing();
+    if (!channel || !id || (channel.archived && !localRead)) throw missing();
     return { kind: channel.kind, asset, channel: id };
   }
   private webHistory(req: Request, route: string): HistoryContext {
@@ -614,7 +680,7 @@ export class Meta {
   // Only installed WhatsApp assets, never pending grants or provider credentials.
   operatorPhones(customer: string) {
     return this.channels(customer)
-      .filter((a) => a.kind === "whatsapp")
+      .filter((a) => a.kind === "whatsapp" && !!a.token)
       .map((a) => ({
         name: a.name,
         state:
@@ -705,6 +771,43 @@ export class Meta {
           throw new Error(
             "Este activo ya está conectado a otro espacio. Retíralo allí antes de continuar.",
           );
+        const user = this.portal.user(req);
+        if (user.id !== customer) throw missing();
+        if (this.portal.freeMessages(user)) {
+          const active = this.channels(customer).filter((row) => row.token);
+          const takenKinds = new Set(
+            active
+              .filter((row) => assetKey(row) !== selected)
+              .flatMap((row) =>
+                assetDisplay(row)
+                  .channels.filter((c) => !c.archived)
+                  .map((c) => c.kind),
+              ),
+          );
+          const conflicts = assetDisplay(a).channels.filter((c) =>
+            takenKinds.has(c.kind),
+          );
+          const previous = active.find((row) => assetKey(row) === selected);
+          // Refresh a split Facebook/Instagram installation without reactivating the other route.
+          if (conflicts.some((c) => !previous?.archived?.includes(c.kind)))
+            throw new Error(
+              "El plan gratis permite una conexión de cada tipo. Recarga para conectar más.",
+            );
+          a.archived = conflicts.map((c) => c.kind);
+          if (
+            a.kind === "whatsapp" &&
+            this.portal
+              .numbers(user)
+              .some(
+                (n) =>
+                  this.portal.includedQr(user, n.id) &&
+                  (n.autoStart || this.portal.sessions.hasLinkedSession(n.id)),
+              )
+          )
+            throw new Error(
+              "El plan gratis incluye un WhatsApp. Ya tienes un número por QR.",
+            );
+        }
         return fresh;
       };
       check();
@@ -732,7 +835,11 @@ export class Meta {
           else this.store.remove("meta-grant", customer, session);
         });
       } catch (e) {
-        if (!this.channels(customer).some((row) => group(row) === group(a)))
+        if (
+          !this.channels(customer).some(
+            (row) => row.token && group(row) === group(a),
+          )
+        )
           await this.graph!.unsubscribe(a).catch(() => {});
         throw e;
       }
@@ -774,10 +881,10 @@ export class Meta {
       const shared =
         !standalonePage(a) &&
         this.channels(customer).some(
-          (row) => group(row) === group(a) && assetKey(row) !== id,
+          (row) => row.token && group(row) === group(a) && assetKey(row) !== id,
         );
       let confirmed = false;
-      if (!shared && this.graph) {
+      if (!shared && this.graph && a.token) {
         try {
           await this.graph.unsubscribe(a);
           confirmed = true;
@@ -801,7 +908,9 @@ export class Meta {
   }
   async unsubscribeAccount(customer: string) {
     const channels = this.channels(customer);
-    const distinct = new Map(channels.map((a) => [group(a), a]));
+    const distinct = new Map(
+      channels.filter((a) => a.token).map((a) => [group(a), a]),
+    );
     if (this.graph)
       await Promise.allSettled(
         [...distinct.values()].map((a) => this.graph!.unsubscribe(a)),
@@ -1288,7 +1397,7 @@ export class Meta {
     route("get", "/api/app/meta/threads", (req, res) => {
       const { u } = this.authorize(req),
         v = paging.strict().parse(req.query);
-      const c = this.installed(u.id, v.route);
+      const c = this.installed(u.id, v.route, true);
       res.json({
         ...this.inbox.threads(u.id, v.route, v.offset, 50, false, true),
         sync: this.sync.summary(v.route, c.kind),

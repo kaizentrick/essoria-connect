@@ -13,7 +13,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
     <link rel="stylesheet" href="/assets/operator-users.css?v=1.4">
     <link rel="stylesheet" href="/assets/operator-support.css?v=1.0">
     ${diagnostics ? '<script src="/assets/diagnostics.js?v=1.2" defer></script>' : ""}
-    <script src="/admin.js?v=3.9" type="module"></script>
+    <script src="/admin.js?v=4.0" type="module"></script>
     ${themeHead}
   </head>
   <body>
@@ -39,7 +39,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
         <section id="users" aria-labelledby="show-users" hidden>
           <dl id="user-totals" hidden>
             <div><dt>Registrados</dt><dd id="registered-count"></dd></div>
-            <div><dt>En prueba</dt><dd id="trial-count"></dd></div>
+            <div><dt>Gratis o en prueba</dt><dd id="trial-count"></dd></div>
             <div><dt>Con plan pagado</dt><dd id="paid-count"></dd></div>
             <div><dt>Números vinculados</dt><dd id="linked-count"></dd></div>
           </dl>
@@ -55,7 +55,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
             </label>
             <select id="user-filter" aria-label="Filtrar por acceso">
               <option value="all">Todos los accesos</option>
-              <option value="trial">En prueba</option>
+              <option value="trial">Gratis o en prueba</option>
               <option value="paid">Plan pagado</option>
               <option value="owner">Propietario</option>
               <option value="inactive">Sin acceso activo</option>
@@ -67,7 +67,7 @@ export const adminHtml = (diagnostics = false) => `<!doctype html>
           <p id="users-status" role="status"></p>
           <div id="user-directory" hidden>
             <div class="directory-columns" aria-hidden="true">
-              <span>Usuario</span><span>Registro</span><span>Suscripción</span><span>Consumo</span><span>WhatsApp</span>
+              <span>Usuario</span><span>Registro</span><span>Plan</span><span>Consumo</span><span>WhatsApp</span>
             </div>
             <div id="user-rows"></div>
           </div>
@@ -173,7 +173,7 @@ footer{color:var(--body);font-size:.86rem;margin-top:28px}
 `;
 
 export const adminJs = `
-import { createUserDirectory } from "/assets/operator-users.js?v=1.7";
+import { createUserDirectory } from "/assets/operator-users.js?v=1.8";
 import { createSupportInbox } from "/assets/operator-support.js?v=1.2";
 (() => {
   const sessionPath = "/api/operator/session";

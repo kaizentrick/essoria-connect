@@ -1,5 +1,5 @@
 import { icon, type Availability } from "./home.js";
-import { isTrialPartner, trialDays } from "./plan.js";
+import { isTrialPartner, monthlyFree, trialDays } from "./plan.js";
 
 export const signInPages = {
   entrar: ["Inicia sesión.", "", "Entrar"],
@@ -54,11 +54,14 @@ export function signInBody(mode: LoginPage, state: Availability) {
       : ref?.startsWith("essoria-")
         ? "Essoria"
         : ref;
-  const intro = full
-    ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta.`
-    : register && ref
-      ? `${inviter} · ${trialDays(ref)} días sin tarjeta`
-      : info;
+  const intro =
+    state.messagePricing && (register || enroll)
+      ? `${full ? "Por ahora no hay plazas QR libres. " : ""}${monthlyFree} envíos gratis cada mes. Sin tarjeta.`
+      : full
+        ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta.`
+        : register && ref
+          ? `${inviter} · ${trialDays(ref)} días sin tarjeta`
+          : info;
   return `<div class="auth-layout sign-in"><div>
     <h1>${title}</h1>${intro ? `<p class="lead">${intro}</p>` : ""}
     ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}

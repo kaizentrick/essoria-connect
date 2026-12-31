@@ -133,7 +133,7 @@ export class MetaSync {
           }
           const last = this.store.get<Health>("meta-health", customer, key);
           const asset = this.store.get<Asset>("meta-channel", customer, key);
-          if (!asset) continue;
+          if (!asset?.token) continue;
           if (asset.expires <= Date.now()) {
             if (this.allowed(customer)) this.expired(customer, key);
           } else if (
@@ -206,7 +206,7 @@ export class MetaSync {
   expired(customer: string, key: string) {
     if (this.stopped) return;
     const a = this.store.get<Asset>("meta-channel", customer, key);
-    if (a)
+    if (a?.token)
       this.connections.record(
         customer,
         key,
@@ -216,12 +216,12 @@ export class MetaSync {
       );
   }
   offline(customer: string, route: string) {
-    const link = this.store.get<{ customer: string; key: string }>(
-      "meta-route",
-      "",
-      route,
-    );
-    if (link?.customer !== customer) return "blocked" as const;
+    const link = this.store.get<{
+      customer: string;
+      key: string;
+      archived?: boolean;
+    }>("meta-route", "", route);
+    if (link?.customer !== customer || link.archived) return "blocked" as const;
     if (this.connections.current(customer, link.key)?.relink)
       return "relink" as const;
     const h = this.store.get<Health>("meta-health", customer, link.key);
@@ -309,15 +309,17 @@ export class MetaSync {
     const graph = this.graph;
     if (!graph || this.stopped || !this.allowed(customer)) return;
     const a = this.store.get<Asset>("meta-channel", customer, key);
-    if (!a || assetKey(a) !== key) return;
+    if (!a?.token || assetKey(a) !== key) return;
     if (a.expires <= Date.now()) {
       this.expired(customer, key);
       return;
     }
-    const channels = assetRoutes(a).map((c) => ({
-      ...c,
-      route: routeKey(c.kind, c.id),
-    }));
+    const channels = assetRoutes(a)
+      .filter((c) => !a.archived?.includes(c.kind))
+      .map((c) => ({
+        ...c,
+        route: routeKey(c.kind, c.id),
+      }));
     const initial = channels.map((c) =>
       this.inbox.channelId(customer, key, c.route),
     );
@@ -358,6 +360,7 @@ export class MetaSync {
         if (
           c.kind === "messenger" &&
           a.instagram &&
+          !a.archived?.includes("instagram") &&
           a.instagram.id !== info.instagram
         ) {
           // A missing field can be a permission change. Do not pull data from

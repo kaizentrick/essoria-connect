@@ -3,7 +3,7 @@ import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
 import { hash, type Store } from "./store.js";
-import { plan } from "./plan.js";
+import { monthlyFree, plan } from "./plan.js";
 
 export const actions = ["register", "login", "reset"] as const;
 export type Action = (typeof actions)[number];
@@ -15,12 +15,17 @@ type Template =
   | "linked"
   | "unlinked"
   | "relinkQR"
-  | "relinkMeta";
+  | "relinkMeta"
+  | "balance100"
+  | "balance50"
+  | "balanceEmpty"
+  | "balanceReminder";
 type Letter = {
   to: string;
   template: Template;
   token?: string;
   trialDays?: number;
+  deadline?: number;
   issued: number;
 };
 export type Message = {
@@ -54,7 +59,31 @@ export function purelymail(user: string, pass: string): Mailer {
   };
 }
 
-const copy: Record<Template, [string, string, string, string, string]> = {
+type Copy = [string, string, string, string, string];
+const balanceNotice = (remaining: 100 | 50): Copy => [
+  `Te quedan ${remaining} envíos en Essoria`,
+  `Te quedan ${remaining} envíos`,
+  "Si se agota tu saldo, tendrás 15 días para recargar. Después volverás al plan gratis con una cuenta por canal.",
+  "Ver saldo y recargar",
+  "/app/cuenta#facturacion",
+];
+const copy: Record<Template, Copy> = {
+  balance100: balanceNotice(100),
+  balance50: balanceNotice(50),
+  balanceEmpty: [
+    "Se agotó tu saldo de Essoria",
+    "Tienes 15 días para recargar",
+    "Tus cuentas siguen conectadas. Puedes leer y recibir mensajes. Recarga para volver a enviar.",
+    "Recargar o elegir cuentas",
+    "/app/cuenta#facturacion",
+  ],
+  balanceReminder: [
+    "Tu cuenta de Essoria pasará al plan gratis",
+    "Últimos días para conservar tus conexiones",
+    "Aún puedes recargar para reactivar los envíos y mantener todas tus cuentas conectadas.",
+    "Recargar o elegir cuentas",
+    "/app/cuenta#facturacion",
+  ],
   register: [
     "Confirma tu correo para crear tu cuenta de Essoria",
     "Confirma tu correo",
@@ -144,10 +173,20 @@ export function supportReply(id: string, to: string, text: string): Message {
 export function renderLetter(origin: string, letter: Letter): Message {
   const { template, to, token, issued } = letter;
   const [subject, heading, body, label, path] = copy[template];
-  const detail =
-    template === "register" || template === "welcome"
+  const detail = letter.deadline
+    ? body +
+      " Si no recargas antes del " +
+      new Date(letter.deadline).toLocaleString("es-MX", {
+        dateStyle: "long",
+        timeStyle: "medium",
+        timeZone: "UTC",
+      }) +
+      " UTC, pasarás al plan gratis. Elige una cuenta por canal. Se desconectarán las demás sin borrar tu historial. Los 50 envíos gratis empezarán el mes siguiente."
+    : template === "register" || template === "welcome"
       ? body +
-        ` Tienes ${letter.trialDays ?? plan.trialDays} días de prueba sin tarjeta.`
+        (letter.trialDays === 0
+          ? ` El plan gratis incluye ${monthlyFree} envíos cada mes, compartidos entre tus canales. No necesitas tarjeta.`
+          : ` Tienes ${letter.trialDays ?? plan.trialDays} días de prueba sin tarjeta.`)
       : body;
   const url = origin + path + (token ? "#" + token : "");
   const help = origin + "/contacto";
@@ -246,7 +285,13 @@ export class Outbox {
       .prepare("DELETE FROM mail_outbox WHERE id=? AND state='queued'")
       .run(id);
   }
-  enqueue(to: string, template: Template, token?: string, trialDays?: number) {
+  enqueue(
+    to: string,
+    template: Template,
+    token?: string,
+    trialDays?: number,
+    deadline?: number,
+  ) {
     if (!this.send) return;
     const id = randomUUID(),
       issued = Date.now();
@@ -254,8 +299,8 @@ export class Outbox {
       "auth-mail",
       hash(to),
       id,
-      { to, template, token, issued, trialDays },
-      issued + (token ? 15 * 60000 : 86400000),
+      { to, template, token, issued, trialDays, deadline },
+      Math.min(deadline ?? Infinity, issued + (token ? 15 * 60000 : 86400000)),
     );
     this.store.db
       .prepare(
@@ -265,14 +310,20 @@ export class Outbox {
     queueMicrotask(() => this.kick());
     return id;
   }
-  cancel(to: string, all = false) {
+  cancel(to: string, all: boolean | "balance" = false) {
     const a = hash(to);
+    const scope =
+      all === "balance"
+        ? "m.state='queued' AND m.template IN ('balance100','balance50','balanceEmpty','balanceReminder')"
+        : all
+          ? "1"
+          : "m.template IN ('login','register','reset')";
     const ids = this.store.db
       .prepare(
         `SELECT s.id FROM slots s JOIN mail_outbox m ON s.id=m.id
-    WHERE s.kind='auth-mail' AND s.account=? AND (?=1 OR m.template IN ('login','register','reset'))`,
+    WHERE s.kind='auth-mail' AND s.account=? AND ${scope}`,
       )
-      .all(a, Number(all));
+      .all(a);
     for (const { id } of ids) {
       this.store.db
         .prepare("DELETE FROM mail_outbox WHERE id=?")

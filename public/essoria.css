@@ -1781,6 +1781,170 @@ dialog .app-form {
   margin-top: 18px;
   flex-wrap: wrap;
 }
+.message-wallet {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-amount,
+.pack-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.wallet-amount {
+  margin-top: 18px;
+}
+.wallet-amount h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  font-size: 1rem;
+  font-weight: 480;
+  color: var(--body);
+}
+.wallet-amount strong {
+  font-size: clamp(2.5rem, 8cqi, 3.4rem);
+  font-weight: 590;
+  color: var(--ink);
+  letter-spacing: -0.055em;
+  line-height: 1.1;
+}
+.wallet-amount #refresh-plan {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  flex: none;
+  border-radius: 50%;
+}
+.message-wallet #usage-meter {
+  margin: 14px 0 9px;
+  display: block;
+}
+.message-wallet small {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+.message-wallet > small {
+  margin-top: 6px;
+  display: block;
+}
+.pack-heading {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.pack-heading h3 {
+  font-size: 1.13rem;
+}
+.pack-options {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 10px;
+  margin: 14px 0 12px;
+}
+.pack-options button {
+  border-radius: 14px;
+  min-height: 80px;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  justify-content: start;
+  padding: 12px 15px;
+  gap: 3px;
+  font-size: 0.94rem;
+  text-align: left;
+}
+.pack-options strong {
+  color: var(--brand-ink);
+  font-size: 1.17rem;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+.pack-options button:is(:hover,:focus-visible) {
+  border-color: var(--brand-ink);
+  background: var(--tint);
+  transform: none;
+}
+@container (min-width: 580px) {
+  .pack-options {
+    grid-template-columns: repeat(4,minmax(0,1fr));
+  }
+}
+@container (max-width: 295px) {
+  .pack-options button {
+    font-size: .88rem;
+    padding: 10px 8px;
+  }
+}
+.grace-notice {
+  margin-top: 16px;
+  background: var(--muted);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+.message-wallet p {
+  max-width: 62ch;
+  font-size: .96rem;
+  line-height: 1.55;
+  color: var(--body);
+}
+.message-wallet summary {
+  padding: 4px 0;
+  min-height: 48px;
+  font-size: .98rem;
+  cursor: pointer;
+  color: var(--ink);
+}
+.grace-notice details {
+  margin: 10px 0 -6px;
+}
+.grace-notice summary {
+  margin: 2px 0 0;
+  color: var(--brand-ink);
+}
+#keep-accounts {
+  margin: 14px 0 0;
+  display: grid;
+  gap: 14px;
+}
+#keep-accounts label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+#keep-accounts select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink);
+  background: var(--canvas, Canvas);
+  border: 1px solid var(--secondary);
+}
+#keep-result:empty {
+  display: none;
+}
+.wallet-help {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 6px;
+}
+.wallet-help p {
+  margin: 6px 0 14px;
+}
+.wallet-help a {
+  color: var(--brand-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .official-balance {
   margin: 16px 0 0;
   padding: 16px 0 2px;

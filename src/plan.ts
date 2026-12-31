@@ -18,6 +18,14 @@ export const plan = {
 } as const;
 
 export const referralDays = 30;
+export const monthlyFree = 50;
+export const packs = [
+  { messages: 500, cents: 600 },
+  { messages: 1000, cents: 1000 },
+  { messages: 3000, cents: 2400 },
+  { messages: 10000, cents: 6900 },
+] as const;
+
 export const trialDays = (referral?: string | null) =>
   referral ? referralDays : plan.trialDays;
 

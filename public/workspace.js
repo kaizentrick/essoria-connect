@@ -208,7 +208,7 @@ async function load() {
       if (selectedId) notice("Esta instancia no está disponible en tu cuenta.");
     }
   } else if (route === "/app/mensajes" || route === "/app/canales") {
-    const { messages } = await import("./messages.js?v=4.7");
+    const { messages } = await import("./messages.js?v=4.8");
     await messages({
       root: content,
       escape,
@@ -356,7 +356,7 @@ function renderDirectory() {
     me.billing.accessActive &&
     me.billing.maxQuantity > count;
   const addButton = atLimit
-    ? `<a id="toggle-number" class="button secondary" href="/app/cuenta${expand ? "?agregar=1" : ""}#facturacion">${expand ? icon("plus") + " Ampliar plan" : "Ver mi plan"}</a>`
+    ? `<a id="toggle-number" class="button secondary" href="/app/cuenta${expand && !me.billing.packs ? "?agregar=1" : ""}#facturacion">${expand ? icon("plus") + (me.billing.balance ? " Recargar mensajes" : " Ampliar plan") : "Ver mi plan"}</a>`
     : `<button class="${intro ? "secondary" : ""}" id="toggle-number" aria-haspopup="dialog">${icon("plus")} Nueva instancia</button>`;
   const showSearch = count > 1;
   content.innerHTML =
@@ -476,6 +476,7 @@ function renderDetail(selected) {
       <span class="wa-status" id="phone-state" data-state="${escape(selected.state)}">${escape(stateText(selected.state))}</span>
     </div>
     ${inactive()}
+    ${selected.archived ? '<p class="access-info">Esta cuenta está desconectada. Puedes consultar el historial guardado. <a href="/app/cuenta#facturacion">Recarga para volver a conectarla</a>.</p>' : ""}
     <section class="block phone-block">
       <div class="phone-heading">
         <h2>${icon("phone")} Conexión de WhatsApp</h2>
@@ -579,7 +580,7 @@ function renderDetail(selected) {
       notice("Copia la dirección de esta página desde tu navegador.");
     }
   };
-  byId("pair-phone").disabled = !me.billing.accessActive;
+  byId("pair-phone").disabled = !me.billing.accessActive || !!selected.archived;
   byId("pair-phone").onclick = async (event) => {
     const button = event.currentTarget;
     stopQR();
@@ -601,7 +602,7 @@ function renderDetail(selected) {
     } catch (e) {
       if (seq === qrSequence) byId("pairing-state").textContent = e.message;
     } finally {
-      button.disabled = !me?.billing?.accessActive;
+      button.disabled = !me?.billing?.accessActive || !!selected.archived;
     }
   };
   if (selected.state === "qr" && me.billing.accessActive) {
@@ -652,7 +653,101 @@ function renderDetail(selected) {
     byId("pair-phone").focus();
   };
 }
+function graceOptions(b) {
+  if (!b.balance.graceEnds) return "";
+  const deadline = new Date(b.balance.graceEnds).toLocaleString("es-MX", {
+    day: "numeric",
+    month: "long",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZoneName: "short",
+  });
+  const labels = {
+    whatsapp: "WhatsApp",
+    messenger: "Facebook",
+    instagram: "Instagram",
+  };
+  const choices = (b.keep ?? []).filter((row) => row.options.length);
+  const choose = choices.some((row) => row.options.length > 1);
+  return `<div class="grace-notice">
+    <p>Sin recarga, vuelves al plan gratis el <strong>${deadline}</strong>. Hasta entonces puedes leer y recibir mensajes.</p>
+    ${
+      choices.length
+        ? `<details>
+      <summary>${choose ? "Elegir qué cuentas conservar" : "Cuentas que conservarás"}</summary>
+      <form id="keep-accounts">
+        ${choices
+          .map(({ kind, options, selected }) =>
+            options.length === 1
+              ? `<p>${labels[kind]} · <strong>${escape(options[0].name)}</strong></p>`
+              : `<label>${labels[kind]}<select name="${kind}">${options.map((o) => `<option value="${escape(o.key)}"${o.key === selected ? " selected" : ""}>${escape(o.name)}</option>`).join("")}</select></label>`,
+          )
+          .join("")}
+        ${choose ? '<small>Se desconectarán las demás. El historial guardado sigue disponible.</small><button type="submit" class="secondary">Guardar selección</button><small role="status" id="keep-result"></small>' : ""}
+      </form>
+    </details>`
+        : ""
+    }
+  </div>`;
+}
+function messageBilling(b) {
+  const { remaining, total, used, renews, pending, graceEnds, waiting } =
+    b.balance;
+  const fmt = (n) => n.toLocaleString("es-MX");
+  const next =
+    renews &&
+    new Date(renews).toLocaleDateString("es-MX", {
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    });
+  const hint = waiting
+    ? `Recibirás 50 envíos el ${next}.`
+    : graceEnds
+      ? "Recarga para volver a enviar."
+      : renews
+        ? `Se renuevan el ${next}.`
+        : "Tu saldo no caduca.";
+  return `<section class="block billing-overview message-wallet" id="facturacion" aria-labelledby="billing-title">
+    <div class="billing-heading">
+      <h2 id="billing-title">${icon("chart")} Saldo</h2>
+      <span class="plan-state">${renews ? "Gratis" : "Prepago"}</span>
+    </div>
+    <div class="wallet-amount">
+      <h3 id="usage-label"><strong>${fmt(remaining)}</strong> ${remaining === 1 ? "envío disponible" : "envíos disponibles"}</h3>
+      <button type="button" id="refresh-plan" class="secondary" title="Actualizar saldo" aria-label="Actualizar saldo">${icon("refresh")}</button>
+    </div>
+    ${total && renews ? `<progress id="usage-meter" aria-labelledby="usage-label" max="${total}" value="${remaining}"></progress>` : ""}
+    <small>${hint}${pending ? ` · ${fmt(pending)} en proceso` : ""}</small>
+    ${graceOptions(b)}
+    ${
+      b.enabled && b.accessActive
+        ? `<div class="pack-heading">
+      <h3>Recargar</h3><small>Pago único${b.mode === "test" ? " · Prueba" : ""}</small>
+    </div>
+    <div class="pack-options">${b.packs
+      .map(
+        ({ messages, cents }, i) =>
+          `<button type="button" class="secondary" data-pack="${i}" aria-label="Comprar ${fmt(messages)} envíos por ${formatCents(cents)} en Stripe"><span>${fmt(messages)} envíos</span><strong>${formatCents(cents)}</strong></button>`,
+      )
+      .join("")}</div>
+    <small>${renews ? "Al recargar pasas a prepago y dejas de recibir los 50 envíos mensuales." : "Sin cargos mensuales."}</small>`
+        : `<p>${escape(b.reason || "El acceso está en revisión.")}</p>`
+    }
+    <div role="status" class="billing-feedback" id="payment-feedback"></div>
+    <details class="wallet-help">
+      <summary>¿Cómo funciona el saldo?</summary>
+      ${total ? `<p>Usaste ${fmt(used)} de ${fmt(total)} envíos${renews ? " este mes" : ""}.</p>` : ""}
+      <p>Todas tus cuentas comparten el saldo. Solo cuenta cada envío aceptado. Recibir, consultar o reintentar la misma operación es gratis.</p>
+      ${renews ? "<p>El plan gratis incluye un WhatsApp y, con acceso a Meta, un Instagram y un Facebook. El saldo se renueva el día 1 a las 00:00 UTC y no se acumula.</p>" : ""}
+      <p>En prepago te avisamos por correo al quedar 100 y 50 envíos. Al agotarlos, tienes 15 días para recargar. Después conservas una cuenta por canal y tu historial guardado. Los 50 envíos gratis empiezan el mes siguiente.</p>
+      <a href="/terminos#envios">Ver condiciones</a>
+    </details>
+  </section>`;
+}
 function billingBlock() {
+  if (me.billing.balance) return messageBilling(me.billing);
   const b = me.billing,
     owner = !!b.ownerAccess,
     active = b.accessActive;
@@ -675,9 +770,14 @@ function billingBlock() {
   const manage = b.manageable && b.hasCustomer && !owner;
   const canCancel =
     manage && b.subscribed && !b.cancelAt && b.state !== "incomplete";
-  const buying = !owner && b.enabled && !b.subscribed;
+  const buying = !b.packs && !owner && b.enabled && !b.subscribed;
   const change =
-    !owner && b.enabled && b.paid && b.state === "active" && !b.cancelAt;
+    !b.packs &&
+    !owner &&
+    b.enabled &&
+    b.paid &&
+    b.state === "active" &&
+    !b.cancelAt;
   const min = Math.max(1, me.numbers.length);
   const add = new URLSearchParams(location.search).get("agregar") === "1";
   const initial =
@@ -763,6 +863,44 @@ function formatPrice(quantity) {
   return formatCents(monthlyCents(quantity));
 }
 function bindBilling() {
+  const keep = byId("keep-accounts");
+  if (keep)
+    keep.onchange = () => {
+      byId("keep-result").textContent = "Guarda para confirmar el cambio.";
+    };
+  if (keep)
+    keep.onsubmit = async (event) => {
+      event.preventDefault();
+      const result = byId("keep-result"),
+        button = keep.querySelector("button");
+      if (!button || button.disabled) return;
+      const values = new FormData(keep);
+      const choices = Object.fromEntries(
+        me.billing.keep.map(({ kind, selected }) => [
+          kind,
+          values.get(kind) ?? selected,
+        ]),
+      );
+      button.disabled = true;
+      result.textContent = "Guardando…";
+      try {
+        await request("/api/app/billing/keep", {
+          ...choices,
+          ends: me.billing.balance.graceEnds,
+        });
+        result.textContent = "Selección guardada.";
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  for (const button of document.querySelectorAll("#facturacion [data-pack]"))
+    button.onclick = () =>
+      goBilling(
+        "/api/app/checkout",
+        me.billing.packs[Number(button.dataset.pack)],
+      );
   const form = byId("billing-form"),
     qty = byId("instance-quantity");
   if (form) {
@@ -846,8 +984,11 @@ async function refreshPlan(intent) {
     if (!me || latest.user.id !== old || !status.isConnected) return;
     me = latest;
     renderAccount();
-    byId("payment-feedback").textContent =
-      me.billing.cancelAt && me.billing.paid
+    byId("payment-feedback").textContent = me.billing.balance
+      ? me.billing.processing
+        ? "El pago sigue en proceso. Espera la confirmación de Stripe."
+        : "Saldo actualizado."
+      : me.billing.cancelAt && me.billing.paid
         ? "Renovación cancelada."
         : me.billing.paid && me.billing.state === "active"
           ? "Stripe confirmó tu plan. " +
@@ -1431,7 +1572,8 @@ async function refreshState() {
       "<span>" +
       pairButtonText(selected) +
       "</span>";
-    byId("pair-phone").disabled = !me.billing.accessActive;
+    byId("pair-phone").disabled =
+      !me.billing.accessActive || !!selected.archived;
     byId("open-inbox").hidden = !me.billing.accessActive || !selected.linked;
     renderAlerts();
   }

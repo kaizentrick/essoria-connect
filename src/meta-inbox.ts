@@ -27,6 +27,7 @@ import {
 } from "./meta-graph.js";
 
 type Binding = {
+  archived?: boolean;
   customer: string;
   key: string;
   since: number;
@@ -137,7 +138,8 @@ export class MetaInbox {
   constructor(
     private store: Store,
     private failure?: Failure,
-    private reserveReply?: (customer: string) => void,
+    private reserveReply?: (customer: string, key: string) => void,
+    private settleReply?: (key: string, accepted: boolean) => void,
   ) {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS meta_messages(
@@ -252,10 +254,22 @@ export class MetaInbox {
       this.store.put("meta-route", "", route, {
         customer,
         key,
-        since: old?.since ?? Date.now(),
-        generation: old ? old.generation : randomUUID(),
+        since: !old || old.archived ? Date.now() : old.since,
+        generation: old && !old.archived ? old.generation : randomUUID(),
+        ...(a.archived?.includes(channel.kind) && { archived: true }),
       });
     }
+  }
+  // Leave the customer's synchronized history readable, without reusing consent.
+  archive(customer: string, route: string) {
+    const bound = this.requireRoute(customer, route);
+    const id = this.channelId(customer, bound.key, route)!;
+    this.store.put("meta-route", "", route, {
+      ...bound,
+      archived: true,
+      generation: randomUUID(),
+    });
+    return id;
   }
   forget(customer: string, a: Asset, keep: Asset | undefined = undefined) {
     const removed: string[] = [];
@@ -499,6 +513,8 @@ export class MetaInbox {
       return;
     }
     if (ranks[existing.status as Status] < ranks[status]) {
+      if (status === "accepted" || status === "delivered" || status === "read")
+        this.settleReply?.(String(existing.id), true);
       db.prepare(
         "UPDATE meta_messages SET status=?,remote=? WHERE route=? AND id=?",
       ).run(status, remote, route, String(existing.id));
@@ -545,6 +561,7 @@ export class MetaInbox {
             bound = this.linked(route);
           if (
             !bound ||
+            bound.archived ||
             this.store.get<Asset>("meta-channel", bound.customer, bound.key)
               ?.parent !== entry.id
           )
@@ -677,7 +694,7 @@ export class MetaInbox {
       if (!target) continue;
       const route = routeKey(kind, target),
         bound = this.linked(route);
-      if (!bound) continue;
+      if (!bound || bound.archived) continue;
       for (const ev of items(entry.messaging)) {
         const peer = id(ev?.sender?.id);
         if (!peer || peer === target || id(ev?.recipient?.id) !== target)
@@ -1150,7 +1167,7 @@ export class MetaInbox {
     const a = this.store.get<Asset>("meta-channel", customer, bound.key);
     const kind =
       a && assetRoutes(a).find((c) => routeKey(c.kind, c.id) === route)?.kind;
-    if (!a || !kind) throw unavailable();
+    if (!a || !kind || bound.archived) throw unavailable();
     const file = options.media;
     if (file) {
       if (
@@ -1259,7 +1276,7 @@ export class MetaInbox {
     const now = Date.now();
     this.store.transaction(() => {
       // Reserve exactly once, after deduplication and the reply window checks.
-      this.reserveReply?.(customer);
+      this.reserveReply?.(customer, key);
       db.prepare(
         "INSERT INTO meta_messages VALUES(?,?,?,?,?,1,NULL,'sending',1)",
       ).run(key, customer, route, thread, now);
@@ -1309,6 +1326,7 @@ export class MetaInbox {
         !submitted || (e instanceof GraphError && !e.uncertain)
           ? "failed"
           : "uncertain";
+      this.settleReply?.(key, false);
       db.prepare(
         "UPDATE meta_messages SET status=? WHERE id=? AND status='sending'",
       ).run(status, key);
@@ -1338,6 +1356,7 @@ export class MetaInbox {
         );
       if (e instanceof GraphError && status === "failed") throw e;
     }
+    if (remote) this.settleReply?.(key, true);
     if (
       remote &&
       db

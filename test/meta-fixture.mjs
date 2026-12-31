@@ -64,7 +64,7 @@ const signed = (actor = "42424", at = Date.now()) => {
   ).toString("base64url");
   return digest(data).toString("base64url") + "." + data;
 };
-async function fixture(t, more = {}, historyRead, diagnostics) {
+async function fixture(t, more = {}, historyRead, diagnostics, messagePricing = false) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-official-"));
   initialize(dir);
   const calls = [];
@@ -198,8 +198,10 @@ async function fixture(t, more = {}, historyRead, diagnostics) {
       return Response.json({ error: { code: 100 } }, { status: 400 });
     },
   };
-  const service = new Service(config, fakeDriver().factory, {
+  const fake = fakeDriver();
+  const service = new Service(config, fake.factory, {
     signupOpen: true,
+    messagePricing,
     commercialReady: false,
     diagnostics,
     meta,
@@ -292,6 +294,7 @@ async function fixture(t, more = {}, historyRead, diagnostics) {
     register,
     session,
     service,
+    fake,
     base,
     hook,
     revoke,

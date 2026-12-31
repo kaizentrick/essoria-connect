@@ -82,6 +82,8 @@ function fail(e: unknown, sending: boolean): never {
   if (e instanceof Error && "status" in e) {
     if (e.status === 401)
       throw problem(401, "Tu sesión terminó. Inicia sesión de nuevo.");
+    if (e.status === 429 && "code" in e && e.code === "message_limit")
+      throw problem(429, e.message);
     if (e.status === 429)
       throw problem(
         429,
@@ -105,14 +107,26 @@ export function qrInbox(portal: Portal, route: Route) {
     createHmac("sha256", portal.config.masterKey)
       .update(JSON.stringify(["qr-inbox-v1", ...values]))
       .digest("base64url");
-  function access(user: ReturnType<Portal["user"]>, route: string) {
+  function access(
+    user: ReturnType<Portal["user"]>,
+    route: string,
+    history = false,
+  ) {
     if (user.owner_access === 1) {
       if (!portal.ownsNumber(user, route)) throw missing();
     } else {
       const index = portal.numberIds(user).indexOf(route);
       if (index < 0) throw missing();
       const limit = portal.numberLimit(user);
-      if (limit !== null && index >= limit)
+      const archived =
+        portal.usesMessages(user) && portal.credits!.grace(user.id)?.converted;
+      if (
+        limit !== null &&
+        (limit === 0 ||
+          (archived
+            ? !history && !portal.includedQr(user, route)
+            : index >= limit))
+      )
         throw problem(
           403,
           "Revisa el acceso y la cantidad de números de tu plan en Mi cuenta.",
@@ -139,7 +153,7 @@ export function qrInbox(portal: Portal, route: Route) {
   route("get", "/api/app/qr/threads", (req, res) => {
     const user = portal.user(req);
     const { route, offset, q } = threads.parse(req.query);
-    const { account, key, owner } = access(user, route);
+    const { account, key, owner } = access(user, route, true);
     portal.count("qr:threads:" + owner, 120, 60000);
     const list = store.searchChats([route], 51, offset, q, false, true);
     const items = list.slice(0, 50).map((c) => {
@@ -177,7 +191,7 @@ export function qrInbox(portal: Portal, route: Route) {
   route("get", "/api/app/qr/messages", (req, res) => {
     const user = portal.user(req);
     const { route, thread, offset } = messages.parse(req.query);
-    const { account, key, owner, chat } = access(user, route);
+    const { account, key, owner, chat } = access(user, route, true);
     portal.count("qr:messages:" + owner, 120, 60000);
     const jid = chat(thread);
     const list = store.inboxMessages(route, jid, 101, offset);
