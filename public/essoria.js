@@ -100,12 +100,18 @@ if (auth) {
   const to = pending
     ? "/oauth/choose?request=" + encodeURIComponent(pending)
     : returnPath(query);
-  if (pending)
-    auth
-      .querySelectorAll(
-        '.auth-links a[href="/registro"],.auth-links a[href="/entrar"]',
+  if (pending) {
+    for (const a of auth.querySelectorAll(".auth-links a")) {
+      if (
+        a.origin !== location.origin ||
+        !["/registro", "/entrar"].includes(a.pathname)
       )
-      .forEach((a) => (a.search = new URLSearchParams({ oauth: pending })));
+        continue;
+      const params = new URLSearchParams(a.search);
+      params.set("oauth", pending);
+      a.search = params;
+    }
+  }
   const confirm = {
     confirmar: "register",
     restablecer: "reset",
@@ -195,7 +201,10 @@ if (auth) {
     notice("Contraseña guardada. Inicia sesión con tu nueva contraseña.");
   google?.addEventListener("click", () =>
     run(async () => {
-      const { url } = await request("/api/app/google/start", { to, ref });
+      const { url } = await request("/api/app/google/start", {
+        to,
+        ref: ref ?? auth.dataset.ref,
+      });
       location.assign(url);
     }),
   );

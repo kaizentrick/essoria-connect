@@ -32,11 +32,7 @@ const terms =
 const google = `<button type="button" id="google-signin" disabled><span aria-hidden="true"><img src="/assets/platforms/google-signin.png" width="40" height="40" alt=""></span>Continuar con Google</button>
 <div class="signin-divider">o con tu correo</div>`;
 
-export function signInBody(
-  mode: LoginPage,
-  state: Availability,
-  source?: unknown,
-) {
+export function signInBody(mode: LoginPage, state: Availability) {
   const [title, info, submit] = signInPages[mode];
   const register = mode === "registro",
     login = mode === "entrar",
@@ -48,10 +44,9 @@ export function signInBody(
   const email = register || login || recovery;
   const action = register && state.mail ? "Continuar con correo" : submit;
   const full = (enroll || register) && state.qrAvailable?.() === false;
-  const ref =
-    register && isTrialPartner(source, state.trialPartners)
-      ? source
-      : undefined;
+  const ref = isTrialPartner(state.trialRef, state.trialPartners)
+    ? state.trialRef
+    : undefined;
   const duration = ref ? ` de ${trialDays(ref)} días` : "";
   const inviter =
     ref === "kaizentrick"
@@ -61,7 +56,7 @@ export function signInBody(
         : ref;
   const intro = full
     ? `Ahora mismo no hay plazas QR libres. La prueba${duration} empieza al crear tu cuenta.`
-    : ref
+    : register && ref
       ? `${inviter} · ${trialDays(ref)} días sin tarjeta`
       : info;
   return `<div class="auth-layout sign-in"><div>
@@ -69,9 +64,9 @@ export function signInBody(
     ${full ? '<a href="/contacto">Consultar disponibilidad</a>' : ""}
     ${recovery || mode === "acceso" || mode === "restablecer" || mode === "confirmar" ? `<p class="access-note">${icon("time")} Enlace de un solo uso · 15 min</p>` : ""}
     </div>
-    <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}">
+    <form action="" method="post" id="auth-form" class="account-form" data-mode="${mode}" data-mail="${!!state.mail}"${login && ref ? ` data-ref="${ref}"` : ""}>
       <div id="signin-fields">
-        ${ref ? `<input type="hidden" name="ref" value="${ref}">` : ""}
+        ${register && ref ? `<input type="hidden" name="ref" value="${ref}">` : ""}
         ${(login || register) && state.google ? google : ""}
         ${mode === "alta-google" ? '<p class="google-identity" id="google-identity">Comprobando tu cuenta…</p>' : ""}
         ${enroll ? nameField : ""}
