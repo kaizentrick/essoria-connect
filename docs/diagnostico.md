@@ -6,23 +6,25 @@ En Sentry y en Error Tracking de PostHog abre el proyecto Essoria y filtra por `
 
 Para investigar un fallo, abre la revisión de Git indicada en `build` y consulta la línea y la columna del archivo. El servidor resuelve localmente las posiciones de TypeScript con los mapas generados por el compilador. Si falta el mapa se conserva la ubicación en `dist/`. La web utiliza archivos originales sin minificar. En una caída, se conserva como máximo un informe validado en `pending-fault.json` dentro del directorio privado de datos para despacharlo en el arranque siguiente. Una terminación forzosa del sistema puede impedir el informe.
 
-El navegador envía al mismo origen un tipo y una ubicación de código predefinidos. Las aplicaciones de terceros, credenciales, mensajes de error originales, contenidos de formularios, conversaciones, teléfonos, nombres, cookies, títulos de página y direcciones web quedan fuera de los informes. Los SDK solo se ejecutan en el servidor. Las grabaciones de sesión, perfiles de personas y trazas de actividad están desactivados.
+El navegador envía al mismo origen un tipo y una ubicación de código predefinidos. Las aplicaciones de terceros, credenciales, mensajes de error originales, contenidos de formularios, conversaciones, teléfonos, nombres, cookies, títulos de página y direcciones web quedan fuera de los informes. Los SDK solo se ejecutan en el servidor. Los informes de errores no crean perfiles de personas. Las grabaciones de sesión y las trazas de actividad están desactivadas.
 
 ## Actividad en PostHog
 
-En Analytics filtra por `environment=production` y `release`. En Logs filtra por servicio `essoria`. El cuerpo tiene la forma `essoria_connection.interrupted`. La propiedad `reference` relaciona un evento y su registro, es aleatoria y cambia en cada operación. Los recuentos representan operaciones. Una misma acción puede producir varios eventos y la identificación de personas está deshabilitada.
+En Analytics filtra por `environment=production` y `release`. En Logs filtra por servicio `essoria`. El cuerpo tiene la forma `essoria_connection.interrupted`. La propiedad `reference` relaciona un evento y su registro, es aleatoria y cambia en cada operación. Una misma acción puede producir varios eventos `essoria_*`. Estos eventos cuentan operaciones y no identifican personas.
 
-| Eventos con prefijo `essoria_` | Qué se registra |
-| --- | --- |
-| `service`, `connection`, `alert` | Inicio y parada, interrupción, recuperación, tiempo de corte, pérdida de sesión y resultado del aviso |
-| `profile`, `history`, `webhook` | Canal, disponibilidad de foto, cantidades y resultados parciales o rechazados |
-| `tool`, `search` | Herramienta o tipo de búsqueda, duración, tamaño, cantidad y resultado |
-| `message`, `media`, `receipt` | Operación, tipo de adjunto, tamaño, aceptación, incertidumbre y recibos |
-| `account`, `consent`, `agent`, `theme`, `billing` | Acciones y resultados de ajustes y conexiones |
+| Eventos con prefijo `essoria_`                    | Qué se registra                                                                                       |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `service`, `connection`, `alert`                  | Inicio y parada, interrupción, recuperación, tiempo de corte, pérdida de sesión y resultado del aviso |
+| `profile`, `history`, `webhook`                   | Canal, disponibilidad de foto, cantidades y resultados parciales o rechazados                         |
+| `tool`, `search`                                  | Herramienta o tipo de búsqueda, duración, tamaño, cantidad y resultado                                |
+| `message`, `media`, `receipt`                     | Operación, tipo de adjunto, tamaño, aceptación, incertidumbre y recibos                               |
+| `account`, `consent`, `agent`, `theme`, `billing` | Acciones y resultados de ajustes y conexiones                                                         |
 
 ### Llamadas MCP
 
 En **MCP Analytics → Activity** busca `$mcp_tool_call` de `essoria` o `essoria-codemode`. El puente stdio usa el mismo servidor HTTP. El evento incluye herramienta, versión, duración, resultado y, si está disponible, la revisión del servidor. No guarda argumentos, respuestas ni texto de errores.
+
+Con una clave o autorización OAuth vinculada a un cliente, `distinct_id` coincide con `customers.id` (el campo `user.id` de `/api/app/me`) en todas sus conexiones. El correo y el nombre se consultan en `person.properties.email` y `person.properties.name`. La clave global del operador y las conexiones sin cliente conservan un identificador de sesión sin crear un perfil. Las llamadas anónimas anteriores no se reasignan.
 
 Tras reiniciar el servicio, abre una sesión nueva y llama a `whatsapp_health_get` con `{"context":"verify integration"}` y permiso de lectura. Comprueba `$mcp_intent` y `$mcp_intent_source=context_parameter`. Solo se conservan las finalidades de la lista de `context`. Si el agente la omite o envía texto libre, la llamada se registra sin intención.
 

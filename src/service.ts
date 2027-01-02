@@ -417,8 +417,13 @@ export class Service {
       requireAuth,
       ...body,
       async (req, res) => {
+        const principal: Principal = res.locals.principal;
+        // Bind SDK headers to the native key or OAuth grant already checked by requireAuth.
+        const resolveUser = (authorization: string) =>
+          authorization === req.headers.authorization
+            ? this.portal.agentUser(principal)
+            : null;
         if (req.path === "/mcp" && !(await classify(req, config.publicUrl))) {
-          const principal = res.locals.principal;
           const modern = createMcpHandler(
             () => {
               const server = new McpServer(
@@ -456,7 +461,7 @@ export class Service {
                     this.tools.execute(spec.name, args, principal),
                 );
               }
-              this.diagnostics.instrumentMcp(server);
+              this.diagnostics.instrumentMcp(server, resolveUser);
               return server;
             },
             { legacy: "reject" },
@@ -472,7 +477,7 @@ export class Service {
             req.path === "/mcp/code"
               ? codeModeServer(
                   this.tools,
-                  res.locals.principal,
+                  principal,
                   async (p) => {
                     const current = await res.locals.resolve();
                     return current
@@ -486,14 +491,14 @@ export class Service {
                   },
                   () => claimMedia(req, res),
                 )
-              : this.tools.server(res.locals.principal, this.portal.events),
+              : this.tools.server(principal, this.portal.events),
           transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: undefined,
             enableJsonResponse: true,
           });
-        this.diagnostics.instrumentMcp(server, (name) => {
+        this.diagnostics.instrumentMcp(server, resolveUser, (name) => {
           const tool = this.tools
-            .visible(res.locals.principal)
+            .visible(principal)
             .find((t) => t.name === name);
           return tool && { inputSchema: tool.schema };
         });

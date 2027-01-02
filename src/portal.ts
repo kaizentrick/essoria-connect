@@ -1,4 +1,4 @@
-import { unexpected, type Diagnostics } from "./diagnostics.js";
+import { mcpUser, unexpected, type Diagnostics } from "./diagnostics.js";
 import { GraphError } from "./meta-graph.js";
 import { Connections } from "./connections.js";
 import { Meta } from "./meta.js";
@@ -1168,6 +1168,15 @@ export class Portal {
         members: group.map((t) => t.id),
       };
     });
+  }
+  agentUser(p: Principal) {
+    if (p.role !== "account") return null;
+    const user = p.customerId
+      ? this.store.db
+          .prepare("SELECT id,email,name FROM customers WHERE id=?")
+          .get(p.customerId)
+      : p.accountId && this.customerForAccount(p.accountId);
+    return mcpUser.safeParse(user).data ?? null;
   }
   resolveAgent(principal: Principal) {
     const current = this.access.resolve(principal);
