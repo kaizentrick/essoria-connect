@@ -1,5 +1,7 @@
 # Essoria development
 
+- Keep only two permanent branches locally and on GitHub. Use `dev` for all development and reserve `main` for production releases.
+- Create a temporary branch only with the repository owner's explicit approval. When the task ends, verify its work is merged or recoverable, then remove the temporary branch locally and on GitHub.
 - Node 24+, TypeScript, one persistent WhatsApp writer per local SQLite database.
 - Never commit credentials, account data, QR payloads, recovery archives or real conversations. Runtime keys belong in private files or the deployment's credential manager.
 - Keep account isolation, permission-filtered discovery, idempotent sending and uncertain-result protection intact. The default agent key is read-only. Standard MCP remains available alongside optional Code Mode.
