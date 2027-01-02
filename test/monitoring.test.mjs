@@ -261,6 +261,12 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
   );
   await visit("/en/guides/SENTINEL", origin);
   await visit(english, origin, { purpose: "prefetch" });
+  await visit("/en/sign-up", "https://other.example" + english);
+  await visit("/en/sign-up", origin + "/en/guides/SENTINEL");
+  await visit(english + "/", "https://www.google.com.mx/search?q=SENTINEL");
+  await visit(path + "?utm_source=chatgpt.com", "", {
+    cookie: "essoria_locale=en",
+  });
   const visits = ops.filter((o) => o.event === "guide");
   assert.deepEqual(
     visits.map((o) => [o.guide, o.discovery, o.outcome]),
@@ -271,9 +277,11 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
       [path, "chatgpt", "ok"],
       [path, "unknown", "ok"],
       [path, "search", "ok"],
-      [path, "claude", "ok"],
-      [path, "internal", "requested"],
-      ["/guias/buscar-mensajes-whatsapp", "chatgpt", "ok"],
+      [english, "claude", "ok"],
+      [english, "internal", "requested"],
+      ["/en/guides/search-whatsapp-messages", "chatgpt", "ok"],
+      [english, "search", "ok"],
+      [english, "chatgpt", "ok"],
     ],
   );
   assert.doesNotMatch(

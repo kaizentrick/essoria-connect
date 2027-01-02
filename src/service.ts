@@ -296,10 +296,16 @@ export class Service {
           "/en/request-access",
         ],
         (req, res, next) => {
-          // A language redirect and its destination are one document visit.
+          // The site router rewrites English URLs. Only count the final document.
+          const path = req.path;
           res.once("finish", () => {
             if (res.statusCode === 200)
-              guideNavigation(req, config.publicUrl, this.diagnostics.track);
+              guideNavigation(
+                req,
+                path,
+                config.publicUrl,
+                this.diagnostics.track,
+              );
           });
           next();
         },

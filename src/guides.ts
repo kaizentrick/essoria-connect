@@ -33,7 +33,12 @@ function discovery(req: Request, ref: URL | null, internal: boolean) {
 }
 
 // Count only document navigations. Never forward a visitor's referrer, URL or query.
-export function guideNavigation(req: Request, origin: string, track: Track) {
+export function guideNavigation(
+  req: Request,
+  opened: string,
+  origin: string,
+  track: Track,
+) {
   if (
     req.method !== "GET" ||
     req.get("sec-fetch-dest") !== "document" ||
@@ -43,11 +48,10 @@ export function guideNavigation(req: Request, origin: string, track: Track) {
     return;
   const ref = URL.parse(req.get("referer") ?? "");
   const internal = ref?.origin === origin;
-  const path = sourcePath(req.path);
+  const path = sourcePath(opened);
   const signup = path === "/registro" || path === "/solicitar-acceso";
-  const guide = guidePath.safeParse(
-    signup ? (internal ? sourcePath(ref.pathname) : "") : path,
-  );
+  const page = signup ? (internal ? ref.pathname : "") : opened;
+  const guide = guidePath.safeParse(page.toLowerCase().replace(/\/$/, ""));
   if (!guide.success) return;
   track({
     event: "guide",
