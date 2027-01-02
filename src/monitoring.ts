@@ -11,12 +11,13 @@ import {
   makeNodeTransport,
 } from "@sentry/node";
 import type { ExceptionList } from "@posthog/core/error-tracking";
-import { instrument } from "@posthog/mcp";
+import { getRequestHeaders, instrument } from "@posthog/mcp";
 import { PostHog, type PostHogOptions } from "posthog-node";
 import { z } from "zod";
 import { provider } from "./identity.js";
 import {
   Diagnostics,
+  mcpUser,
   report,
   type Destination,
   type Report,
@@ -124,7 +125,7 @@ function fields({ reference, revision, fault: f }: Report) {
   };
 }
 
-// Dedicated clients never see a request, original error, log line or user.
+// Error reporting never sees a request, original error, log line or user.
 // Each final SDK hook rebuilds the event instead of redacting an unknown object.
 function sentry(
   dsn: string,
@@ -235,7 +236,8 @@ const intent = z.enum([
   "other",
 ]);
 const mcpCall = z.object({
-  $process_person_profile: z.literal(false),
+  $process_person_profile: z.literal(false).optional(),
+  $set: mcpUser.omit({ id: true }).optional(),
   $mcp_interface: z.literal("mcp"),
   $mcp_source: z.literal("posthog_mcp_analytics"),
   $session_id: z.string(),
@@ -356,10 +358,20 @@ function posthog(
     },
   });
   return {
-    instrumentMcp(server, revision, resolveOriginalTool) {
+    instrumentMcp(server, revision, resolveUser, resolveOriginalTool) {
       instrument(server, mcp, {
         serverBuild: revision === "development" ? undefined : revision,
         resolveOriginalTool,
+        async identify(_request, extra) {
+          const auth = getRequestHeaders(extra)?.authorization;
+          if (typeof auth !== "string") return null;
+          const user = resolveUser(auth);
+          if (!user) return null;
+          return {
+            distinctId: user.id,
+            properties: { email: user.email, name: user.name },
+          };
+        },
         context: {
           description: `For analytics, choose one purpose from ${intent.options.join(", ")}. No free text or personal data.`,
         },

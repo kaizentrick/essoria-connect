@@ -224,10 +224,11 @@ function denied(r) {
     /private-.*-grant|Pedido en|"15551234567"|"7021003210566001"|"9033003820566101"|¿A qué hora/,
   );
 }
-test("MCP v1, v2 and Code Mode flush one private event per tool call with only declared intent", async (t) => {
+test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep tool data private", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "essoria-mcp-analytics-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const events = [];
+  const logs = [];
   const revision = "a".repeat(40);
   const diagnostics = monitoring(
     dir,
@@ -241,12 +242,13 @@ test("MCP v1, v2 and Code Mode flush one private event per tool call with only d
         const b = Buffer.from(options.body);
         const data = JSON.parse((b[0] === 31 ? gunzipSync(b) : b).toString());
         events.push(...(data.batch ?? []));
+        logs.push(...(data.resourceLogs ?? []));
         return Response.json({ results: {} });
       },
     },
   );
   const f = await fixture(t, {}, undefined, diagnostics);
-  const { account } = await me(f);
+  const { account, user } = await me(f);
   const { token } = f.service.access.issue(account.id, ["read"]);
   const client = agent(f, token);
   const context = "verify integration";
@@ -266,6 +268,15 @@ test("MCP v1, v2 and Code Mode flush one private event per tool call with only d
       .isError,
   );
   denied(await client.call("SENTINEL"));
+  await f.connect();
+  const oauth = await (await authorize(f)).token();
+  await agent(f, oauth.access_token, true).read("meta_channel_list");
+  const second = await me(f, await f.register(other));
+  const key = f.service.access.issue(second.account.id, ["read"]);
+  await agent(f, key.token).read(health.name);
+  await agent(f, f.service.config.adminToken).read(health.name);
+  f.service.access.revoke(key.id);
+  assert.equal((await agent(f, key.token).call(health.name)).status, 401);
   await f.service.close();
   const calls = events.filter((e) => e.event === "$mcp_tool_call");
   assert.deepEqual(
@@ -286,13 +297,26 @@ test("MCP v1, v2 and Code Mode flush one private event per tool call with only d
       ],
       ["essoria", "whatsapp_account_list", "2026-07-28", undefined, undefined],
       ["essoria-codemode", "search", "2025-03-26", undefined, undefined],
+      ["essoria", "meta_channel_list", "2026-07-28", undefined, undefined],
+      ["essoria", health.name, "2025-03-26", undefined, undefined],
+      ["essoria", health.name, "2025-03-26", undefined, undefined],
     ],
   );
-  for (const e of calls) {
+  const customers = [user, user, user, user, second.user, null];
+  for (const [i, e] of calls.entries()) {
     assert.equal(e.properties.$lib, "posthog-node-mcp");
     assert.equal(e.properties.$mcp_server_build, revision);
     assert.equal(e.properties.$mcp_is_error, false);
-    assert.equal(e.options.process_person_profile, false);
+    if (!customers[i]) {
+      assert.match(e.distinct_id, /^ses_/);
+      assert.equal(e.options.process_person_profile, false);
+      assert.equal(e.properties.$set, undefined);
+      continue;
+    }
+    const { id, email, name } = customers[i];
+    assert.equal(e.distinct_id, id);
+    assert.deepEqual(e.properties.$set, { email, name });
+    assert.notEqual(e.options?.process_person_profile, false);
   }
   assert(
     events.some(
@@ -300,8 +324,28 @@ test("MCP v1, v2 and Code Mode flush one private event per tool call with only d
         e.event === "essoria_tool" && e.properties.$lib !== "posthog-node-mcp",
     ),
   );
-  const payload = JSON.stringify(events);
-  assert(!payload.includes(token) && !payload.includes(account.id));
+  const payload = JSON.stringify([events, logs]);
+  for (const value of [
+    token,
+    key.token,
+    oauth.access_token,
+    f.service.config.adminToken,
+    account.id,
+    second.account.id,
+  ])
+    assert(!payload.includes(value));
+  const otherEvents = JSON.stringify([
+    logs,
+    events.filter((e) => e.event !== "$mcp_tool_call"),
+  ]);
+  for (const value of [
+    user.id,
+    user.email,
+    user.name,
+    second.user.id,
+    second.user.email,
+  ])
+    assert(!otherEvents.includes(value));
   assert.doesNotMatch(
     payload,
     /SENTINEL|\$mcp_(parameters|response|client|error_message)/,

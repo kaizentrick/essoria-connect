@@ -173,6 +173,12 @@ export const report = z.strictObject({
   ]),
 });
 export type Report = z.infer<typeof report>;
+export const mcpUser = z.object({
+  id: z.uuid(),
+  email: z.email().max(200),
+  name: z.string().min(1).max(80),
+});
+type ResolveMcpUser = (authorization: string) => z.infer<typeof mcpUser> | null;
 type ResolveTool = (name: string) => { inputSchema: unknown } | undefined;
 export type Destination = {
   write: (entry: Report) => void;
@@ -180,6 +186,7 @@ export type Destination = {
   instrumentMcp?: (
     server: unknown,
     revision: string,
+    resolveUser: ResolveMcpUser,
     resolve?: ResolveTool,
   ) => void;
   close: () => Promise<unknown>;
@@ -263,11 +270,15 @@ export class Diagnostics {
     this.enabled = outputs.length > 0;
     this.revision = /^[a-f0-9]{40}$/.test(revision) ? revision : "development";
   }
-  instrumentMcp(server: unknown, resolve?: ResolveTool) {
+  instrumentMcp(
+    server: unknown,
+    resolveUser: ResolveMcpUser,
+    resolve?: ResolveTool,
+  ) {
     if (this.closed) return;
     for (const out of this.outputs) {
       try {
-        out.instrumentMcp?.(server, this.revision, resolve);
+        out.instrumentMcp?.(server, this.revision, resolveUser, resolve);
       } catch {
         /* Optional analytics must not block MCP requests. */
       }
