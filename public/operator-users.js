@@ -127,7 +127,7 @@ function usageLines({ billing: b, usage: u }) {
   if (u.cycle === "month") return [meter + " por QR", "Este mes · UTC"];
   return [format(b.qrUsed) + " por QR", meter + " oficiales"];
 }
-function userDetails(user, states) {
+function userDetails(user, states, stopSetup) {
   const b = user.billing,
     u = user.usage;
   const body = el("div", "user-detail");
@@ -210,10 +210,16 @@ function userDetails(user, states) {
     );
   if (!user.numbers.length && !user.officialPhones.length)
     numbers.append(el("p", "", "Sin instancias ni números vinculados."));
+  if (user.setupJob) {
+    const stop = el("button", "secondary", "Detener correos de ayuda");
+    stop.type = "button";
+    stop.onclick = () => stopSetup(user, stop);
+    numbers.append(stop);
+  }
   body.append(account, numbers);
   return body;
 }
-function userRow(user, states) {
+function userRow(user, states, stopSetup) {
   const row = el("details", "user-row");
   const summary = el("summary", "directory-columns");
   const person = el("span", "user-identity");
@@ -255,7 +261,7 @@ function userRow(user, states) {
   if (linked.length > 1)
     phones.append(el("small", "", "+ " + format(linked.length - 1) + " más"));
   summary.append(person, registration, plan, used, phones);
-  row.append(summary, userDetails(user, states));
+  row.append(summary, userDetails(user, states, stopSetup));
   return row;
 }
 const normalize = (text) =>
@@ -291,6 +297,35 @@ export function createUserDirectory(states, unauthorized) {
     page = 0,
     request = null,
     updated = "";
+  async function stopSetup(user, button) {
+    if (
+      !user.setupJob ||
+      !request ||
+      button.disabled ||
+      !confirm("Detener los correos de ayuda para conectar WhatsApp?")
+    )
+      return;
+    const { signal } = request.controller;
+    button.disabled = true;
+    const response = await fetch("/api/operator/users/stop-setup", {
+      method: "POST",
+      headers: { ...request.headers, "Content-Type": "application/json" },
+      signal,
+      redirect: "error",
+      body: JSON.stringify({ job: user.setupJob }),
+    }).catch(() => null);
+    if (signal.aborted) return;
+    if (response?.status === 401 || response?.status === 403)
+      return unauthorized();
+    if (response?.status === 204) {
+      delete user.setupJob;
+      button.textContent = "Correos de ayuda detenidos";
+    } else {
+      button.disabled = false;
+      status.textContent =
+        "No se pudo confirmar el cambio. Actualiza la lista.";
+    }
+  }
   function showRows(items, previouslyOpen) {
     if (
       items.length === displayed.length &&
@@ -304,7 +339,7 @@ export function createUserDirectory(states, unauthorized) {
     displayed = items;
     rows.replaceChildren(
       ...items.map((u) => {
-        const row = userRow(u, states);
+        const row = userRow(u, states, stopSetup);
         row.open = previouslyOpen.has(u.email);
         return row;
       }),
@@ -338,7 +373,7 @@ export function createUserDirectory(states, unauthorized) {
   }
   function reset() {
     renderBackup();
-    request?.abort();
+    request?.controller.abort();
     request = null;
     users = [];
     displayed = [];
@@ -372,7 +407,7 @@ export function createUserDirectory(states, unauthorized) {
     );
     reset();
     const controller = new AbortController();
-    request = controller;
+    request = { controller, headers };
     const { signal } = controller;
     search.disabled = filter.disabled = refresh.disabled = true;
     status.textContent = "Consultando usuarios…";
@@ -460,8 +495,7 @@ export function createUserDirectory(states, unauthorized) {
           "No se pudieron consultar los usuarios. Pulsa Actualizar para reintentar.";
       }
     } finally {
-      if (request === controller) {
-        request = null;
+      if (request?.controller === controller) {
         search.disabled = filter.disabled = refresh.disabled = false;
       }
     }

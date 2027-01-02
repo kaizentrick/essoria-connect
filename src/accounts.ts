@@ -21,6 +21,7 @@ import {
   secureCookie,
   loginStateTTL,
 } from "./identity.js";
+import { SetupHelp } from "./setup-help.js";
 import { Outbox, actions, type Action } from "./mail.js";
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200));
@@ -28,6 +29,9 @@ const password = z.string().min(8).max(200);
 const profile = z.object({
   name: z.string().trim().min(2).max(80),
   acceptedTerms: z.literal(true),
+});
+const verifiedProfile = profile.extend({
+  skipSetupHelp: z.literal("yes").optional(),
 });
 let hashing = 0;
 const pendingHashes: Array<() => void> = [];
@@ -109,6 +113,7 @@ export class Accounts {
       options.mailer,
       options.diagnostics?.failure,
     );
+    this.outbox.setup = new SetupHelp(portal);
     db.exec(`CREATE TABLE IF NOT EXISTS google_identity(
       subject TEXT PRIMARY KEY,customer TEXT NOT NULL UNIQUE REFERENCES customers(id) ON DELETE CASCADE,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS slot_lookup ON slots(kind,id);
@@ -123,6 +128,16 @@ export class Accounts {
           "El correo no está disponible. Contacta al equipo de Essoria.",
         );
     };
+
+    route("post", "/api/app/setup-help/stop", (req, res) => {
+      portal.rate(req, "setup-stop", 20, 60_000);
+      const { token } = z
+        .strictObject({ token: z.string().regex(/^[\w-]{43}$/) })
+        .parse(req.body);
+      store.assertLease();
+      this.outbox.setup?.unsubscribe(token);
+      res.status(204).end();
+    });
 
     // Installations without SMTP keep their explicit opt-in local registration.
     route("post", "/api/app/register", async (req, res) => {
@@ -231,7 +246,7 @@ export class Accounts {
         .discriminatedUnion("purpose", [
           z.object({ purpose: z.literal("login"), token }).strict(),
           z.object({ purpose: z.literal("reset"), token, password }).strict(),
-          profile
+          verifiedProfile
             .extend({ purpose: z.literal("register"), token, password })
             .strict(),
         ])
@@ -268,7 +283,9 @@ export class Accounts {
           return "/entrar?cambio=1";
         }
         if (v.purpose === "register")
-          this.create(link.email, v.name, salt, digest, res, link.ref, "email");
+          this.create(link.email, v.name, salt, digest, res, link.ref, {
+            skipSetupHelp: v.skipSetupHelp,
+          });
         else this.enter(link.user!, link.email, res);
         return link.to;
       });
@@ -409,7 +426,7 @@ export class Accounts {
     });
     route("post", "/api/app/google/complete", (req, res) => {
       portal.rate(req, "register", 5, 86400000);
-      const { name } = profile.strict().parse(req.body);
+      const { name, skipSetupHelp } = verifiedProfile.strict().parse(req.body);
       const { intent, id } = pending(req);
       store.transaction(() => {
         store.remove("auth-enroll", hash(intent.email), id);
@@ -420,7 +437,7 @@ export class Accounts {
           "",
           res,
           intent.ref,
-          { subject: intent.subject },
+          { subject: intent.subject, skipSetupHelp },
         );
         db.prepare("INSERT INTO google_identity VALUES(?,?,?)").run(
           intent.subject,
@@ -471,7 +488,7 @@ export class Accounts {
     pwd: string,
     res: Response,
     referral?: string,
-    verified?: "email" | { subject: string },
+    verified?: { subject?: string; skipSetupHelp?: "yes" },
   ) {
     const { store, options } = this.portal,
       { db } = store;
@@ -520,7 +537,7 @@ export class Accounts {
         id,
         email,
         this.portal.config.masterKey,
-        verified === "email" ? undefined : verified.subject,
+        verified.subject,
       );
     this.invalidate(email);
     this.portal.newSession(id, res);
@@ -530,6 +547,8 @@ export class Accounts {
       undefined,
       granted ? "invitation" : days,
     );
+    if (verified && !verified.skipSetupHelp)
+      this.outbox.setup?.enroll(id, email, now);
     this.portal.options.diagnostics?.track({
       event: "account",
       outcome: "created",

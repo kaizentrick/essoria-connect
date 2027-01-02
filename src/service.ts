@@ -300,6 +300,7 @@ export class Service {
           : undefined,
         paidPlan: plan.enabled && plan.mode === "live",
         mail: !!options.mailer,
+        setupHelp: this.portal.accounts.outbox.setup?.enabled,
         google: !!options.google,
         diagnostics: this.diagnostics.enabled,
       }),
@@ -633,6 +634,20 @@ export class Service {
       ...operator,
       express.json({ limit: "32kb" }),
       this.support.change,
+    );
+    this.app.post(
+      "/api/operator/users/stop-setup",
+      ...operator,
+      express.json({ limit: "1kb" }),
+      (req, res) => {
+        const input = z
+          .strictObject({ job: z.string().regex(/^[a-f0-9]{64}$/) })
+          .safeParse(req.body);
+        if (!input.success) return void res.sendStatus(400);
+        this.store.assertLease();
+        this.portal.accounts.outbox.setup?.stopJob(input.data.job);
+        res.status(204).end();
+      },
     );
     this.app.get("/api/operator/users", ...operator, (req, res) => {
       const cursor = z

@@ -1,5 +1,6 @@
 import { themeButton, themeHead } from "./theme.js";
 import { chatPreview, product } from "./product.js";
+import { setupStopPage } from "./setup-mail.js";
 import { guidePages } from "./guides.js";
 import {
   amountLabel,
@@ -535,6 +536,16 @@ export function siteRouter(
       },
     }),
   );
+  router.get("/ayuda-whatsapp/baja", (req, res) => {
+    res
+      .set({
+        "Cache-Control": "no-store, no-transform",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex",
+      })
+      .type("html")
+      .send(setupStopPage(req.query.lang === "en" ? "en" : "es"));
+  });
   router.get("/acceso-meta", (_req, res) => res.redirect(302, "/app/canales"));
   router.get("/invitacion", (req, res) => {
     res.set({

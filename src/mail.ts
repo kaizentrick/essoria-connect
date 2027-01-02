@@ -1,7 +1,9 @@
+import type { SetupHelp } from "./setup-help.js";
 import type { Track } from "./operations.js";
 import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { hash, type Store } from "./store.js";
 import { monthlyFree, plan, welcomeAmount } from "./plan.js";
 
@@ -156,7 +158,7 @@ const copy: Record<Template, Copy> = {
     "/app/cuenta",
   ],
 };
-const htmlEsc = (s: string) =>
+export const htmlEsc = (s: string) =>
   s
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
@@ -215,18 +217,40 @@ export function renderLetter(origin: string, letter: Letter): Message {
     "Ayuda · " + help,
     "Essoria · KaizenTrick",
   ].join("\n\n");
-  const html = `<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width"><meta charset="utf-8"><title>${subject}</title></head>
+  const html = mailLayout(
+    origin,
+    "es",
+    subject,
+    heading,
+    detail,
+    label,
+    url,
+    `<p style="font-size:14px;color:#525b61;line-height:1.55;margin:24px 0">${note}</p>
+    ${token ? `<p style="font-size:12px;color:#525b61;line-height:1.55">${fallback}<br><a style="word-break:break-all;color:#235755" href="${htmlEsc(url)}">${htmlEsc(url)}</a></p>` : ""}
+    <p style="font-size:13px;border-top:1px solid #e5e7ea;padding-top:21px;margin:0;color:#616970">Essoria · KaizenTrick &nbsp; · &nbsp; <a style="color:#333b40" href="${htmlEsc(help)}">Ayuda</a></p>`,
+  );
+  return { to, subject, text, html };
+}
+
+export function mailLayout(
+  origin: string,
+  lang: string,
+  subject: string,
+  heading: string,
+  detail: string,
+  label: string,
+  url: string,
+  footer: string,
+) {
+  return `<!doctype html><html lang="${lang}"><head><meta name="viewport" content="width=device-width"><meta charset="utf-8"><title>${subject}</title></head>
   <body style="background:#f5f6f7;margin:0;padding:28px 12px;color:#131619;font-family:Arial,Helvetica,sans-serif">
     <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" style="background:white;border:1px solid #e1e6e6;max-width:524px;border-radius:20px"><tr><td style="padding:32px 28px">
     <img alt="Essoria" width="121" src="${htmlEsc(origin)}/assets/brand/essoria/v2/essoria-light.png" style="display:block;width:121px;max-width:100%;height:auto">
     <h1 style="font-size:29px;letter-spacing:-1px;margin:32px 0 12px;line-height:1.14">${heading}</h1>
     <p style="line-height:1.6;color:#454e53;margin:0 0 24px">${detail}</p>
     <a href="${htmlEsc(url)}" style="display:inline-block;color:white;background:#121717;padding:15px 20px;border-radius:12px;font-weight:600;text-decoration:none;font-size:15px">${label} &nbsp;→</a>
-    <p style="font-size:14px;color:#525b61;line-height:1.55;margin:24px 0">${note}</p>
-    ${token ? `<p style="font-size:12px;color:#525b61;line-height:1.55">${fallback}<br><a style="word-break:break-all;color:#235755" href="${htmlEsc(url)}">${htmlEsc(url)}</a></p>` : ""}
-    <p style="font-size:13px;border-top:1px solid #e5e7ea;padding-top:21px;margin:0;color:#616970">Essoria · KaizenTrick &nbsp; · &nbsp; <a style="color:#333b40" href="${htmlEsc(help)}">Ayuda</a></p>
+    ${footer}
     </td></tr></table></body></html>`;
-  return { to, subject, text, html };
 }
 
 // Confidential payloads live only in the encrypted queue until SMTP handoff.
@@ -278,6 +302,7 @@ export class Outbox {
     await this.active;
   }
   track?: Track;
+  setup?: SetupHelp;
   cancelAlert(id: string) {
     const row = this.store.db
       .prepare(
@@ -363,38 +388,62 @@ export class Outbox {
     db.prepare("DELETE FROM mail_outbox WHERE created<?").run(
       Date.now() - 7 * 86400000,
     );
+    this.setup?.expire(Date.now());
     while (!this.stopped) {
-      const job = db
-        .prepare(
-          `SELECT m.*,s.account FROM (
+      const next = this.store.transaction(() => {
+        const job = db
+          .prepare(
+            `SELECT m.*,s.account FROM (
             SELECT id,attempts,template FROM mail_outbox
-            WHERE state='queued' AND due<=? ORDER BY created LIMIT 1
+            WHERE state='queued' AND due<=?
+            ORDER BY template IN ('setup24','setup72'),created LIMIT 1
           ) m LEFT JOIN slots s ON m.id=s.id AND s.kind='auth-mail'`,
+          )
+          .get(Date.now());
+        if (!job) return;
+        const id = String(job.id),
+          account = String(job.account);
+        const template = job.template;
+        const setup = template === "setup24" || template === "setup72";
+        let deliver: (() => Promise<void>) | undefined;
+        if (setup) {
+          const prepared = this.setup?.prepare(id, template);
+          if (prepared === "defer") return;
+          if (prepared) deliver = () => this.send!(prepared);
+        } else {
+          const letter = this.store.get<Letter>("auth-mail", account, id);
+          if (
+            letter &&
+            (!letter.token ||
+              this.store.get("auth-link", account, hash(letter.token)))
+          )
+            deliver = () => this.send!(renderLetter(this.origin, letter));
+        }
+        if (
+          deliver &&
+          !db
+            .prepare(
+              "UPDATE mail_outbox SET state='sending', attempts=attempts+1 WHERE id=? AND state='queued'",
+            )
+            .run(id).changes
         )
-        .get(Date.now());
-      if (!job) return;
-      const id = String(job.id),
-        account = String(job.account);
-      const letter = this.store.get<Letter>("auth-mail", account, id);
+          return;
+        return { job, id, account, deliver, setup };
+      });
+      if (!next) return;
+      const { job, id, account, deliver, setup } = next;
       let state = "expired",
         code: number | null = null;
-      if (
-        letter &&
-        (!letter.token ||
-          this.store.get("auth-link", account, hash(letter.token)))
-      ) {
-        db.prepare(
-          "UPDATE mail_outbox SET state='sending', attempts=attempts+1 WHERE id=?",
-        ).run(id);
+      if (deliver) {
         try {
-          await this.send!(renderLetter(this.origin, letter));
+          await deliver();
           state = "accepted";
         } catch (error: any) {
           code =
             typeof error?.responseCode === "number" ? error.responseCode : null;
           const retryable =
             (code !== null && code >= 400 && code < 500) ||
-            ["EDNS", "ECONNECTION"].includes(error?.code);
+            (!setup && ["EDNS", "ECONNECTION"].includes(error?.code));
           state =
             retryable && Number(job.attempts) < 3
               ? "queued"
@@ -410,12 +459,7 @@ export class Outbox {
                 : "Provider",
             error,
           );
-          console.warn(
-            "Essoria SMTP",
-            state,
-            letter.template,
-            code ?? "network",
-          );
+          console.warn("Essoria SMTP", state, job.template, code ?? "network");
         }
       }
       if (job.template === "relinkQR" || job.template === "relinkMeta") {
@@ -436,11 +480,31 @@ export class Outbox {
         });
       }
       this.store.transaction(() => {
-        db.prepare(
-          "UPDATE mail_outbox SET state=?,code=?,due=? WHERE id=?",
-        ).run(state, code, Date.now() + 30000 * 3 ** Number(job.attempts), id);
-        if (state !== "queued") this.store.remove("auth-mail", account, id);
+        // A stop during a rejected handoff must not resurrect a retry.
+        if (
+          setup &&
+          state === "queued" &&
+          !db.prepare("SELECT 1 FROM setup_mail WHERE job=?").get(id)
+        )
+          state = "cancelled";
+        const updated = db
+          .prepare(
+            "UPDATE mail_outbox SET state=?,code=?,due=? WHERE id=? AND state=?",
+          )
+          .run(
+            state,
+            code,
+            Date.now() + 30000 * 3 ** Number(job.attempts),
+            id,
+            deliver ? "sending" : "queued",
+          );
+        if (!updated.changes || state === "queued") return;
+        if (!setup) this.store.remove("auth-mail", account, id);
+        else if (state !== "accepted" || job.template === "setup72")
+          this.setup?.stopJob(id);
       });
+      // Let sign-in requests through even when a backlog only needs cancelling.
+      if (setup && !deliver) await setImmediate();
     }
   }
 }

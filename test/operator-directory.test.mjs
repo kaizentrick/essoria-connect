@@ -169,3 +169,52 @@ test("the first 20 registrations stay readable while older users load", async (t
   assert.equal(rows.childElementCount, 0);
   assert.equal(byId("user-directory").hidden, true);
 });
+
+test("the operator can stop only pending setup emails after the directory finishes loading", async (t) => {
+  const buttons = [];
+  dashboardDocument(t);
+  const make = document.createElement;
+  document.createElement = (tag) => {
+    const node = make();
+    if (tag === "button") buttons.push(node);
+    return node;
+  };
+  const calls = [];
+  globalThis.confirm = () => true;
+  t.after(() => delete globalThis.confirm);
+  const job = "a".repeat(64);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "/api/operator/users")
+      return Response.json({
+        users: [
+          {
+            email: "person@example.test",
+            billing: { qrUsed: 0 },
+            numbers: [],
+            officialPhones: [],
+            usage: { cycle: "trial", requests: 0 },
+            setupJob: job,
+          },
+        ],
+      });
+    calls.push([
+      url,
+      options.method,
+      options.headers["X-Essoria-Dashboard"],
+      JSON.parse(options.body),
+    ]);
+    return new Response(null, { status: 204 });
+  });
+  const directory = createUserDirectory({}, assert.fail);
+  directory.clear();
+  await directory.load({ "X-Essoria-Dashboard": "test" });
+  const stop = buttons.find(
+    (b) => b.textContent === "Detener correos de ayuda",
+  );
+  await stop.onclick();
+  await stop.onclick();
+  assert.deepEqual(calls, [
+    ["/api/operator/users/stop-setup", "POST", "test", { job }],
+  ]);
+  assert.equal(stop.textContent, "Correos de ayuda detenidos");
+});
