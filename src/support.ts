@@ -1,3 +1,4 @@
+import { locale } from "./locale.js";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import type { Diagnostics } from "./diagnostics.js";
@@ -47,6 +48,9 @@ export class Support {
     // Earlier releases insert four unnamed values into support_requests.
     store.db.exec(`
       CREATE INDEX IF NOT EXISTS support_created ON support_requests(created);
+      CREATE TABLE IF NOT EXISTS support_locales(
+        id TEXT PRIMARY KEY REFERENCES support_requests(id) ON DELETE CASCADE,
+        locale TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS support_progress(
         id TEXT PRIMARY KEY REFERENCES support_requests(id) ON DELETE CASCADE,
         status TEXT NOT NULL, updated INTEGER NOT NULL);
@@ -214,7 +218,12 @@ export class Support {
   private async send(id: string, to: string, history: Reply[]) {
     const latest = history.at(-1)!;
     try {
-      await this.mailer!(supportReply(id, to, latest.text));
+      const language = this.store.db
+        .prepare("SELECT locale FROM support_locales WHERE id=?")
+        .get(id);
+      await this.mailer!(
+        supportReply(id, to, latest.text, locale(language?.locale)),
+      );
       this.store.assertLease();
       latest.state = "accepted";
       this.store.put("support-replies", "", id, history);

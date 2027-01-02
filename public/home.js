@@ -1,3 +1,4 @@
+import { tr } from "./language.js?v=1";
 (() => {
   const calculator = document.querySelector(".plan-calculator");
   if (calculator) {
@@ -11,11 +12,11 @@
         (count - 1) * Number(calculator.dataset.extra);
       output.textContent = valid
         ? "USD " +
-          (cents / 100).toLocaleString("es-MX", {
+          (cents / 100).toLocaleString(tr("es-MX", "en-US"), {
             minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
           }) +
-          " al mes"
-        : "Elige una cantidad válida";
+          tr(" al mes", " per month")
+        : tr("Elige una cantidad válida", "Choose a valid quantity");
       for (const btn of calculator.querySelectorAll("button")) {
         btn.disabled =
           valid &&

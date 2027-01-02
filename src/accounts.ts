@@ -1,3 +1,4 @@
+import { SetupHelp } from "./setup-help.js";
 import {
   randomUUID,
   scrypt as scryptCallback,
@@ -15,12 +16,15 @@ import type { Portal } from "./portal.js";
 import { hash } from "./store.js";
 import {
   GoogleLogin,
+  languagePreference,
+  documentLocale,
   cookie,
   opaque,
   safeDestination,
   secureCookie,
   loginStateTTL,
 } from "./identity.js";
+import { customerLocale, locale, type Locale } from "./locale.js";
 import { Outbox, actions, type Action } from "./mail.js";
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200));
@@ -28,6 +32,9 @@ const password = z.string().min(8).max(200);
 const profile = z.object({
   name: z.string().trim().min(2).max(80),
   acceptedTerms: z.literal(true),
+});
+const verifiedProfile = profile.extend({
+  skipSetupHelp: z.literal("yes").optional(),
 });
 let hashing = 0;
 const pendingHashes: Array<() => void> = [];
@@ -74,6 +81,7 @@ export async function checkPassword(value: string, user: any) {
 type Link = {
   email: string;
   purpose: Action;
+  locale?: Locale;
   user?: string;
   salt?: string;
   to: string;
@@ -108,7 +116,13 @@ export class Accounts {
       origin,
       options.mailer,
       options.diagnostics?.failure,
+      (to) =>
+        locale(
+          db.prepare("SELECT locale FROM customers WHERE email=?").get(to)
+            ?.locale,
+        ),
     );
+    this.outbox.setup = new SetupHelp(portal);
     db.exec(`CREATE TABLE IF NOT EXISTS google_identity(
       subject TEXT PRIMARY KEY,customer TEXT NOT NULL UNIQUE REFERENCES customers(id) ON DELETE CASCADE,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS slot_lookup ON slots(kind,id);
@@ -123,6 +137,16 @@ export class Accounts {
           "El correo no está disponible. Contacta al equipo de Essoria.",
         );
     };
+
+    route("post", "/api/app/setup-help/stop", (req, res) => {
+      portal.rate(req, "setup-stop", 20, 60_000);
+      const { token } = z
+        .strictObject({ token: z.string().regex(/^[\w-]{43}$/) })
+        .parse(req.body);
+      store.assertLease();
+      this.outbox.setup?.unsubscribe(token);
+      res.status(204).end();
+    });
 
     // Installations without SMTP keep their explicit opt-in local registration.
     route("post", "/api/app/register", async (req, res) => {
@@ -201,6 +225,7 @@ export class Accounts {
         if (u || purpose === "register") {
           const link: Link = {
             purpose,
+            locale: languagePreference(req),
             email: v.email,
             to: safeDestination(v.to),
             ref: purpose === "register" ? v.ref : undefined,
@@ -218,6 +243,8 @@ export class Accounts {
                 ? "invitation"
                 : 0
               : trialDays(link.ref),
+            undefined,
+            link.locale,
           );
         }
       });
@@ -231,7 +258,7 @@ export class Accounts {
         .discriminatedUnion("purpose", [
           z.object({ purpose: z.literal("login"), token }).strict(),
           z.object({ purpose: z.literal("reset"), token, password }).strict(),
-          profile
+          verifiedProfile
             .extend({ purpose: z.literal("register"), token, password })
             .strict(),
         ])
@@ -268,7 +295,16 @@ export class Accounts {
           return "/entrar?cambio=1";
         }
         if (v.purpose === "register")
-          this.create(link.email, v.name, salt, digest, res, link.ref, "email");
+          this.create(
+            link.email,
+            v.name,
+            salt,
+            digest,
+            res,
+            link.ref,
+            { skipSetupHelp: v.skipSetupHelp },
+            link.locale,
+          );
         else this.enter(link.user!, link.email, res);
         return link.to;
       });
@@ -409,7 +445,7 @@ export class Accounts {
     });
     route("post", "/api/app/google/complete", (req, res) => {
       portal.rate(req, "register", 5, 86400000);
-      const { name } = profile.strict().parse(req.body);
+      const { name, skipSetupHelp } = verifiedProfile.strict().parse(req.body);
       const { intent, id } = pending(req);
       store.transaction(() => {
         store.remove("auth-enroll", hash(intent.email), id);
@@ -420,7 +456,7 @@ export class Accounts {
           "",
           res,
           intent.ref,
-          { subject: intent.subject },
+          { subject: intent.subject, skipSetupHelp },
         );
         db.prepare("INSERT INTO google_identity VALUES(?,?,?)").run(
           intent.subject,
@@ -471,7 +507,8 @@ export class Accounts {
     pwd: string,
     res: Response,
     referral?: string,
-    verified?: "email" | { subject: string },
+    verified?: { subject?: string; skipSetupHelp?: "yes" },
+    language?: Locale,
   ) {
     const { store, options } = this.portal,
       { db } = store;
@@ -499,7 +536,7 @@ export class Accounts {
       days = options.messagePricing ? 0 : trialDays(referral),
       now = Date.now();
     db.prepare(
-      "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version,referral) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version,referral,locale) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
     ).run(
       id,
       email,
@@ -511,6 +548,7 @@ export class Accounts {
       days ? now + days * 86400000 : 0,
       options.messagePricing ? "2026-12-31" : "2026-12-30",
       referral ?? null,
+      languagePreference(res.req) ?? locale(language),
     );
     const granted =
       verified &&
@@ -520,7 +558,7 @@ export class Accounts {
         id,
         email,
         this.portal.config.masterKey,
-        verified === "email" ? undefined : verified.subject,
+        verified.subject,
       );
     this.invalidate(email);
     this.portal.newSession(id, res);
@@ -530,6 +568,8 @@ export class Accounts {
       undefined,
       granted ? "invitation" : days,
     );
+    if (verified && !verified.skipSetupHelp)
+      this.outbox.setup?.enroll(id, email, now);
     this.portal.options.diagnostics?.track({
       event: "account",
       outcome: "created",
@@ -541,6 +581,12 @@ export class Accounts {
   }
   private enter(id: string, email: string, res: Response) {
     this.portal.newSession(id, res);
+    const { db } = this.portal.store;
+    const preferred = languagePreference(res.req);
+    if (preferred)
+      db.prepare("UPDATE customers SET locale=? WHERE id=?").run(preferred, id);
+    else if (customerLocale(db, id) === "en")
+      documentLocale(res.req, res, "en");
     this.outbox.enqueue(email, "access");
     this.portal.options.diagnostics?.track({
       event: "account",

@@ -247,6 +247,29 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
   await visit(path + "?utm_source=chatgpt.com", "");
   await visit(path + "?utm_source=chatgpt.com&utm_source=SENTINEL", "");
   await visit(path, "https://www.google.com.mx/search?q=SENTINEL");
+  const english = "/en/guides/whatsapp-chatgpt";
+  // An English preference redirects a Spanish URL before rendering a document.
+  await visit(path + "?utm_source=SENTINEL", "https://claude.ai/SENTINEL", {
+    cookie: "essoria_locale=en; ignored=SENTINEL",
+  });
+  await visit("/registro", origin + english + "?private=SENTINEL", {
+    cookie: "essoria_locale=en",
+  });
+  await visit(
+    "/en/guides/search-whatsapp-messages",
+    "https://chatgpt.com/c/SENTINEL",
+  );
+  await visit("/en/guides/SENTINEL", origin);
+  await visit(english, origin, { purpose: "prefetch" });
+  await visit("/en/sign-up", "https://other.example" + english);
+  await visit("/en/sign-up", origin + "/en/guides/SENTINEL");
+  await visit(english + "/", "https://www.google.com.mx/search?q=SENTINEL");
+  await visit(path + "?utm_source=chatgpt.com", "", {
+    cookie: "essoria_locale=en",
+  });
+  await visit(path, "https://github.com/SENTINEL");
+  await visit(english, "https://glama.ai/mcp/SENTINEL?query=SENTINEL");
+  await visit(path, "https://glama.ai.example/SENTINEL");
   const visits = ops.filter((o) => o.event === "guide");
   assert.deepEqual(
     visits.map((o) => [o.guide, o.discovery, o.outcome]),
@@ -257,11 +280,19 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
       [path, "chatgpt", "ok"],
       [path, "unknown", "ok"],
       [path, "search", "ok"],
+      [english, "claude", "ok"],
+      [english, "internal", "requested"],
+      ["/en/guides/search-whatsapp-messages", "chatgpt", "ok"],
+      [english, "search", "ok"],
+      [english, "chatgpt", "ok"],
+      [path, "github", "ok"],
+      [english, "glama", "ok"],
+      [path, "other", "ok"],
     ],
   );
   assert.doesNotMatch(
     JSON.stringify(visits),
-    /SENTINEL|example|https:|utm_source|private/,
+    /SENTINEL|example|https:|utm_source|private|essoria_locale|github\.com|glama\.ai/,
   );
 });
 

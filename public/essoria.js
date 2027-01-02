@@ -1,3 +1,5 @@
+import { tr } from "./language.js?v=1";
+import { uiMessage } from "./errors.js?v=1";
 export { byId, route, request, notice };
 const byId = (id) => document.getElementById(id),
   route = document.body.dataset.route;
@@ -19,7 +21,10 @@ async function request(path, body, signal, previous) {
     if (!document.hidden && navigator.onLine)
       document.dispatchEvent(new Event("essoria:network"));
     throw new Error(
-      "No se pudo conectar con Essoria. Comprueba tu conexión y vuelve a intentarlo.",
+      tr(
+        "No se pudo conectar con Essoria. Comprueba tu conexión y vuelve a intentarlo.",
+        "Couldn’t connect to Essoria. Check your internet connection and try again.",
+      ),
     );
   });
   if (tag && res.status === 304) return previous;
@@ -33,7 +38,13 @@ async function request(path, body, signal, previous) {
     if (res.status === 401 && route.startsWith("/app")) {
       document.dispatchEvent(new CustomEvent("sessionexpired"));
     }
-    throw new Error(value?.error || "No se pudo completar la operación.");
+    throw new Error(
+      uiMessage(value?.error) ||
+        tr(
+          "No se pudo completar la operación.",
+          "Couldn’t complete this action.",
+        ),
+    );
   }
   // Only inbox polls opt in with null for the first page or the prior result.
   if (body === undefined && previous !== undefined) {
@@ -59,9 +70,12 @@ document.addEventListener("click", async (e) => {
     await navigator.clipboard.writeText(
       button.previousElementSibling.textContent,
     );
-    button.textContent = "Copiado";
+    button.textContent = tr("Copiado", "Copied");
   } catch {
-    button.textContent = "Selecciona y copia el texto de arriba";
+    button.textContent = tr(
+      "Selecciona y copia el texto de arriba",
+      "Select and copy the text above",
+    );
   }
 });
 if (route === "/agentes") {
@@ -104,7 +118,9 @@ if (auth) {
     for (const a of auth.querySelectorAll(".auth-links a")) {
       if (
         a.origin !== location.origin ||
-        !["/registro", "/entrar"].includes(a.pathname)
+        !["/registro", "/entrar", "/en/sign-up", "/en/sign-in"].includes(
+          a.pathname,
+        )
       )
         continue;
       const params = new URLSearchParams(a.search);
@@ -117,8 +133,17 @@ if (auth) {
     restablecer: "reset",
     acceso: "login",
   }[mode];
-  if (confirm && location.hash)
+  if (confirm && location.hash) {
     history.replaceState(null, "", location.pathname);
+    // Keep the one-time link in memory, never in a rendered href or query.
+    if (/^[\w-]{43}$/.test(token))
+      document
+        .querySelector("[data-language]")
+        ?.addEventListener("click", (event) => {
+          event.preventDefault();
+          location.replace(event.currentTarget.href + "#" + token);
+        });
+  }
   const busy = (on) => {
     for (const b of auth.querySelectorAll("button")) b.disabled = on;
   };
@@ -140,18 +165,24 @@ if (auth) {
       to,
     });
     acknowledge(
-      "Revisa tu correo.",
+      tr("Revisa tu correo.", "Check your inbox."),
       (purpose === "register"
-        ? "Te enviamos el siguiente paso a "
-        : "Si tienes una cuenta, recibirás un enlace en ") +
+        ? tr("Te enviamos el siguiente paso a ", "We sent the next step to ")
+        : tr(
+            "Si tienes una cuenta, recibirás un enlace en ",
+            "If you have an account, you’ll get a link at ",
+          )) +
         email.value.trim() +
-        ". Vence en 15 minutos. Revisa también tu carpeta de spam.",
+        tr(
+          ". Vence en 15 minutos. Revisa también tu carpeta de spam.",
+          ". It expires in 15 minutes. Check your spam folder too.",
+        ),
     );
   };
   const run = async (action) => {
     if (submit.disabled || fields.hidden) return;
     busy(true);
-    notice("Un momento…");
+    notice(tr("Un momento…", "One moment…"));
     try {
       await action();
     } catch (error) {
@@ -163,7 +194,12 @@ if (auth) {
   };
   if (confirm && !/^[\w-]{43}$/.test(token)) {
     fields.hidden = true;
-    notice("Este enlace está incompleto. Solicita uno nuevo desde Essoria.");
+    notice(
+      tr(
+        "Este enlace está incompleto. Solicita uno nuevo desde Essoria.",
+        "This link is incomplete. Request a new one from Essoria.",
+      ),
+    );
   } else if (mode === "alta-google") {
     request("/api/app/google/pending")
       .then((v) => {
@@ -172,15 +208,21 @@ if (auth) {
           v.email +
           " · " +
           (v.credits
-            ? v.credits.toLocaleString("es-MX") + " créditos de invitación"
+            ? v.credits.toLocaleString(tr("es-MX", "en-US")) +
+              tr(" créditos de invitación", " invitation credits")
             : v.trialDays
-              ? v.trialDays + " días de prueba"
-              : "Plan gratis mensual");
+              ? v.trialDays + tr(" días de prueba", " days free")
+              : tr("Plan gratis mensual", "Free monthly plan"));
         busy(false);
       })
       .catch(() => {
         fields.hidden = true;
-        notice("Tu sesión venció. Vuelve a entrar con Google.");
+        notice(
+          tr(
+            "Tu sesión venció. Vuelve a entrar con Google.",
+            "Your session expired. Sign in with Google again.",
+          ),
+        );
       });
   } else busy(false);
   if (query.has("google")) {
@@ -188,24 +230,41 @@ if (auth) {
     const messages = new Map([
       [
         "cancelado",
-        "Cancelaste el acceso con Google. Puedes elegir otra forma de entrar.",
+        tr(
+          "Cancelaste el acceso con Google. Puedes elegir otra forma de entrar.",
+          "You canceled Google sign-in. You can choose another way to sign in.",
+        ),
       ],
       [
         "vincular",
-        "Tu correo ya tiene cuenta. Entra con tu contraseña o enlace de acceso y vincula Google en Mi cuenta.",
+        tr(
+          "Tu correo ya tiene cuenta. Entra con tu contraseña o enlace de acceso y vincula Google en Mi cuenta.",
+          "There’s already an account with this email. Sign in with your password or an email link, then link Google in My account.",
+        ),
       ],
       [
         "correo",
-        "Primero confirma tu correo. Después podrás vincular Google en Mi cuenta.",
+        tr(
+          "Primero confirma tu correo. Después podrás vincular Google en Mi cuenta.",
+          "Confirm your email first. Then you can link Google in My account.",
+        ),
       ],
     ]);
     notice(
       messages.get(result) ||
-        "No pudimos confirmar tu cuenta de Google. Vuelve a intentarlo.",
+        tr(
+          "No pudimos confirmar tu cuenta de Google. Vuelve a intentarlo.",
+          "We couldn’t verify your Google account. Please try again.",
+        ),
     );
   }
   if (query.get("cambio") === "1")
-    notice("Contraseña guardada. Inicia sesión con tu nueva contraseña.");
+    notice(
+      tr(
+        "Contraseña guardada. Inicia sesión con tu nueva contraseña.",
+        "Password saved. Sign in with your new password.",
+      ),
+    );
   google?.addEventListener("click", () =>
     run(async () => {
       const { url } = await request("/api/app/google/start", {
@@ -246,7 +305,7 @@ if (contact) {
     e.preventDefault();
     if (b.disabled) return;
     b.disabled = true;
-    notice("Enviando…");
+    notice(tr("Enviando…", "Sending…"));
     try {
       const v = Object.fromEntries(new FormData(contact));
       v.consent = contact.elements.consent.checked;
@@ -254,12 +313,18 @@ if (contact) {
       const title = document.createElement("strong");
       title.textContent =
         contact.dataset.purpose === "access"
-          ? "Recibimos tu solicitud de acceso."
-          : "Recibimos tu consulta.";
+          ? tr(
+              "Recibimos tu solicitud de acceso.",
+              "We received your access request.",
+            )
+          : tr("Recibimos tu consulta.", "We received your message.");
       status.replaceChildren(
         title,
         document.createElement("br"),
-        "El equipo la revisará. Conserva esta referencia.",
+        tr(
+          "El equipo la revisará. Conserva esta referencia.",
+          "Our team will review it. Save this reference number.",
+        ),
         document.createElement("br"),
         r.id,
       );
@@ -285,12 +350,17 @@ if (route === "/estado")
     .then(
       (r) =>
         (byId("service-state").textContent =
-          "El servicio web y su almacenamiento responden. Versión " +
+          tr(
+            "El servicio web y su almacenamiento responden. Versión ",
+            "The website and storage are responding. Version ",
+          ) +
           r.version +
           "."),
     )
     .catch(
       () =>
-        (byId("service-state").textContent =
-          "No se pudo comprobar la disponibilidad. Intenta más tarde o contacta al equipo."),
+        (byId("service-state").textContent = tr(
+          "No se pudo comprobar la disponibilidad. Intenta más tarde o contacta al equipo.",
+          "We couldn’t check availability. Try again later or contact our team.",
+        )),
     );

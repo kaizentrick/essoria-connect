@@ -1,4 +1,6 @@
-import { themeButton, themeHead } from "./theme.js";
+import { translator, pagePath } from "./locale.js";
+import { documentLocale, requestLocale } from "./identity.js";
+import { controls, languageSwitch, themeHead, themeStyle } from "./theme.js";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync } from "node:fs";
 import {
@@ -591,20 +593,24 @@ export function createOAuth({
       return res.redirect(303, redirect.href);
 
     // Start a new navigation so the client's own redirects aren't form submissions.
+    const lang = requestLocale(res.req);
+    const tr = translator(lang);
     const href = escape(redirect.href);
-    const title = result.error ? "Conexión cancelada" : "Permisos confirmados";
+    const title = result.error
+      ? tr("Conexión cancelada", "Connection canceled")
+      : tr("Permisos confirmados", "Permissions confirmed");
     res.set(
       "Content-Security-Policy",
       "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
     );
     return res.type("html")
-      .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+      .send(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="refresh" content="0;url=${href}">
-      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.3">${themeHead}</head>
-      <body><main class="consent-screen">${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
-      <section><h1>${title}</h1><p>Volviendo a <bdi>${escape(redirect.host)}</bdi>…</p>
-      <footer><a class="primary" rel="noreferrer" href="${href}">Volver al agente</a></footer></section></main></body></html>`);
+      <title>${title} · Essoria</title><link rel="stylesheet" href="/assets/consent.css?v=3.3">${themeStyle}</head>
+      <body><main class="consent-screen"><img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
+      <section><h1>${title}</h1><p>${tr("Volviendo a", "Returning to")} <bdi>${escape(redirect.host)}</bdi>…</p>
+      <footer><a class="primary" rel="noreferrer" href="${href}">${tr("Volver al agente", "Return to agent")}</a></footer></section></main></body></html>`);
   }
   const attempts = new Map();
   app.post(
@@ -640,7 +646,14 @@ export function createOAuth({
         return res.status(429).send("Too many attempts. Wait 15 minutes.");
       const duration = req.body.duration ?? "30";
       if (!["30", "60", "90", "indefinite"].includes(duration))
-        return res.status(400).send("Selecciona una duración válida.");
+        return res
+          .status(400)
+          .send(
+            translator(requestLocale(req))(
+              "Selecciona una duración válida.",
+              "Select a valid duration.",
+            ),
+          );
       const days = duration === "indefinite" ? 0 : Number(duration);
       let principal;
       try {
@@ -676,7 +689,10 @@ export function createOAuth({
             id,
             client,
             pending,
-            error.message,
+            translator(requestLocale(req))(
+              error.message,
+              "You already have five agent connections. Revoke one before connecting another.",
+            ),
           );
       }
       if (!principal) {
@@ -691,7 +707,10 @@ export function createOAuth({
           id,
           client,
           pending,
-          "Inicia sesión y selecciona al menos una conexión disponible.",
+          translator(requestLocale(req))(
+            "Inicia sesión y selecciona al menos una conexión disponible.",
+            "Sign in and select at least one available connection.",
+          ),
         );
       }
       let scopes = pending.params.scopes.filter(
@@ -738,25 +757,33 @@ export function createOAuth({
 }
 
 function consentProblem(res, retryId) {
+  const lang = documentLocale(res.req, res);
+  const tr = translator(lang);
   const title = retryId
-    ? "Vuelve a revisar los permisos"
-    : "Esta solicitud ya terminó";
+    ? tr("Vuelve a revisar los permisos", "Review permissions again")
+    : tr("Esta solicitud ya terminó", "This request has ended");
   const detail = retryId
-    ? "Abre el formulario en este navegador para elegir las conexiones que quieres compartir."
-    : "Si tu agente sigue esperando, vuelve a él y elige conectar Essoria de nuevo.";
+    ? tr(
+        "Abre el formulario en este navegador para elegir las conexiones que quieres compartir.",
+        "Open the form in this browser to choose which connections to share.",
+      )
+    : tr(
+        "Si tu agente sigue esperando, vuelve a él y elige conectar Essoria de nuevo.",
+        "If your agent is still waiting, go back to it and connect Essoria again.",
+      );
   res.set(
     "Content-Security-Policy",
     "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   );
   return res.status(400).type("html")
-    .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+    .send(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Essoria</title>
-    <link rel="stylesheet" href="/assets/consent.css?v=3.3">${themeHead}</head><body><main class="consent-screen">
-    ${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
-    <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">Revisar permisos</a></footer>` : ""}</section></main></body></html>`);
+    <link rel="stylesheet" href="/assets/consent.css?v=3.3">${themeStyle}</head><body><main class="consent-screen">
+    ${languageSwitch(lang, "/oauth/choose", retryId ? "?request=" + encodeURIComponent(retryId) : "")}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
+    <section><h1>${title}</h1><p>${detail}</p>${retryId ? `<footer><a class="primary" href="/oauth/choose?request=${encodeURIComponent(retryId)}">${tr("Revisar permisos", "Review permissions")}</a></footer>` : ""}</section></main></body></html>`);
 }
 
-function numberOption(account, index, count) {
+function numberOption(account, index, count, tr) {
   const phone = /^(\d{6,15})(?::\d+)?@s\.whatsapp\.net$/.exec(
     account.selfJid ?? "",
   )?.[1];
@@ -764,12 +791,12 @@ function numberOption(account, index, count) {
     account.label ||
     (/^(Cuenta-|WA-)/.test(account.name)
       ? index === 0
-        ? "Número principal"
-        : "Número " + (index + 1)
+        ? tr("Número principal", "Primary number")
+        : tr("Número ", "Number ") + (index + 1)
       : account.name);
   return `<label class="number">
     <input type="checkbox" name="number" value="${escape(account.id)}" ${count === 1 ? "checked" : ""}>
-    <span class="number-info"><strong>${escape(name)}</strong><span>${phone ? "+" + phone : "Sin teléfono vinculado"}</span></span>
+    <span class="number-info"><strong>${escape(name)}</strong><span>${phone ? "+" + phone : tr("Sin teléfono vinculado", "No phone linked")}</span></span>
   </label>`;
 }
 
@@ -796,6 +823,8 @@ function consentPage(
   proof,
   diagnostics,
 ) {
+  const lang = documentLocale(res.req, res);
+  const tr = translator(lang);
   const callback = new URL(pending.params.redirectUri);
   const canSend = pending.params.scopes.includes("whatsapp:send");
   const canReply = pending.params.scopes.includes("meta:reply");
@@ -804,25 +833,36 @@ function consentPage(
     channels.some((c) => c.historyAvailable || c.kind !== "whatsapp");
   const includeQR = pending.params.scopes.includes("whatsapp:read");
   const count = (numbers?.length ?? 0) + channels.length;
-  const clientName = escape(client.client_name || "tu agente");
+  const clientName = escape(
+    client.client_name || tr("tu agente", "your agent"),
+  );
   const intro = !numbers
-    ? "Inicia sesión en Essoria para elegir qué conexiones compartir."
+    ? tr(
+        "Inicia sesión en Essoria para elegir qué conexiones compartir.",
+        "Sign in to Essoria to choose which connections to share.",
+      )
     : count
-      ? "Elige las conexiones cuyos mensajes podrá leer este agente. Los envíos se autorizan por separado."
-      : "Conecta un canal compatible en Essoria y vuelve a cargar esta página.";
+      ? tr(
+          "Elige las conexiones cuyos mensajes podrá leer este agente. Los envíos se autorizan por separado.",
+          "Select the connections this agent can read. Sending requires separate permission.",
+        )
+      : tr(
+          "Conecta un canal compatible en Essoria y vuelve a cargar esta página.",
+          "Connect a supported channel in Essoria, then reload this page.",
+        );
   res.set(
     "Content-Security-Policy",
     "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
   res.type("html")
-    .send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+    .send(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#ffffff">
-    <title>Conectar ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
-    <link rel="stylesheet" href="/assets/consent.css?v=3.3">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.1" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script>${themeHead}</head>
+    <title>${tr("Conectar", "Connect")} ${clientName} · Essoria</title><link rel="icon" href="/assets/brand/essoria/v2/favicon-32.png">
+    <link rel="stylesheet" href="/assets/consent.css?v=3.3">${diagnostics ? '<script src="/assets/diagnostics.js?v=1.4" defer></script>' : ""}<script defer src="/assets/consent.js?v=3.1"></script>${themeHead}</head>
     <body><main class="consent-screen">
-      ${themeButton}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
+      ${controls(lang, "/oauth/choose", "?request=" + encodeURIComponent(id))}<img class="brand" src="/assets/brand/essoria/v2/essoria-light.svg" width="130" alt="Essoria">
       <section aria-labelledby="title">
-        <header><h1 id="title">Conectar ${clientName}</h1>
+        <header><h1 id="title">${tr("Conectar", "Connect")} ${clientName}</h1>
         <p>${intro}</p></header>
         <form method="post" action="/oauth/consent">
           <input type="hidden" name="request" value="${escape(id)}">
@@ -830,34 +870,34 @@ function consentPage(
           ${
             count
               ? `<input type="hidden" name="company" value="yes">
-            ${count > 1 ? '<label class="select-all" hidden><input type="checkbox" id="select-all" autocomplete="off">Todas las conexiones actuales</label>' : ""}
+            ${count > 1 ? `<label class="select-all" hidden><input type="checkbox" id="select-all" autocomplete="off">${tr("Todas las conexiones actuales", "All current connections")}</label>` : ""}
             ${
               channels.length
-                ? `<fieldset><legend>Canales oficiales de Meta</legend>
+                ? `<fieldset><legend>${tr("Canales oficiales de Meta", "Official Meta channels")}</legend>
                 ${channels.map(channelOption).join("")}
-                ${canReadHistory ? '<label class="number send-option"><input type="checkbox" name="history" value="yes" autocomplete="off"><span class="number-info"><strong>Consultar historial disponible de Meta</strong><span>Incluye mensajes anteriores a la conexión. Instagram y Messenger se consultan al momento. WhatsApp Business solo incluye el historial compartido desde la aplicación cuando esté disponible.</span></span></label>' : ""}
-                ${canReply ? '<label class="number send-option"><input type="checkbox" name="reply" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir respuestas en Meta</strong><span>Solo en conversaciones abiertas de los canales elegidos, dentro del plazo de respuesta.</span></span></label>' : ""}
+                ${canReadHistory ? `<label class="number send-option"><input type="checkbox" name="history" value="yes" autocomplete="off"><span class="number-info"><strong>${tr("Consultar historial disponible de Meta", "Read available Meta history")}</strong><span>${tr("Incluye mensajes anteriores a la conexión. Instagram y Messenger se consultan al momento. WhatsApp Business solo incluye el historial compartido desde la aplicación cuando esté disponible.", "Includes messages from before you connected. Instagram and Messenger history is fetched on demand. WhatsApp Business only includes history shared by the app, when available.")}</span></span></label>` : ""}
+                ${canReply ? `<label class="number send-option"><input type="checkbox" name="reply" value="yes" autocomplete="off"><span class="number-info"><strong>${tr("Permitir respuestas en Meta", "Allow replies on Meta")}</strong><span>${tr("Solo en conversaciones abiertas de los canales elegidos, dentro del plazo de respuesta.", "Only in open conversations on the selected channels, within the reply window.")}</span></span></label>` : ""}
               </fieldset>
-              <p class="sharing">El proveedor del agente podrá procesar texto, archivos, nombres, horarios y estados de los últimos 30 días en Essoria${canReadHistory ? " y del historial de Meta si lo autorizas" : ""}. Al autorizar, aceptas los <a href="/terminos" target="_blank" rel="noopener">términos</a> para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos. <a href="/privacidad" target="_blank" rel="noopener">Privacidad</a></p>`
+              <p class="sharing">${tr("El proveedor del agente podrá procesar texto, archivos, nombres, horarios y estados de los últimos 30 días en Essoria", "Your agent provider can process text, files, names, timestamps and statuses from the last 30 days in Essoria")}${canReadHistory ? tr(" y del historial de Meta si lo autorizas", " and from your Meta history if you allow it") : ""}${tr(". Al autorizar, aceptas los", ". By authorizing access, you agree to the")} <a href="${pagePath("/terminos", lang)}" target="_blank" rel="noopener">${tr("términos", "terms")}</a> ${tr("para atender estas conversaciones. Verifica que el proveedor no use los mensajes para entrenar modelos.", "for handling these conversations. Check that your provider doesn’t use messages to train models.")} <a href="${pagePath("/privacidad", lang)}" target="_blank" rel="noopener">${tr("Privacidad", "Privacy")}</a></p>`
                 : ""
             }
             ${
               numbers?.length
-                ? `<fieldset><legend>WhatsApp por QR</legend>
-                <p class="sharing">El agente podrá consultar chats, contactos, mensajes y archivos disponibles en los números que elijas.</p>
-                ${numbers.map((a, i) => numberOption(a, i, count)).join("")}
-                ${canSend ? '<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>Permitir también el envío por QR</strong><span>El agente podrá enviar mensajes y archivos desde estos números.</span></span></label>' : ""}
+                ? `<fieldset><legend>${tr("WhatsApp por QR", "WhatsApp via QR")}</legend>
+                <p class="sharing">${tr("El agente podrá consultar chats, contactos, mensajes y archivos disponibles en los números que elijas.", "The agent can read available chats, contacts, messages and files for the numbers you select.")}</p>
+                ${numbers.map((a, i) => numberOption(a, i, count, tr)).join("")}
+                ${canSend ? `<label class="number send-option"><input type="checkbox" name="send" value="yes" autocomplete="off"><span class="number-info"><strong>${tr("Permitir también el envío por QR", "Also allow sending via QR")}</strong><span>${tr("El agente podrá enviar mensajes y archivos desde estos números.", "The agent can send messages and files from these numbers.")}</span></span></label>` : ""}
               </fieldset>`
                 : ""
             }
-            <label class="grant-duration">Duración del permiso<select name="duration"><option value="30">30 días</option><option value="60">60 días</option><option value="90">90 días</option><option value="indefinite">Indefinido · hasta que lo revoque</option></select></label>`
+            <label class="grant-duration">${tr("Duración del permiso", "Access duration")}<select name="duration"><option value="30">${tr("30 días", "30 days")}</option><option value="60">${tr("60 días", "60 days")}</option><option value="90">${tr("90 días", "90 days")}</option><option value="indefinite">${tr("Indefinido · hasta que lo revoque", "Until I revoke access")}</option></select></label>`
               : ""
           }
           ${error ? `<p role="alert">${escape(error)}</p>` : ""}
           <footer><div class="actions">
-            <button class="cancel" type="submit" name="decision" value="cancel" formnovalidate>Cancelar</button>
-            ${count ? '<button class="primary" id="authorize" type="submit">Autorizar conexión</button>' : numbers ? `<a class="primary" href="${includeQR ? "/app/conexiones" : "/app/canales"}" target="_blank" rel="noopener">Ver conexiones</a>` : `<a class="primary" href="/entrar?oauth=${encodeURIComponent(id)}">Iniciar sesión</a>`}
-          </div><p class="destination">Volverás a <bdi>${escape(callback.host)}</bdi></p></footer>
+            <button class="cancel" type="submit" name="decision" value="cancel" formnovalidate>${tr("Cancelar", "Cancel")}</button>
+            ${count ? `<button class="primary" id="authorize" type="submit">${tr("Autorizar conexión", "Authorize connection")}</button>` : numbers ? `<a class="primary" href="${includeQR ? "/app/conexiones" : "/app/canales"}" target="_blank" rel="noopener">${tr("Ver conexiones", "View connections")}</a>` : `<a class="primary" href="${pagePath("/entrar", lang)}?oauth=${encodeURIComponent(id)}">${tr("Iniciar sesión", "Sign in")}</a>`}
+          </div><p class="destination">${tr("Volverás a", "You’ll return to")} <bdi>${escape(callback.host)}</bdi></p></footer>
         </form>
       </section></main></body></html>`);
 }

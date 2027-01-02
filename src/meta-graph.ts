@@ -315,16 +315,14 @@ export class MetaGraph {
           kind: "pages",
           id: row.id,
           parent: row.id,
-          name: row.name ?? "Página de Facebook",
+          name: row.name || "Facebook",
           token: row.access_token,
           business: businesses.length === 1 ? businesses[0]?.name : undefined,
           ...(ig
             ? {
                 instagram: {
                   id: ig.id,
-                  name: ig.username
-                    ? "@" + ig.username
-                    : "Instagram profesional",
+                  name: ig.username ? "@" + ig.username : "Instagram",
                 },
               }
             : {}),

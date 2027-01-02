@@ -751,6 +751,24 @@ test("the phone frame is served and the audio is only playable on demand on Prod
   const { get } = await portalFixture(t);
   const page = await get("/producto");
   const html = await page.text();
+  for (const [page, label] of [
+    [html, "Conectar"],
+    [await (await get("/en/product")).text(), "Connect"],
+  ]) {
+    for (const agent of [
+      "Muse",
+      "Grok",
+      "ChatGPT",
+      "Claude",
+      "Codex",
+      "Cursor",
+      "Gemini CLI",
+    ])
+      assert.ok(
+        page.includes('aria-label="' + label + " " + agent + '"'),
+        agent,
+      );
+  }
   const player = html.match(/<audio[^>]+>/)?.[0];
   assert.match(player, /controls/);
   assert.match(player, /preload="metadata"/);
@@ -850,10 +868,22 @@ test("public guides are linked, readable without scripts and scoped to public me
   const links = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
     ([, url]) => new URL(url),
   );
-  const index = await (await get("/guias")).text();
-  const articles = links.filter((url) => url.pathname.startsWith("/guias/"));
-  assert.equal(articles.length, 6);
-  const list = await (await get("/llms.txt")).text();
+  assert.equal(links.length, 42);
+  assert.equal(new Set(links.map((u) => u.href)).size, links.length);
+  const indexes = {},
+    lists = {},
+    pairs = new Map();
+  for (const [path, file] of [
+    ["/guias", "/llms.txt"],
+    ["/en/guides", "/en/llms.txt"],
+  ]) {
+    indexes[path] = await (await get(path)).text();
+    lists[path] = await (await get(file)).text();
+    assert.equal(
+      links.filter((u) => u.pathname.startsWith(path + "/")).length,
+      6,
+    );
+  }
   const titles = new Set(),
     descriptions = new Set();
   for (const url of links) {
@@ -866,7 +896,31 @@ test("public guides are linked, readable without scripts and scoped to public me
     const html = await response.text();
     assert.ok(html.includes(`rel="canonical" href="${url.href}"`));
     assert.equal(html.match(/<h1\b/g)?.length, 1, url.pathname);
-    assert.ok(html.includes('href="/guias"'));
+    const en = url.pathname.startsWith("/en/");
+    const guide = en ? "/en/guides" : "/guias";
+    const lang = en ? "en" : "es";
+    assert.equal(response.headers.get("content-language"), lang);
+    assert.ok(html.includes('<html lang="' + lang + '">'));
+    if (!url.pathname.endsWith("/linktree"))
+      assert.ok(html.includes('href="' + guide + '"'), url.pathname);
+    const alternates = Object.fromEntries(
+      [
+        ...html.matchAll(
+          /<link rel="alternate" hreflang="([^"]+)" href="([^"]+)"/g,
+        ),
+      ].map(([, l, target]) => [l, target]),
+    );
+    assert.equal(alternates[lang], url.href);
+    assert.equal(alternates["x-default"], alternates.es);
+    assert.ok(links.some((u) => u.href === alternates[en ? "es" : "en"]));
+    for (const [locale, target] of Object.entries(alternates))
+      assert.ok(
+        sitemap
+          .split("<loc>" + url.href + "</loc>")[1]
+          .split("</url>")[0]
+          .includes('hreflang="' + locale + '" href="' + target + '"'),
+      );
+    pairs.set(url.href, alternates);
     assert.doesNotMatch(html, /name="robots" content="noindex"/);
     const title = html.match(/<title>([^<]+)<\/title>/)?.[1];
     const description = html.match(/name="description" content="([^"]+)"/)?.[1];
@@ -879,15 +933,30 @@ test("public guides are linked, readable without scripts and scoped to public me
     );
     titles.add(title);
     descriptions.add(description);
-    if (url.pathname === "/" || articles.includes(url)) {
+    const isHome = url.pathname === (en ? "/en/" : "/");
+    if (isHome || url.pathname.startsWith(guide + "/")) {
       const data = JSON.parse(
         html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1],
       );
       assert.equal(data["@context"], "https://schema.org");
       const last = data["@graph"].at(-1);
       assert.equal(last.url, url.href);
-      if (url.pathname === "/") {
+      if (isHome) {
         assert.equal(last.name, "Essoria");
+        const preview = new URL(
+          html.match(/property="og:image" content="([^"]+)"/)[1],
+        );
+        assert.equal(last.image, preview.href);
+        assert.ok(
+          preview.pathname.endsWith(
+            en ? "/social-card-en.png" : "/social-card.png",
+          ),
+        );
+        const card = Buffer.from(
+          await (await get(preview.pathname)).arrayBuffer(),
+        );
+        assert.equal(card.readUInt32BE(16), 1200);
+        assert.equal(card.readUInt32BE(20), 630);
         assert.equal(last["@type"], "Service");
         assert.equal(last.provider.name, "KaizenTrick");
         assert.equal(last.provider.url, "https://kaizentrick.com/");
@@ -897,7 +966,7 @@ test("public guides are linked, readable without scripts and scoped to public me
           "https://www.facebook.com/profile.php?id=61598437822036",
           "https://www.instagram.com/essoriaapp/",
         ]);
-        const hub = await (await get("/linktree")).text();
+        const hub = await (await get(en ? "/en/linktree" : "/linktree")).text();
         for (const profile of last.sameAs) {
           assert.ok(html.includes(`href="${profile}"`));
           assert.ok(hub.includes(`href="${profile}"`));
@@ -913,17 +982,25 @@ test("public guides are linked, readable without scripts and scoped to public me
           `<loc>${url.href}</loc><lastmod>${last.dateModified}</lastmod>`,
         ),
       );
-      assert.ok(index.includes(`href="${url.pathname}"`));
-      assert.ok(list.includes(url.href));
-      assert.ok(html.includes("Empezar gratis"));
+      assert.ok(indexes[guide].includes(`href="${url.pathname}"`));
+      assert.ok(lists[guide].includes(url.href));
+      assert.ok(html.includes(en ? "Get started free" : "Empezar gratis"));
       assert.doesNotMatch(html, /<iframe|\/motion\//);
     }
   }
+  for (const pair of pairs.values())
+    assert.deepEqual(pairs.get(pair.es), pairs.get(pair.en));
   assert.doesNotMatch(
-    sitemap + list,
+    sitemap + Object.values(lists).join(""),
     /\/(?:app|dashboard|operator|admin|mcp|api|entrar|registro)(?:\/|[)<])/,
   );
-  for (const path of ["/app", "/registro", "/entrar"]) {
+  for (const path of [
+    "/app",
+    "/registro",
+    "/entrar",
+    "/en/sign-up",
+    "/en/sign-in",
+  ]) {
     const privatePage = await (await get(path)).text();
     assert.doesNotMatch(privatePage, /application\/ld\+json/);
     assert.match(privatePage, /noindex/);
@@ -1633,6 +1710,19 @@ test("agent consent survives parallel tabs and login in a second browser, with o
   const muse = await review(consent);
   assert.equal(muse.id, initialMuse.id);
   assert.notEqual(muse.proof, initialMuse.proof);
+  const english = await f.get(
+    "/oauth/choose?request=" + muse.id + "&lang=en",
+    user.cookie + "; " + muse.cookie,
+  );
+  const translated = await english.text();
+  assert.match(translated, /<html lang="en">/);
+  assert.match(translated, /Sending requires separate permission/);
+  assert.equal(field(translated, "request"), muse.id);
+  assert.equal(field(translated, "proof"), muse.proof);
+  assert.equal(translated.match(/<input [^>]*name="send"[^>]*>/)?.[0], option);
+  assert.ok(
+    !translated.match(/<a [^>]*data-language[^>]*>/)[0].includes(muse.proof),
+  );
   const browser = [grok.cookie, muse.cookie].join("; ");
   const mismatch = await accept(initialMuse, browser, second);
   assert.equal(mismatch.status, 400);
@@ -2681,4 +2771,53 @@ test("brief sign-in bursts queue work without waiving authentication or creating
     f.service.store.db.prepare("SELECT count(*) n FROM customers").get().n,
     1,
   );
+});
+
+test("English product prompts use the same fictional examples and refuse to send", async (t) => {
+  const { get } = await portalFixture(t);
+  const html = await (await get("/en/product")).text();
+  assert.match(html, /src="\/assets\/art\/pedido-en\.mp3"/);
+  assert.match(html, /id="transcript".*four blue mugs/);
+  assert.equal((await get("/assets/art/pedido-en.mp3")).status, 200);
+  const questions = new Map(
+    [
+      ...html.matchAll(
+        /<article data-example="(\w+)">\s*<p class="chat-question">([^<]+)<\/p>/g,
+      ),
+    ].map(([, id, q]) => [id, q]),
+  );
+  assert.equal(questions.size, 8);
+  assert.equal(topic("Transcribe Julia’s voice note."), "transcripcion");
+  for (const [id, q] of questions) assert.equal(topic(q), id, q);
+  assert.equal(topic("Send Leo a reply"), "send");
+  assert.equal(topic("How many mugs in total?", "julia"), "total");
+  assert.equal(topic("And when?", "ana"), "ana");
+  assert.equal(topic("How much does the order cost?"), undefined);
+  assert.equal(topic("Get the audio from Pablo"), undefined);
+});
+
+test("missing documents explain the error in the chosen language while API failures remain JSON", async (t) => {
+  const { base, get } = await portalFixture(t);
+  for (const [path, lang] of [
+    ["/missing", "es"],
+    ["/en/missing", "en"],
+    ["/en/missing?lang=es", "es"],
+  ]) {
+    const r = await fetch(base + path, { headers: { Accept: "text/html" } });
+    assert.equal(r.status, 404);
+    assert.equal(r.headers.get("x-robots-tag"), "noindex");
+    assert.match(
+      await r.text(),
+      lang === "en" ? /Page not found/ : /Página no encontrada/,
+    );
+  }
+  for (const r of [
+    await get("/unknown"),
+    await fetch(base + "/api/app/missing", {
+      headers: { Accept: "text/html" },
+    }),
+  ]) {
+    assert.equal(r.status, 404);
+    assert.deepEqual(await r.json(), { error: "Not found" });
+  }
 });

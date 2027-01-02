@@ -1,3 +1,4 @@
+import { tr } from "./language.js?v=1";
 // Only the fictional examples on /producto are searched. Nothing is sent or stored.
 export function topic(question, previous) {
   const q = question
@@ -7,7 +8,9 @@ export function topic(question, previous) {
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   if (
-    /\b(envia|enviale|envialo|manda|mandale|mandalo|respondele|dile)\b/.test(q)
+    /\b(envia|enviale|envialo|manda|mandale|mandalo|respondele|dile|send|forward|tell|text (?:her|him|leo|ana|julia|ines))\b/.test(
+      q,
+    )
   )
     return "send";
   const words = q.split(" ");
@@ -15,29 +18,34 @@ export function topic(question, previous) {
     words.includes(id),
   );
   if (
-    /\b(precios?|costo|cuesta|importe|direccion|telefono|numero|cobre|cobrar|cuanto|cuestan|dinero|pesos)\b/.test(
+    /\b(precios?|costo|cuesta|importe|direccion|telefono|numero|cobre|cobrar|cuanto|cuestan|dinero|pesos|prices?|costs?|how much|address|phone number|money)\b/.test(
       q,
     )
   )
     return;
   if (
     !names.length &&
-    /\b(dijo|pidio|escribio|mensajes? de|foto de|audio de|chat de) (?!el |la |hoy\b|sofia\b)[a-z]+/.test(
+    (/\b(?:did [a-z]+ (?:say|ask|write|order)|(?:message|photo|audio|voice note) from [a-z]+)\b/.test(
       q,
-    )
+    ) ||
+      /\b(dijo|pidio|escribio|mensajes? de|foto de|audio de|chat de) (?!el |la |hoy\b|sofia\b)[a-z]+/.test(
+        q,
+      ))
   )
     return;
   if (
-    /\b(transcribes?|transcribeme|transcribir|transcripcion|literal)\b/.test(q)
+    /\b(transcribes?|transcribeme|transcribir|transcripcion|literal|transcribe|transcript|transcription)\b/.test(
+      q,
+    )
   )
     return !names.length || names.includes("julia")
       ? "transcripcion"
       : undefined;
   if (
-    /\btazas\b/.test(q) &&
-    (/\b(total|suma|juntas)\b/.test(q) ||
+    /\b(tazas|mugs|cups)\b/.test(q) &&
+    (/\b(total|suma|juntas|altogether|combined)\b/.test(q) ||
       (!names.length &&
-        words.includes("cuantas") &&
+        (words.includes("cuantas") || q.includes("how many")) &&
         !["ines", "ana", "julia", "transcripcion"].includes(previous)))
   )
     return "total";
@@ -46,39 +54,66 @@ export function topic(question, previous) {
       ? "pedidos"
       : undefined;
   if (names.length) return names[0];
-  if (/\b(audio|audios|voz|nota|escucha|escuchar|viernes)\b/.test(q))
+  if (
+    /\b(audio|audios|voz|nota|escucha|escuchar|viernes|voice|listen|friday)\b/.test(
+      q,
+    )
+  )
     return "julia";
-  if (/\b(fotos?|imagen|imagenes|modelo|color|izquierda|lunares)\b/.test(q))
+  if (
+    /\b(fotos?|imagen|imagenes|modelo|color|izquierda|lunares|photos?|images?|pictures?|left|polka)\b/.test(
+      q,
+    )
+  )
     return "ines";
   if (
-    /\b(pdf|presupuesto|archivos?|documentos?|propuesta|cotizacion|estudio)\b/.test(
+    /\b(pdf|presupuesto|archivos?|documentos?|propuesta|cotizacion|estudio|proposal|budget|files?|documents?|quote)\b/.test(
       q,
     )
   )
     return "nube";
-  if (/\b(cenar|cena|grupo|sabado|lectura|sofia|reserva|reservacion)\b/.test(q))
+  if (
+    /\b(cenar|cena|grupo|sabado|lectura|sofia|reserva|reservacion|dinner|book club|saturday|reservation)\b/.test(
+      q,
+    )
+  )
     return "cena";
-  if (/\b(pago|paga|pagara|pagar|jueves|12|doce)\b/.test(q)) return "ana";
-  if (/\b(responder|respuesta|contestar|borrador|horario|abrimos)\b/.test(q))
+  if (
+    /\b(pago|paga|pagara|pagar|jueves|12|doce|pay|payment|thursday|twelve)\b/.test(
+      q,
+    )
+  )
+    return "ana";
+  if (
+    /\b(responder|respuesta|contestar|borrador|horario|abrimos|draft|reply|response|opening hours)\b/.test(
+      q,
+    )
+  )
     return "leo";
   if (
-    /\b(pedidos|pendientes?|semana|recogen|pasan|confirmaron|quienes)\b/.test(q)
+    /\b(pedidos|pendientes?|semana|recogen|pasan|confirmaron|quienes|orders|pending|week|confirmed|picking up)\b/.test(
+      q,
+    )
   )
     return "pedidos";
   if (
-    /\b(resumen|resume|resumeme|resumir|novedades|nuevo|escribio|escribieron|chats|mensajes|paso hoy)\b/.test(
+    /\b(resumen|resume|resumeme|resumir|novedades|nuevo|escribio|escribieron|chats|mensajes|paso hoy|summary|summari[sz]e|messages|what s new|what happened|updates)\b/.test(
       q,
     )
   )
     return "resumen";
   if (
     previous &&
-    /^(y )?(cuando|a que hora|que dia|cuantas( tazas)?|que)( (me )?(pidio|recoge|viene|pasa|dijo|acordamos|quedamos|necesita|quiere))?$/.test(
+    (/^(?:and )?(?:when|what time|what day|how many(?: mugs| cups)?)(?: (?:can|will|does|is) (?:she|he|they)(?: come| arrive| pick them up)?)?$/.test(
       q,
-    )
+    ) ||
+      /^(y )?(cuando|a que hora|que dia|cuantas( tazas)?|que)( (me )?(pidio|recoge|viene|pasa|dijo|acordamos|quedamos|necesita|quiere))?$/.test(
+        q,
+      ))
   )
     return previous === "transcripcion" ? "julia" : previous;
-  if (/\b(tazas|recoger|pedido)\b/.test(q)) return "pedidos";
+  if (/\b(tazas|recoger|pedido|mugs|cups|pickup|pick up|order)\b/.test(q))
+    return "pedidos";
 }
 
 function walkthrough(root) {
@@ -177,8 +212,14 @@ function phoneDemo(phone) {
       const answer = document.createElement("p");
       answer.textContent =
         id === "send"
-          ? "Esta demo no envía mensajes. Puedes pedirme un borrador para Leo."
-          : "No encontré ese dato en los chats de ejemplo. Prueba con el pedido de Ana, la foto de Inés o el audio de Julia.";
+          ? tr(
+              "Esta demo no envía mensajes. Puedes pedirme un borrador para Leo.",
+              "This demo can’t send messages. Try asking me to draft a reply to Leo.",
+            )
+          : tr(
+              "No encontré ese dato en los chats de ejemplo. Prueba con el pedido de Ana, la foto de Inés o el audio de Julia.",
+              "I couldn’t find that in the sample chats. Try asking about Ana’s order, Inés’s photo or Julia’s voice note.",
+            );
       turn.append(question, answer);
     }
     turn.querySelector(".chat-question").textContent = prompt;
@@ -200,7 +241,8 @@ function phoneDemo(phone) {
     clock.textContent = "0:0" + Math.ceil(duration - current);
     note.setAttribute(
       "aria-label",
-      (audio.paused ? "Escuchar" : "Pausar") + " la nota de voz de Julia",
+      (audio.paused ? tr("Escuchar", "Play") : tr("Pausar", "Pause")) +
+        tr(" la nota de voz de Julia", " Julia’s voice note"),
     );
   }
   const native = () => {

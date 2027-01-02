@@ -97,6 +97,13 @@ export const guidePath = z.enum([
   "/guias/buscar-mensajes-whatsapp",
   "/guias/dos-numeros-whatsapp",
   "/guias/whatsapp-qr-o-api",
+  "/en/guides",
+  "/en/guides/whatsapp-chatgpt",
+  "/en/guides/whatsapp-claude",
+  "/en/guides/whatsapp-codex",
+  "/en/guides/search-whatsapp-messages",
+  "/en/guides/two-whatsapp-numbers",
+  "/en/guides/whatsapp-qr-or-api",
 ]);
 export const operation = z.strictObject({
   event: z.enum([
@@ -171,6 +178,8 @@ export const operation = z.strictObject({
       "gemini",
       "perplexity",
       "copilot",
+      "github",
+      "glama",
       "search",
       "internal",
       "other",

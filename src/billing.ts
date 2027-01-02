@@ -1,3 +1,4 @@
+import { locale, translator, type Locale } from "./locale.js";
 import { checkoutWindow } from "./capacity.js";
 import Stripe from "stripe";
 import { z } from "zod";
@@ -43,6 +44,7 @@ const invoiceSubscription = (v: any): string | undefined =>
 const finished = (status: string) =>
   ["canceled", "incomplete_expired"].includes(status);
 type Attempt = {
+  locale: Locale;
   id: string;
   user_id: string;
   quantity: number;
@@ -53,6 +55,7 @@ type Attempt = {
 };
 type Hold = { id: string; reason: string };
 type Order = {
+  locale: Locale;
   id: string;
   user_id: string;
   session: string | null;
@@ -330,12 +333,15 @@ export class Billing {
             ...(a.identifier.startsWith("essoria-plan-") && {
               custom_text: {
                 submit: {
-                  message: `Al suscribirte autorizas el cobro de ${amountLabel(a.quantity)} al mes hasta que canceles en Mi cuenta. [Condiciones](https://essoria.app/terminos)`,
+                  message:
+                    a.locale === "en"
+                      ? `You authorize a monthly charge of ${amountLabel(a.quantity)} until you cancel in My account. [Terms](https://essoria.app/en/terms)`
+                      : `Al suscribirte autorizas el cobro de ${amountLabel(a.quantity)} al mes hasta que canceles en Mi cuenta. [Condiciones](https://essoria.app/terminos)`,
                 },
               },
             }),
             integration_identifier: a.identifier,
-            locale: "es",
+            locale: a.locale,
           },
           { idempotencyKey: a.id },
         );
@@ -499,7 +505,7 @@ export class Billing {
     return s;
   }
 
-  async topUp(user: any, messages: number, cents: number) {
+  async topUp(user: any, messages: number, cents: number, lang?: Locale) {
     const pack = packs.find(
       (p) => p.messages === messages && p.cents === cents,
     );
@@ -555,11 +561,13 @@ export class Billing {
             String.fromCharCode(97 + (b % 26)),
           ).join("");
         db.prepare(
-          "INSERT INTO message_orders(id,user_id,messages,cents,created) VALUES(?,?,?,?,?)",
-        ).run(id, u.id, messages, cents, Date.now());
+          "INSERT INTO message_orders(id,user_id,messages,cents,created,locale) VALUES(?,?,?,?,?,?)",
+        ).run(id, u.id, messages, cents, Date.now(), lang ?? locale(u.locale));
         order = this.pendingOrder(u.id)!;
       }
-      const label = messages.toLocaleString("es-MX") + " envíos";
+      const tr = translator(order.locale);
+      const label =
+        messages.toLocaleString(tr("es-MX", "en-US")) + tr(" envíos", " sends");
       const session = await stripe.checkout.sessions.create(
         {
           mode: "payment",
@@ -577,7 +585,10 @@ export class Billing {
                 unit_amount: cents,
                 product_data: {
                   name: "Essoria · " + label,
-                  description: "Saldo compartido sin vencimiento. Pago único.",
+                  description: tr(
+                    "Saldo compartido sin vencimiento. Pago único.",
+                    "Shared credits that never expire. One-time payment.",
+                  ),
                   metadata: { brand: "essoria" },
                 },
               },
@@ -585,12 +596,15 @@ export class Billing {
           ],
           custom_text: {
             submit: {
-              message: `Pago único de ${money(cents)}. Sin renovación automática. [Condiciones](https://essoria.app/terminos)`,
+              message: tr(
+                `Pago único de ${money(cents)}. Sin renovación automática. [Condiciones](https://essoria.app/terminos)`,
+                `One-time payment of ${money(cents)}. No automatic renewal. [Terms](https://essoria.app/en/terms)`,
+              ),
             },
           },
           success_url: this.accountUrl + "?checkout=returned#facturacion",
           cancel_url: this.accountUrl + "?checkout=cancelled#facturacion",
-          locale: "es",
+          locale: order.locale,
         },
         { idempotencyKey: order.id },
       );
@@ -615,7 +629,12 @@ export class Billing {
       );
     this.portal.capacity.checkOrder(u.id, quantity);
   }
-  async checkout(user: any, quantity = 1, quote?: unknown): Promise<string> {
+  async checkout(
+    user: any,
+    quantity = 1,
+    quote?: unknown,
+    lang?: Locale,
+  ): Promise<string> {
     if (this.options.messagePricing)
       throw new Error(
         "Actualiza la página para elegir una recarga de mensajes.",
@@ -701,8 +720,16 @@ export class Billing {
           now - 86400000,
         );
         db.prepare(
-          "INSERT INTO billing_attempts(id,user_id,identifier,quantity,price,created) VALUES(?,?,?,?,?,?)",
-        ).run(id, u.id, identifier, quantity, this.options.stripePrice!, now);
+          "INSERT INTO billing_attempts(id,user_id,identifier,quantity,price,created,locale) VALUES(?,?,?,?,?,?,?)",
+        ).run(
+          id,
+          u.id,
+          identifier,
+          quantity,
+          this.options.stripePrice!,
+          now,
+          lang ?? locale(u.locale),
+        );
       });
       const session = await this.openSession(stripe, u, this.attempt(u.id)!);
       if (session.status !== "open")
@@ -716,6 +743,7 @@ export class Billing {
     quantity?: number,
     cancel = false,
     quote?: unknown,
+    lang?: Locale,
   ): Promise<string> {
     return this.forUser(user.id, async (u) => {
       const changing = quantity !== undefined;
@@ -730,7 +758,7 @@ export class Billing {
       const params: Stripe.BillingPortal.SessionCreateParams = {
         customer: u.stripe_customer,
         configuration: this.options.stripePortal,
-        locale: "es",
+        locale: lang ?? locale(u.locale),
         return_url: this.accountUrl + "?checkout=managed#facturacion",
       };
       if (cancel) {

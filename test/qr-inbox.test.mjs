@@ -644,3 +644,42 @@ test("web QR only downloads the selected attachment, with bounded bytes, no view
   assert.equal((await download(normal[0])).status, 401);
   assert.deepEqual(f.socket.reads, []);
 });
+
+test("the QR inbox localizes generated notices without translating matching chat text", async (t) => {
+  const f = await inbox(t);
+  const { sessions, route, thread } = f;
+  sessions.ingest(route, file("sample"));
+  sessions.ingest(route, message("caption", peer, false, "Foto"));
+  sessions.ingest(
+    route,
+    message("literal", peer, false, "Mensaje de una sola vista"),
+  );
+  sessions.ingest(route, {
+    ...message("once", peer),
+    message: {
+      viewOnceMessageV2: { message: { imageMessage: { caption: "private" } } },
+    },
+  });
+  const texts = async (lang) =>
+    (
+      await (
+        await f.get(
+          "messages",
+          { thread },
+          f.cookie + "; essoria_locale=" + lang,
+        )
+      ).json()
+    ).items.map((m) => m.text);
+  const es = await texts("es"),
+    en = await texts("en");
+  assert.equal(es.filter((t) => t === "Foto").length, 2);
+  for (const value of [
+    "Foto",
+    "Photo",
+    "View-once message",
+    "Mensaje de una sola vista",
+  ])
+    assert.ok(en.includes(value), value);
+  assert.ok(!en.includes("private"));
+  assert.deepEqual(await texts("es"), es);
+});

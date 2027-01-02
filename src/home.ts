@@ -1,4 +1,5 @@
-import { themeButton } from "./theme.js";
+import { translator, type Locale, type Translate } from "./locale.js";
+import { controls } from "./theme.js";
 import {
   amountLabel,
   money,
@@ -13,6 +14,7 @@ import {
 
 // The public website uses only the availability flags supplied by the server.
 export type Availability = {
+  locale?: Locale;
   messagePricing?: boolean;
   signupOpen: boolean;
   trialPartners?: string[];
@@ -20,6 +22,7 @@ export type Availability = {
   paidPlan: boolean;
   google?: boolean;
   mail?: boolean;
+  setupHelp?: boolean;
   diagnostics?: boolean;
   qrAvailable?: () => boolean;
 };
@@ -71,46 +74,56 @@ export const signupUrl = (state: Availability) =>
     : state.trialRef
       ? "/registro?ref=" + encodeURIComponent(state.trialRef)
       : "/registro";
-export const startLink = (state: Availability, extra = "") =>
-  `<a class="button primary ${extra}" href="${signupUrl(state)}">${state.signupOpen ? "Empezar gratis" : "Solicitar acceso"}${icon("next")}</a>`;
+export const startLink = (state: Availability, extra = "") => {
+  const tr = translator(state.locale);
+  return `<a class="button primary ${extra}" href="${signupUrl(state)}">${state.signupOpen ? tr("Empezar gratis", "Get started free") : tr("Solicitar acceso", "Request access")}${icon("next")}</a>`;
+};
 
-const links = [
-  ["/producto", "Producto", "stack"],
-  ["/integraciones", "Integraciones", "wire"],
-  ["/agentes", "Agentes", "chat"],
-  ["/precios", "Precios", "list"],
-  ["/docs", "Guía de conexión", "guide"],
-  ["/seguridad", "Seguridad", "shield"],
-  ["/contacto", "Contacto", "chat"],
-  ["/estado", "Estado del servicio", "time"],
-  ["/privacidad", "Privacidad", "lock"],
-  ["/terminos", "Términos", "guide"],
-  ["/guias", "Guías de WhatsApp", "list"],
-] as const;
-function link(index: number, path = "", withIcon = false) {
-  const [href, label, glyph] = links[index]!;
-  return `<a href="${href}"${path === href ? ' aria-current="page"' : ""}>${withIcon ? icon(glyph) : ""}${label}</a>`;
+function navigation(tr: Translate) {
+  const links = [
+    ["/producto", tr("Producto", "Product"), "stack"],
+    ["/integraciones", tr("Integraciones", "Integrations"), "wire"],
+    ["/agentes", tr("Agentes", "Agents"), "chat"],
+    ["/precios", tr("Precios", "Pricing"), "list"],
+    ["/docs", tr("Guía de conexión", "Setup guide"), "guide"],
+    ["/seguridad", tr("Seguridad", "Security"), "shield"],
+    ["/contacto", tr("Contacto", "Contact"), "chat"],
+    ["/estado", tr("Estado del servicio", "Service status"), "time"],
+    ["/privacidad", tr("Privacidad", "Privacy"), "lock"],
+    ["/terminos", tr("Términos", "Terms"), "guide"],
+    ["/guias", tr("Guías de WhatsApp", "WhatsApp guides"), "list"],
+  ] as const;
+  function link(index: number, path = "", withIcon = false) {
+    const [href, label, glyph] = links[index]!;
+    return `<a href="${href}"${path === href ? ' aria-current="page"' : ""}>${withIcon ? icon(glyph) : ""}${label}</a>`;
+  }
+  return link;
 }
 export function header(path: string, state: Availability) {
+  const tr = translator(state.locale);
+  const link = navigation(tr);
   const joining = path === "/registro" || path === "/solicitar-acceso";
   return `<header class="topbar"><div class="wrap nav-wrap">
-    <a class="brand-link" href="/" aria-label="Essoria, inicio">${logo()}</a>
-    <nav class="navigation" aria-label="Principal">
+    <a class="brand-link" href="/" aria-label="${tr("Essoria, inicio", "Essoria home")}">${logo()}</a>
+    <nav class="navigation" aria-label="${tr("Principal", "Main")}">
       ${[0, 1, 3].map((i) => link(i, path)).join("")}
-      <details class="nav-menu"><summary>Recursos ${icon("down")}</summary><div>${[2, 4, 10, 5, 6].map((i) => link(i, path, true)).join("")}</div></details>
+      <details class="nav-menu"><summary>${tr("Recursos", "Resources")} ${icon("down")}</summary><div>${[2, 4, 10, 5, 6].map((i) => link(i, path, true)).join("")}</div></details>
     </nav>
-    <div class="nav-actions">${themeButton}
-      ${path === "/entrar" ? "" : `<a class="${joining ? "button primary compact" : "login"}" href="/entrar">Iniciar sesión</a>`}
+    <div class="nav-actions">${controls(state.locale, path, state.trialRef ? "?ref=" + encodeURIComponent(state.trialRef) : "")}
+      ${path === "/entrar" ? "" : `<a class="${joining ? "button primary compact" : "login"}" href="/entrar">${tr("Iniciar sesión", "Sign in")}</a>`}
       ${joining ? "" : startLink(state, "compact")}
     </div>
-    <details class="nav-mobile"><summary aria-label="Menú de navegación">${icon("menu")}${icon("close")}</summary>
-      <nav aria-label="Navegación móvil">${[0, 1, 2, 3, 4, 10, 5, 6].map((i) => link(i, path)).join("")}<a href="/entrar">Iniciar sesión ${icon("up")}</a></nav>
+    <details class="nav-mobile"><summary aria-label="${tr("Menú de navegación", "Navigation menu")}">${icon("menu")}${icon("close")}</summary>
+      <nav aria-label="${tr("Navegación móvil", "Mobile navigation")}">${[0, 1, 2, 3, 4, 10, 5, 6].map((i) => link(i, path)).join("")}<a href="/entrar">${tr("Iniciar sesión", "Sign in")} ${icon("up")}</a>
+      ${joining || !state.signupOpen ? "" : `<a class="mobile-start" href="${signupUrl(state)}">${tr("Empezar gratis", "Get started free")}${icon("next")}</a>`}</nav>
     </details>
   </div></header>`;
 }
-export const footer = `<footer class="end"><div class="wrap">
+export function footer(tr: Translate) {
+  const link = navigation(tr);
+  return `<footer class="end"><div class="wrap">
   <div class="footer-links">
-    <div class="imprint"><a href="/" aria-label="Essoria, inicio">${logo()}</a><p>Un producto de KaizenTrick.</p>
+    <div class="imprint"><a href="/" aria-label="${tr("Essoria, inicio", "Essoria home")}">${logo()}</a><p>${tr("Un producto de KaizenTrick.", "A KaizenTrick product.")}</p>
       <p>${Object.entries(socialProfiles)
         .map(
           ([name, url]) =>
@@ -125,12 +138,13 @@ export const footer = `<footer class="end"><div class="wrap">
     ]
       .map(
         (indices, i) =>
-          `<nav aria-label="${["Producto", "Ayuda", "Confianza"][i]}"><strong>${["Essoria", "Recursos", "Confianza"][i]}</strong>${indices.map((j) => link(j)).join("")}</nav>`,
+          `<nav aria-label="${[tr("Producto", "Product"), tr("Ayuda", "Help"), tr("Confianza", "Trust")][i]}"><strong>${["Essoria", tr("Recursos", "Resources"), tr("Confianza", "Trust")][i]}</strong>${indices.map((j) => link(j)).join("")}</nav>`,
       )
       .join("")}
   </div>
   <div class="footnote"><span>© ${new Date().getFullYear()} Essoria</span></div>
 </div></footer>`;
+}
 
 // Routes are drawn in the same coordinate space as the tiles. The short
 // highlights travel along the paths, while each brand retains its original art.
@@ -150,7 +164,9 @@ const satellites = [
   ["gm", "gemini", "M478 425l-121-70"],
   ["cursor", "marks/cursor", "M356 456v-36q0-14-13-22l-62-36"],
 ];
-export const art = `<div class="art" role="img" aria-label="Essoria conecta ChatGPT de OpenAI, Muse, Grok, Claude, Codex, Gemini CLI y Cursor con WhatsApp por QR. Instagram profesional y Messenger para páginas de Facebook requieren solicitud.">
+export const art = (
+  tr: Translate,
+) => `<div class="art" role="img" aria-label="${tr("Essoria conecta ChatGPT de OpenAI, Muse, Grok, Claude, Codex, Gemini CLI y Cursor con WhatsApp por QR. Instagram profesional y Messenger para páginas de Facebook requieren solicitud.", "Essoria connects ChatGPT by OpenAI, Muse, Grok, Claude, Codex, Gemini CLI and Cursor to WhatsApp via QR code. Professional Instagram accounts and Facebook Page Messenger are available by request.")}">
     <div class="aura"></div><div class="matrix"></div>
     <svg class="traces" viewBox="0 0 640 520" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <g class="etch"><path d="M2 240l97 56q10 6 20 0l75-43M25 253l63 36m80-31 38-22m-67-169 170 99M385 17l-74 43q-16 9 0 18l69 40M403 399l98 56q12 7 24 0l104-61m-98-93 95-55M53 431l94-55m39 9 116 67q20 12 0 24l-42 24m236-273 90-52v-40M520 278l102-58"/><path d="M132 407l66 38m137 31 61-35m77-13 44 25m-5-231 47-27M143 185l70 40M76 182v25q0 15 14 23l74 43"/></g>
@@ -190,94 +206,122 @@ const agents = [
   ["gemini", "gemini", "Gemini CLI"],
   ["cursor", "marks/cursor", "Cursor"],
 ];
-const clients = `<section class="clients wrap" aria-labelledby="clients-title">
-  <h2 id="clients-title">Conecta las herramientas que ya usas</h2>
-  <div class="agent-logos">${agents.map(([id, src, label]) => `<a href="/agentes#cliente-${id}" class="agent-${id}" aria-label="Conectar ${label}"><img width="36" height="36" alt="" src="${platforms}/${src}.svg">${id === "grok" || id === "claude" ? `<img class="word" alt="${label}" src="${platforms}/marks/${id}-text.svg">` : label}</a>`).join("")}</div>
+export const clients = (
+  tr: Translate,
+) => `<section class="clients wrap" aria-labelledby="clients-title">
+  <h2 id="clients-title">${tr("Conecta las herramientas que ya usas", "Connect the tools you already use")}</h2>
+  <div class="agent-logos">${agents.map(([id, src, label]) => `<a href="/agentes#cliente-${id}" class="agent-${id}" aria-label="${tr("Conectar", "Connect")} ${label}"><img width="36" height="36" alt="" src="${platforms}/${src}.svg">${id === "grok" || id === "claude" ? `<img class="word" alt="${label}" src="${platforms}/marks/${id}-text.svg">` : label}</a>`).join("")}</div>
 </section>`;
 
-const steps = [
-  [
-    "Vincula WhatsApp",
-    "Escanea el código QR de Essoria desde Dispositivos vinculados. Sigue usando WhatsApp en tu teléfono.",
-  ],
-  [
-    "Conecta a tu agente",
-    "Añade Essoria en tu cliente MCP. Elige qué números podrá consultar y desde cuáles podrá responder.",
-  ],
-  [
-    "Haz tu primera consulta",
-    "Pídele un resumen de los mensajes sincronizados. Puedes revocar el acceso de cada agente desde tu cuenta.",
-  ],
-];
-const guide = `<section class="setup" id="como-funciona" aria-labelledby="setup-heading">
+function guide(tr: Translate) {
+  const steps = [
+    [
+      tr("Vincula WhatsApp", "Link WhatsApp"),
+      tr(
+        "Escanea el código QR de Essoria desde Dispositivos vinculados. Sigue usando WhatsApp en tu teléfono.",
+        "In WhatsApp, open Linked devices and scan the QR code in Essoria. Keep using WhatsApp on your phone.",
+      ),
+    ],
+    [
+      tr("Conecta a tu agente", "Connect your agent"),
+      tr(
+        "Añade Essoria en tu cliente MCP. Elige qué números podrá consultar y desde cuáles podrá responder.",
+        "Add Essoria to your MCP client. Choose which numbers your agent can read from and which it can send from.",
+      ),
+    ],
+    [
+      tr("Haz tu primera consulta", "Ask your first question"),
+      tr(
+        "Pídele un resumen de los mensajes sincronizados. Puedes revocar el acceso de cada agente desde tu cuenta.",
+        "Ask for a summary of your synced messages. You can revoke an agent’s access at any time.",
+      ),
+    ],
+  ];
+  return `<section class="setup" id="como-funciona" aria-labelledby="setup-heading">
   <div class="wrap section setup-grid"><div class="setup-copy">
-    <p class="eyebrow">Cómo funciona</p><h2 id="setup-heading">De tu teléfono<br>a tu agente.</h2>
-    <a class="text-link" href="/docs">Guía paso a paso ${icon("next")}</a>
+    <p class="eyebrow">${tr("Cómo funciona", "How it works")}</p><h2 id="setup-heading">${tr("De tu teléfono", "From your phone")}<br>${tr("a tu agente.", "to your agent.")}</h2>
+    <a class="text-link" href="/docs">${tr("Guía paso a paso", "Step-by-step guide")} ${icon("next")}</a>
   </div><ol class="steps">${steps.map(([title, text], i) => `<li data-enter><span>0${i + 1}</span><div><h3>${title}</h3><p>${text}</p></div></li>`).join("")}</ol></div></section>`;
+}
 export function pricing(state: Availability, calculator = false) {
+  const tr = translator(state.locale);
   if (state.messagePricing) {
     const gift = welcomeOffer(state);
     return `<section class="plan message-pricing" aria-labelledby="plan-name">
-      <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">${gift ? "Tu invitación" : "Plan gratis"}</h2></div>
-        <p class="amount"><strong>${gift ? welcomeAmount : monthlyFree}</strong> ${gift ? "créditos gratis" : "envíos al mes"}</p>
-        <p>${gift ? "Sin caducidad · Sin tarjeta" : "Una cuenta por canal, según disponibilidad."}</p>
+      <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">${gift ? tr("Tu invitación", "Your invitation") : tr("Plan gratis", "Free plan")}</h2></div>
+        <p class="amount"><strong>${gift ? welcomeAmount : monthlyFree}</strong> ${gift ? tr("créditos gratis", "free credits") : tr("envíos al mes", "sends per month")}</p>
+        <p>${gift ? tr("Sin caducidad · Sin tarjeta", "No expiration · No card required") : tr("Una cuenta por canal, según disponibilidad.", "One account per channel, subject to availability.")}</p>
         ${startLink(state)}
       </div>
       <div class="plan-list">
-        <h3>${state.paidPlan ? "Recargas sin vencimiento" : "Recargas previstas"}</h3>
-        <ul>${packs.map((p) => `<li>${p.messages.toLocaleString("es-MX")} envíos <strong class="pack-price">${money(p.cents)}</strong></li>`).join("")}</ul>
-        <p>Pago único. Comparte el saldo entre tus cuentas.</p>
+        <h3>${state.paidPlan ? tr("Recargas sin vencimiento", "Top-ups never expire") : tr("Recargas previstas", "Planned top-ups")}</h3>
+        <ul>${packs.map((p) => `<li>${p.messages.toLocaleString(tr("es-MX", "en-US"))} ${tr("envíos", "sends")} <strong class="pack-price">${money(p.cents)}</strong></li>`).join("")}</ul>
+        <p>${tr("Pago único. Comparte el saldo entre tus cuentas.", "One-time payment. Share your balance across accounts.")}</p>
       </div>
     </section>`;
   }
   return `<section class="plan" aria-labelledby="plan-name">
     <div><div class="plan-label"><img alt="" width="25" height="25" src="${brand}/mark-dark.svg"><h2 id="plan-name">Essoria Inicio</h2></div>
-    <p class="amount"><strong>$${plan.price / 100}</strong> USD / mes</p>
-    <p>Primera instancia. Cada adicional cuesta ${money(plan.extraPrice)} al mes.</p>
-    ${state.paidPlan ? "" : "<p>Precio propuesto</p>"}
+    <p class="amount"><strong>$${plan.price / 100}</strong> ${tr("USD / mes", "USD / month")}</p>
+    <p>${tr("Primera instancia. Cada adicional cuesta", "First instance. Each additional instance costs")} ${money(plan.extraPrice)} ${tr("al mes.", "per month.")}</p>
+    ${state.paidPlan ? "" : `<p>${tr("Precio propuesto", "Proposed price")}</p>`}
     ${startLink(state)}</div>
     <div class="plan-list">
-      <ul>${["Un WhatsApp por QR en cada instancia", "Envíos por QR sin tope mensual", "Hasta 5 conexiones de agente por empresa", "Una sola suscripción para todos tus números"].map((s) => `<li>${icon("check")}${s}</li>`).join("")}</ul>
-      <p>Servicio de IA por separado. <a href="/terminos#envios">Condiciones de envío</a></p>
+      <ul>${[tr("Un WhatsApp por QR en cada instancia", "One WhatsApp number per QR instance"), tr("Envíos por QR sin tope mensual", "No monthly limit on QR sends"), tr("Hasta 5 conexiones de agente por empresa", "Up to 5 agent connections per business"), tr("Una sola suscripción para todos tus números", "One subscription for all your numbers")].map((s) => `<li>${icon("check")}${s}</li>`).join("")}</ul>
+      <p>${tr("Servicio de IA por separado.", "Your AI provider bills you separately.")} <a href="/terminos#envios">${tr("Condiciones de envío", "Sending terms")}</a></p>
       ${
         calculator
           ? `<div class="plan-calculator" data-base="${plan.price}" data-extra="${plan.extraPrice}">
-        <label for="pricing-qty">Instancias</label>
+        <label for="pricing-qty">${tr("Instancias", "Instances")}</label>
         <div class="plan-stepper">
-          <button type="button" aria-label="Quitar una instancia" data-delta="-1">−</button>
+          <button type="button" aria-label="${tr("Quitar una instancia", "Remove one instance")}" data-delta="-1">−</button>
           <input id="pricing-qty" inputmode="numeric" type="number" min="1" max="${maxQuantity}" value="5" step="1">
-          <button type="button" aria-label="Sumar una instancia" data-delta="1">+</button>
+          <button type="button" aria-label="${tr("Sumar una instancia", "Add one instance")}" data-delta="1">+</button>
         </div>
-        <output for="pricing-qty" id="estimate" aria-live="polite">${amountLabel(5)} al mes</output>
+        <output for="pricing-qty" id="estimate" aria-live="polite">${amountLabel(5)} ${tr("al mes", "per month")}</output>
       </div>`
           : ""
       }
     </div>
   </section>`;
 }
-export const faq = `<section id="preguntas" class="faq wrap section" aria-labelledby="faq-heading">
-  <div><p class="eyebrow">Preguntas frecuentes</p><h2 id="faq-heading">Antes de empezar.</h2>
-  <a class="text-link" href="/contacto">Hablar con el equipo ${icon("next")}</a></div>
+const faq = (
+  tr: Translate,
+) => `<section id="preguntas" class="faq wrap section" aria-labelledby="faq-heading">
+  <div><p class="eyebrow">${tr("Preguntas frecuentes", "Frequently asked questions")}</p><h2 id="faq-heading">${tr("Antes de empezar.", "Before you start.")}</h2>
+  <a class="text-link" href="/contacto">${tr("Hablar con el equipo", "Talk to our team")} ${icon("next")}</a></div>
   <div class="faqs">${[
     [
-      "Puedo usar mi número de WhatsApp?",
-      "Sí. Escanea el QR desde Dispositivos vinculados. La conexión usa WhatsApp Web mediante Baileys, un método no oficial que puede requerir volver a vincular el teléfono.",
+      tr("Puedo usar mi número de WhatsApp?", "Can I use my WhatsApp number?"),
+      tr(
+        "Sí. Escanea el QR desde Dispositivos vinculados. La conexión usa WhatsApp Web mediante Baileys, un método no oficial que puede requerir volver a vincular el teléfono.",
+        "Yes. Scan the QR code from Linked devices. Essoria uses WhatsApp Web through Baileys, an unofficial client. You may need to link your phone again.",
+      ),
     ],
     [
-      "Qué agentes puedo conectar?",
-      'Puedes usar Muse, Grok, ChatGPT, Claude, Codex, Gemini CLI, Cursor y otros clientes compatibles con MCP y OAuth. <a href="/agentes">Ver instrucciones</a>.',
+      tr("Qué agentes puedo conectar?", "Which agents can I connect?"),
+      `${tr("Puedes usar Muse, Grok, ChatGPT, Claude, Codex, Gemini CLI, Cursor y otros clientes compatibles con MCP y OAuth.", "You can use Muse, Grok, ChatGPT, Claude, Codex, Gemini CLI, Cursor and other clients that support MCP and OAuth.")} <a href="/agentes">${tr("Ver instrucciones", "View setup instructions")}</a>.`,
     ],
     [
-      "Mi agente puede enviar mensajes?",
-      'Solo si lo autorizas. El acceso empieza en solo lectura y puedes revocarlo desde tu cuenta. <a href="/seguridad">Ver permisos</a>.',
+      tr("Mi agente puede enviar mensajes?", "Can my agent send messages?"),
+      `${tr("Solo si lo autorizas. El acceso empieza en solo lectura y puedes revocarlo desde tu cuenta.", "Only with your permission. Access starts as read-only. You can revoke it from your account.")} <a href="/seguridad">${tr("Ver permisos", "View permissions")}</a>.`,
     ],
     [
-      "Qué parte del historial puedo consultar?",
-      'Tu agente ve los mensajes que WhatsApp sincroniza con Essoria. Pueden faltar mensajes antiguos. <a href="/guias/buscar-mensajes-whatsapp">Buscar mensajes y archivos</a>.',
+      tr(
+        "Qué parte del historial puedo consultar?",
+        "How much of my chat history can I see?",
+      ),
+      `${tr("Tu agente ve los mensajes que WhatsApp sincroniza con Essoria. Pueden faltar mensajes antiguos.", "Your agent can see the messages WhatsApp syncs with Essoria. Some older messages may be missing.")} <a href="/guias/buscar-mensajes-whatsapp">${tr("Buscar mensajes y archivos", "Search messages and files")}</a>.`,
     ],
     [
-      "Cómo conecto Instagram o Facebook?",
-      "En Conexiones puedes vincular Instagram profesional y Messenger de tu página de Facebook cuando estén habilitados en tu cuenta.",
+      tr(
+        "Cómo conecto Instagram o Facebook?",
+        "How do I connect Instagram or Facebook?",
+      ),
+      tr(
+        "En Conexiones puedes vincular Instagram profesional y Messenger de tu página de Facebook cuando estén habilitados en tu cuenta.",
+        "In Connections, you can request access and link a professional Instagram account or Messenger for your Facebook Page once enabled.",
+      ),
     ],
   ]
     .map(
@@ -287,28 +331,29 @@ export const faq = `<section id="preguntas" class="faq wrap section" aria-labell
     .join("")}</div></section>`;
 
 export function home(state: Availability, chatPreview: string) {
+  const tr = translator(state.locale);
   return `<section class="hero" aria-labelledby="headline">
     <div class="wrap hero-layout">
       <div class="hero-copy">
-        <a class="pill" href="/integraciones"><img width="17" height="17" src="/assets/platforms/marks/mcp.svg" alt="">Compatible con MCP ${icon("right")}</a>
-        <h1 id="headline">Conecta tu IA<br>con <span>tus chats.</span></h1>
-        <p>Escanea el QR de WhatsApp. Tu agente puede buscar en tus chats, preparar respuestas y enviar mensajes con tu permiso.</p>
-        <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">Ver ejemplos</a></div>
-        ${state.signupOpen ? `<small class="trial">${welcomeOffer(state) ? `${welcomeAmount} créditos gratis` : state.messagePricing ? `${monthlyFree} envíos gratis cada mes` : `${trialDays(state.trialRef)} días de prueba`} · Sin tarjeta de crédito</small>` : ""}
+        <a class="pill" href="/integraciones"><img width="17" height="17" src="/assets/platforms/marks/mcp.svg" alt="">${tr("Compatible con MCP", "Works with MCP")} ${icon("right")}</a>
+        <h1 id="headline">${tr("Conecta tu IA", "Connect your AI")}<br>${tr("con", "to")} <span>${tr("tus chats.", "your chats.")}</span></h1>
+        <p>${tr("Escanea el QR de WhatsApp. Tu agente puede buscar en tus chats, preparar respuestas y enviar mensajes con tu permiso.", "Scan the WhatsApp QR code. Your agent can search your chats, draft replies and send messages with your permission.")}</p>
+        <div class="hero-actions">${startLink(state)}<a class="button secondary" href="#demo">${tr("Ver ejemplos", "See examples")}</a></div>
+        ${state.signupOpen ? `<small class="trial">${welcomeOffer(state) ? `${welcomeAmount} ${tr("créditos gratis", "free credits")}` : state.messagePricing ? `${monthlyFree} ${tr("envíos gratis cada mes", "free sends every month")}` : `${trialDays(state.trialRef)} ${tr("días de prueba", "days free")}`} ${tr("· Sin tarjeta de crédito", "· No credit card required")}</small>` : ""}
       </div>
-      ${art}
+      ${art(tr)}
     </div>
   </section>
-  ${clients}
+  ${clients(tr)}
   <section id="demo" class="section demo wrap" aria-labelledby="demo-heading">
-    <p class="eyebrow">En acción</p>
-    <h2 id="demo-heading">Pregúntale a tu IA. Vuelve a lo tuyo.</h2>
-    <p class="body-copy">Busca en WhatsApp y prepara respuestas sin salir de ChatGPT.</p>
+    <p class="eyebrow">${tr("En acción", "In action")}</p>
+    <h2 id="demo-heading">${tr("Pregúntale a tu IA. Vuelve a lo tuyo.", "Ask your AI. Get back to work.")}</h2>
+    <p class="body-copy">${tr("Busca en WhatsApp y prepara respuestas sin salir de ChatGPT.", "Search WhatsApp and draft replies right in ChatGPT.")}</p>
     ${chatPreview}
-    <a class="text-link" href="/producto#multimedia">Ver cómo funciona en el celular ${icon("next")}</a>
+    <a class="text-link" href="/producto#multimedia">${tr("Ver cómo funciona en el celular", "See how it works on mobile")} ${icon("next")}</a>
   </section>
-  ${guide}
-  <div class="wrap home-plan" data-enter>${pricing(state)}<a class="text-link" href="/precios">Ver detalles del plan ${icon("next")}</a></div>
-  ${faq}
-  <section class="closing"><div class="wrap" data-enter><h2>Conecta tus chats.</h2>${startLink(state)}</div></section>`;
+  ${guide(tr)}
+  <div class="wrap home-plan" data-enter>${pricing(state)}<a class="text-link" href="/precios">${tr("Ver detalles del plan", "View plan details")} ${icon("next")}</a></div>
+  ${faq(tr)}
+  <section class="closing"><div class="wrap" data-enter><h2>${tr("Conecta tus chats.", "Connect your chats.")}</h2>${startLink(state)}</div></section>`;
 }

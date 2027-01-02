@@ -19,6 +19,9 @@ En Analytics filtra por `environment=production` y `release`. En Logs filtra por
 | `tool`, `search`                                  | Herramienta o tipo de búsqueda, duración, tamaño, cantidad y resultado                                |
 | `message`, `media`, `receipt`                     | Operación, tipo de adjunto, tamaño, aceptación, incertidumbre y recibos                               |
 | `account`, `consent`, `agent`, `theme`, `billing` | Acciones y resultados de ajustes y conexiones                                                         |
+| `guide`                                          | Guía en español o inglés, categoría de origen y apertura o paso al formulario                         |
+
+Para revisar la búsqueda orgánica, filtra por `essoria_guide` con `outcome=ok` y agrupa por `guide` y `discovery`. Las rutas `/guias` y `/en/guides` distinguen el idioma del contenido. Las categorías `github`, `glama` y `chatgpt` indican cómo se llegó a la guía cuando se dispone de esa señal. Una visita desde un directorio no prueba que un asistente haya recomendado la página. `requested` registra una visita al formulario desde la guía. Este dato no confirma que se haya creado una cuenta.
 
 ### Llamadas MCP
 

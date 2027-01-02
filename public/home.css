@@ -849,7 +849,7 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 .message-pricing .plan-list > h3 {
-  font-size: clamp(1.25rem,2.1vw,1.55rem);
+  font-size: clamp(1.25rem, 2.1vw, 1.55rem);
   font-weight: 540;
   letter-spacing: -0.035em;
 }
@@ -872,7 +872,7 @@ button:disabled {
 }
 .price-questions {
   max-width: 780px;
-  margin: clamp(34px,5vw,64px) auto 0;
+  margin: clamp(34px, 5vw, 64px) auto 0;
 }
 .price-questions p {
   font-size: 1rem;
@@ -1891,7 +1891,11 @@ button:disabled {
 }
 .invite .account-form h2 {
   font-size: 26px;
-  margin-bottom: 24px;
+  margin-bottom: 8px;
+}
+.invite .hint {
+  margin-bottom: 22px;
+  font-size: 14px;
 }
 @media (max-width: 780px) {
   .invite-header {
@@ -1904,7 +1908,7 @@ button:disabled {
     gap: 24px;
   }
   .invite .art {
-    width: clamp(164px, 25svh, 230px);
+    width: min(68%, clamp(164px, 25svh, 230px));
     margin-bottom: 16px;
   }
   .auth-layout.invite h1 {
@@ -1916,7 +1920,6 @@ button:disabled {
   }
   .invite .account-form h2 {
     font-size: 21px;
-    margin-bottom: 18px;
   }
 }
 .sign-in {

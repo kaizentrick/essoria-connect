@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Locale } from "./locale.js";
 
 export const mediaKind = z.enum(["image", "audio", "video", "document"]);
 export type MediaKind = z.infer<typeof mediaKind>;
@@ -133,8 +134,13 @@ export function summarizeAttachment({
     ...(size && { bytes: size }),
   };
 }
-export const mediaLabel = (k: MediaKind) =>
-  ({ image: "Foto", audio: "Audio", video: "Video", document: "Archivo" })[k];
+export const mediaLabel = (k: MediaKind, lang: Locale = "es") =>
+  ({
+    image: lang === "en" ? "Photo" : "Foto",
+    audio: "Audio",
+    video: "Video",
+    document: lang === "en" ? "File" : "Archivo",
+  })[k];
 export const mediaResult = (
   m: { bytes: Buffer; mimeType: string; fileName?: string | null },
   kind: MediaKind,

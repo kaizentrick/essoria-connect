@@ -330,6 +330,13 @@ test("signed deletion returns a stable status receipt, purges all actor data and
   const page = await f.call(new URL(response.url).pathname);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Solicitud completada/);
+  const en = await f.call(new URL(response.url).pathname + "?lang=en");
+  assert.equal(en.headers.get("content-language"), "en");
+  const receipt = await en.text();
+  assert.match(receipt, /Request completed/);
+  assert.match(receipt, /data-language="es" href="\?lang=es"/);
+  assert.ok(receipt.includes(response.confirmation_code));
+  assert.ok(!receipt.includes("<script"));
   assert.equal((await f.view()).channels.length, 0);
   assert.equal((await f.call("/api/app/me", b)).status, 200);
   const { db } = f.service.store;
@@ -486,4 +493,41 @@ test("a QR trial seat does not limit the number of separately authorized Meta ac
   ).json();
   assert.equal(billing.numberLimit, 1);
   assert.equal(usage.monthlyLimit, 5000);
+});
+
+test("a missing Meta display name uses its brand, never translates a named Page", async (t) => {
+  const f = await fixture(t);
+  f.intercept(async (url) =>
+    url.pathname.endsWith("/me/accounts")
+      ? Response.json({
+          data: [
+            {
+              id: "55555",
+              access_token: "synthetic",
+              instagram_business_account: { id: "55556" },
+            },
+            {
+              id: "66666",
+              name: "Página de Facebook",
+              access_token: "synthetic",
+              instagram_business_account: {
+                id: "66667",
+                username: "mi_negocio",
+              },
+            },
+          ],
+        })
+      : undefined,
+  );
+  await (await f.start("pages")).finish();
+  for (const lang of ["es", "en"]) {
+    const { pending } = await f.view(f.session + "; essoria_locale=" + lang);
+    assert.deepEqual(
+      pending.map((a) => a.channels.map((c) => c.name)),
+      [
+        ["Facebook", "Instagram"],
+        ["Página de Facebook", "@mi_negocio"],
+      ],
+    );
+  }
 });

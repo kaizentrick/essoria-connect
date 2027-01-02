@@ -317,7 +317,12 @@ async function commerce(t) {
           assert.equal(body.line_items[0].price_data.currency, "usd");
           assert.match(body.integration_identifier, /^essoria-pack-[a-z]{8}$/);
           assert.equal(body.adaptive_pricing.enabled, false);
-          assert.match(body.custom_text.submit.message, /Pago único/);
+          assert.match(
+            body.custom_text.submit.message,
+            body.locale === "en"
+              ? /One-time payment.*No automatic renewal/
+              : /Pago único/,
+          );
           const id = "cs_test_" + requests.length;
           const s = {
             id,
@@ -953,4 +958,39 @@ test("overlapping payments, mismatched evidence, asynchronous failures and refun
   assert.throws(() => f.portal.credits.reserve(f.user.id, "no-credits"), {
     status: 429,
   });
+});
+
+test("an uncertain one-time checkout keeps its locale and parameters across a language switch", async (t) => {
+  const f = await commerce(t);
+  const set = (lang) => f.call("/api/app/locale", f.session, { locale: lang });
+  assert.equal((await set("en")).status, 200);
+  const sessions = f.client.checkout.sessions;
+  const create = sessions.create;
+  let first;
+  sessions.create = async (...args) => {
+    first = structuredClone(args);
+    throw new Error("Synthetic provider timeout");
+  };
+  assert.equal((await f.buy(packs[1])).status, 400);
+  assert.equal(first[0].locale, "en");
+  assert.match(
+    first[0].line_items[0].price_data.product_data.name,
+    /1,000 sends/,
+  );
+  assert.equal((await set("es")).status, 200);
+  sessions.create = async (...args) => {
+    assert.deepEqual(args, first);
+    return create(...args);
+  };
+  assert.equal((await f.buy(packs[1])).status, 200);
+  sessions.create = create;
+  assert.equal((await f.buy(packs[0])).status, 200);
+  assert.equal(f.requests[1].body.locale, "es");
+  const fromPublic = await f.call(
+    "/api/app/checkout",
+    f.session + "; essoria_locale=en",
+    packs[2],
+  );
+  assert.equal(fromPublic.status, 200);
+  assert.equal(f.requests[2].body.locale, "en");
 });

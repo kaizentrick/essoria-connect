@@ -16,6 +16,13 @@
 .profile-head .brand {
   width: 136px;
 }
+.profile-head .locale-controls {
+  display: contents;
+}
+.profile-head .language-switch {
+  position: absolute;
+  left: 0;
+}
 .profile-head .theme-control {
   position: absolute;
   right: 0;

@@ -1,3 +1,5 @@
+import { locale, type Locale } from "./locale.js";
+
 import { randomBytes, createHash } from "node:crypto";
 import { lstatSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -227,4 +229,35 @@ export class GoogleLogin {
       to: intent.to,
     };
   }
+}
+
+export function languagePreference(req: Request) {
+  const value = cookie(req, "essoria_locale");
+  return value === "es" || value === "en" ? value : undefined;
+}
+export function requestLocale(req: Request): Locale {
+  return locale(languagePreference(req));
+}
+
+// Explicit document choices outrank the browser preference. Never infer a
+// language from the user's agent, region or the contents of a conversation.
+export function documentLocale(req: Request, res: Response, explicit?: Locale) {
+  const lang =
+    explicit ??
+    (req.query.lang === "en" || req.query.lang === "es"
+      ? req.query.lang
+      : requestLocale(req));
+  res.set("Content-Language", lang);
+  if (
+    (explicit || req.query.lang === lang) &&
+    languagePreference(req) !== lang
+  ) {
+    res.cookie("essoria_locale", lang, {
+      path: "/",
+      secure: req.secure,
+      sameSite: "lax",
+      maxAge: 365 * 86400000,
+    });
+  }
+  return lang;
 }

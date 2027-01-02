@@ -1,4 +1,5 @@
-import { byId, request, notice } from "./essoria.js?v=3.3";
+import { tr } from "./language.js?v=1";
+import { byId, request, notice } from "./essoria.js?v=4.0";
 const button = byId("start-wa");
 const home = "/app/canales";
 const allowed = new Set([
@@ -33,7 +34,7 @@ function end(message) {
   code = null;
   details = null;
   notice(message);
-  button.textContent = "Volver a preparar el registro";
+  button.textContent = tr("Volver a preparar el registro", "Restart sign-up");
   button.disabled = false;
   button.onclick = () => location.reload();
 }
@@ -48,10 +49,18 @@ window.addEventListener("message", (event) => {
   }
   if (message?.type !== "WA_EMBEDDED_SIGNUP") return;
   if (message.event === "CANCEL")
-    return end("Cancelaste el registro. Puedes regresar a Conexiones.");
+    return end(
+      tr(
+        "Cancelaste el registro. Puedes regresar a Conexiones.",
+        "You canceled sign-up. You can return to Connections.",
+      ),
+    );
   if (message.event === "ERROR")
     return end(
-      "Meta no completó el registro. Revisa los requisitos de tu negocio.",
+      tr(
+        "Meta no completó el registro. Revisa los requisitos de tu negocio.",
+        "Meta didn’t complete sign-up. Check the requirements for your business.",
+      ),
     );
   if (
     ![
@@ -74,12 +83,18 @@ function startFlow() {
   active = true;
   button.disabled = true;
   notice(
-    "Termina el registro en la ventana de Meta. Deja esta página abierta.",
+    tr(
+      "Termina el registro en la ventana de Meta. Deja esta página abierta.",
+      "Finish signing up in the Meta window. Leave this page open.",
+    ),
   );
   poll = setTimeout(
     () =>
       end(
-        "La autorización venció. Comprueba tu cuenta en Meta antes de empezar de nuevo.",
+        tr(
+          "La autorización venció. Comprueba tu cuenta en Meta antes de empezar de nuevo.",
+          "Authorization expired. Check your Meta account before starting again.",
+        ),
       ),
     9 * 60000,
   );
@@ -88,7 +103,10 @@ function startFlow() {
       (response) => {
         if (!response.authResponse?.code)
           return end(
-            "Meta no devolvió una autorización. Comprueba si se bloqueó la ventana.",
+            tr(
+              "Meta no devolvió una autorización. Comprueba si se bloqueó la ventana.",
+              "Meta didn’t return an authorization. Check whether your browser blocked the pop-up.",
+            ),
           );
         code = response.authResponse.code;
         void finish();
@@ -97,7 +115,10 @@ function startFlow() {
           poll = setTimeout(
             () =>
               end(
-                "Falta confirmar el número. Consulta el registro en Meta y conecta la cuenta existente.",
+                tr(
+                  "Falta confirmar el número. Consulta el registro en Meta y conecta la cuenta existente.",
+                  "Your number still needs confirmation. Check the registration in Meta and connect your existing account.",
+                ),
               ),
             15000,
           );
@@ -112,7 +133,10 @@ function startFlow() {
     );
   } catch {
     end(
-      "El registro no se abrió. Permite ventanas de Meta y vuelve a intentarlo.",
+      tr(
+        "El registro no se abrió. Permite ventanas de Meta y vuelve a intentarlo.",
+        "Sign-up didn’t open. Allow pop-ups from Meta and try again.",
+      ),
     );
   }
 }
@@ -128,16 +152,23 @@ async function prepare() {
         autoLogAppEvents: false,
         status: false,
       });
-      button.textContent = "Continuar con Facebook";
+      button.textContent = tr(
+        "Continuar con Facebook",
+        "Continue with Facebook",
+      );
       button.disabled = false;
       button.onclick = startFlow;
     };
     const sdk = document.createElement("script");
     sdk.async = true;
-    sdk.src = "https://connect.facebook.net/es_LA/sdk.js";
+    sdk.src =
+      "https://connect.facebook.net/" + tr("es_LA", "en_US") + "/sdk.js";
     sdk.onerror = () =>
       end(
-        "No se pudo cargar la conexión de Meta. Revisa los bloqueadores del navegador.",
+        tr(
+          "No se pudo cargar la conexión de Meta. Revisa los bloqueadores del navegador.",
+          "Couldn’t load the Meta connection. Check your browser’s content blockers.",
+        ),
       );
     document.head.appendChild(sdk);
   } catch (e) {

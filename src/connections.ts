@@ -47,11 +47,13 @@ export class Connections {
       throw new Error("El envío de correo no está disponible.");
     this.store.transaction(() => {
       this.store.put("connection-settings", customer, "mail", email);
-      if (!email)
+      if (!email) {
+        this.outbox.setup?.cancel(customer);
         for (const key of this.keys(customer)) {
           const state = this.store.get<Watch>(kind, customer, key);
           if (state?.mail) this.outbox.cancelAlert(state.mail);
         }
+      }
     });
     this.track?.({
       event: "alert",
@@ -86,6 +88,7 @@ export class Connections {
     return item && !item.ended ? item : undefined;
   }
   remove(customer: string, key?: string) {
+    this.outbox.setup?.cancel(customer);
     if (!key) this.store.clear("connection-settings", customer);
     for (const id of key ? [key] : this.keys(customer)) {
       const state = this.store.get<Watch>(kind, customer, id);
@@ -105,6 +108,8 @@ export class Connections {
   ) {
     const at = Date.now();
     this.store.transaction(() => {
+      // Keep a completed link terminal even after logout or channel removal.
+      if (change !== "paused") this.outbox.setup?.cancel(customer);
       const state: Watch = this.store.get<Watch>(kind, customer, key) ?? {
         channel,
         incidents: [],

@@ -618,7 +618,9 @@ export class MetaSync {
                       {
                         peer: thread.peer,
                         label: thread.label,
+                        anonymous: thread.anonymous,
                         text: m.text,
+                        placeholder: m.placeholder,
                         attachments: m.attachments,
                       },
                       m.outgoing,

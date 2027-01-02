@@ -3,7 +3,16 @@ import { z } from "zod";
 import type { Portal } from "./portal.js";
 import type { Principal } from "./access.js";
 import { hash } from "./store.js";
-import { beginFlow, cookie, finishFlow, opaque } from "./identity.js";
+import { translator, pagePath } from "./locale.js";
+import { languageSwitch, themeStyle } from "./theme.js";
+import {
+  beginFlow,
+  cookie,
+  documentLocale,
+  requestLocale,
+  finishFlow,
+  opaque,
+} from "./identity.js";
 import { MetaInbox, matches, signedUser, validHook } from "./meta-inbox.js";
 import { MetaSync } from "./meta-sync.js";
 import { metaOffline } from "./connections.js";
@@ -1084,6 +1093,8 @@ export class Meta {
       );
     }
     router.get("/eliminacion-de-datos/estado/:reference", (req, res) => {
+      const lang = documentLocale(req, res);
+      const tr = translator(lang);
       const receipt = req.params.reference;
       const done =
         /^[\w-]{24}$/.test(receipt) &&
@@ -1098,7 +1109,7 @@ export class Meta {
         .status(done ? 200 : 404)
         .type("html")
         .send(
-          `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Eliminación · Essoria</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/home.css?v=4.0"></head><body><main class="page wrap"><div class="document-opening"><a href="/">Essoria</a><h1>${done ? "Solicitud completada." : "Referencia no disponible."}</h1><p>${done ? "Se procesó la eliminación de los datos asociados a la autorización de Meta en la base activa. Código de confirmación " + receipt + "." : "El código ha caducado o no existe. Las referencias se conservan 30 días."}</p><a href="/eliminacion-de-datos">Eliminación y ayuda →</a></div></main></body></html>`,
+          `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${tr("Eliminación", "Data deletion")} · Essoria</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/home.css?v=5.4">${themeStyle}</head><body><header class="invite-header wrap"><a href="${pagePath("/", lang)}">Essoria</a>${languageSwitch(lang)}</header><main class="page wrap"><div class="document-opening"><h1>${done ? tr("Solicitud completada.", "Request completed.") : tr("Referencia no disponible.", "Reference unavailable.")}</h1><p>${done ? tr("Se procesó la eliminación de los datos asociados a la autorización de Meta en la base activa. Código de confirmación ", "We removed the data associated with this Meta authorization from the active database. Confirmation code ") + receipt + "." : tr("El código ha caducado o no existe. Las referencias se conservan 30 días.", "This code has expired or does not exist. We keep references for 30 days.")}</p><a href="${pagePath("/eliminacion-de-datos", lang)}">${tr("Eliminación y ayuda", "Data deletion and help")} →</a></div></main></body></html>`,
         );
     });
   }
@@ -1188,6 +1199,7 @@ export class Meta {
         resolve,
         v.cursor,
         historyThread,
+        requestLocale(req),
       );
       this.portal.options.diagnostics?.track({
         event: "history",
@@ -1399,7 +1411,15 @@ export class Meta {
         v = paging.strict().parse(req.query);
       const c = this.installed(u.id, v.route, true);
       res.json({
-        ...this.inbox.threads(u.id, v.route, v.offset, 50, false, true),
+        ...this.inbox.threads(
+          u.id,
+          v.route,
+          v.offset,
+          50,
+          false,
+          true,
+          requestLocale(req),
+        ),
         sync: this.sync.summary(v.route, c.kind),
       });
     });
@@ -1415,6 +1435,7 @@ export class Meta {
           100,
           true,
           true,
+          requestLocale(req),
         ),
       );
     });

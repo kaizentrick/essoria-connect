@@ -2,7 +2,7 @@ import { MediaLimitError } from "./media.js";
 import { monitoring } from "./monitoring.js";
 import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { metaOptions } from "./meta-graph.js";
-import { cookie, identityOptions, opaque } from "./identity.js";
+import { cookie, documentLocale, identityOptions, opaque } from "./identity.js";
 import { z } from "zod";
 import { eventCapabilities, eventExtension, eventMethods } from "./events.js";
 import {
@@ -28,7 +28,7 @@ import { adminHtml, adminCss, adminJs } from "./admin.js";
 import { Portal, portalOptions, type PortalOptions } from "./portal.js";
 import { Support } from "./support.js";
 import { guideNavigation } from "./guides.js";
-import { siteRouter } from "./website.js";
+import { missingPage, siteRouter } from "./website.js";
 import { codeModeServer } from "./codemode.js";
 
 const backupReceipt = z.discriminatedUnion("state", [
@@ -239,7 +239,9 @@ export class Service {
       });
       if (req.path !== "/dashboard")
         return void res.redirect(308, "/dashboard");
-      res.type("html").send(adminHtml(this.diagnostics.enabled));
+      res
+        .type("html")
+        .send(adminHtml(this.diagnostics.enabled, documentLocale(req, res)));
     });
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
@@ -283,9 +285,28 @@ export class Service {
     this.app.use(this.portal.router);
     if (this.diagnostics.enabled)
       this.app.get(
-        ["/guias", "/guias/:slug", "/registro", "/solicitar-acceso"],
-        (req, _res, next) => {
-          guideNavigation(req, config.publicUrl, this.diagnostics.track);
+        [
+          "/guias",
+          "/guias/:slug",
+          "/registro",
+          "/solicitar-acceso",
+          "/en/guides",
+          "/en/guides/:slug",
+          "/en/sign-up",
+          "/en/request-access",
+        ],
+        (req, res, next) => {
+          // The site router rewrites English URLs. Only count the final document.
+          const path = req.path;
+          res.once("finish", () => {
+            if (res.statusCode === 200)
+              guideNavigation(
+                req,
+                path,
+                config.publicUrl,
+                this.diagnostics.track,
+              );
+          });
           next();
         },
       );
@@ -300,6 +321,7 @@ export class Service {
           : undefined,
         paidPlan: plan.enabled && plan.mode === "live",
         mail: !!options.mailer,
+        setupHelp: this.portal.accounts.outbox.setup?.enabled,
         google: !!options.google,
         diagnostics: this.diagnostics.enabled,
       }),
@@ -634,6 +656,20 @@ export class Service {
       express.json({ limit: "32kb" }),
       this.support.change,
     );
+    this.app.post(
+      "/api/operator/users/stop-setup",
+      ...operator,
+      express.json({ limit: "1kb" }),
+      (req, res) => {
+        const input = z
+          .strictObject({ job: z.string().regex(/^[a-f0-9]{64}$/) })
+          .safeParse(req.body);
+        if (!input.success) return void res.sendStatus(400);
+        this.store.assertLease();
+        this.portal.accounts.outbox.setup?.stopJob(input.data.job);
+        res.status(204).end();
+      },
+    );
     this.app.get("/api/operator/users", ...operator, (req, res) => {
       const cursor = z
         .object({
@@ -671,7 +707,25 @@ export class Service {
         ),
       );
     });
-    this.app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+    this.app.use((req, res) => {
+      if (
+        req.method === "GET" &&
+        req.get("accept")?.includes("text/html") &&
+        !/^\/(?:api|assets|auth|oauth|mcp|\.well-known)(?:\/|$)/i.test(req.path)
+      ) {
+        const lang = documentLocale(
+          req,
+          res,
+          /^\/en\//i.test(req.path) && !req.query.lang ? "en" : undefined,
+        );
+        return res
+          .status(404)
+          .set("X-Robots-Tag", "noindex")
+          .type("html")
+          .send(missingPage(lang));
+      }
+      return res.status(404).json({ error: "Not found" });
+    });
     this.app.use((error: any, req: Request, res: Response, _next: any) => {
       if (!error?.status || error.status >= 500)
         this.diagnostics.request(req, error, unexpected(error) ?? "Error");

@@ -56,6 +56,8 @@ const browser = z.strictObject({
     "consent.css",
     "admin.css",
     "diagnostics.js",
+    "language.js",
+    "errors.js",
     "theme.css",
     "theme.js",
     "operator-users.css",
