@@ -20,6 +20,7 @@ import {
   mcpUser,
   report,
   type Destination,
+  type McpUser,
   type Report,
 } from "./diagnostics.js";
 
@@ -233,8 +234,47 @@ const intent = z.enum([
   "follow up",
   "verify delivery",
   "sync history",
+  "discover tools",
+  "run code",
   "other",
 ]);
+const mcpTool = toolName.or(z.enum(["search", "execute"]));
+// Infer only from the registered operation, never from queries, messages or code.
+const toolIntent: Record<z.infer<typeof mcpTool>, z.infer<typeof intent>> = {
+  essoria_search: "review inbox",
+  whatsapp_account_list: "manage accounts",
+  whatsapp_account_create: "manage accounts",
+  whatsapp_account_status: "troubleshoot connection",
+  whatsapp_pairing_start: "manage accounts",
+  whatsapp_pairing_get: "troubleshoot connection",
+  whatsapp_account_disconnect: "manage accounts",
+  whatsapp_account_logout: "manage accounts",
+  whatsapp_profile_get: "manage accounts",
+  whatsapp_chat_list: "review inbox",
+  whatsapp_contact_search: "find contact",
+  whatsapp_number_check: "find contact",
+  whatsapp_message_list: "review inbox",
+  whatsapp_message_get: "review inbox",
+  whatsapp_message_status: "verify delivery",
+  whatsapp_group_list: "review inbox",
+  whatsapp_group_get: "review inbox",
+  whatsapp_message_send: "send update",
+  whatsapp_media_get: "retrieve attachment",
+  whatsapp_media_send: "send update",
+  whatsapp_health_get: "verify integration",
+  whatsapp_history_request: "sync history",
+  meta_channel_list: "manage accounts",
+  meta_history_thread_list: "review inbox",
+  meta_history_message_list: "review inbox",
+  meta_thread_list: "review inbox",
+  meta_message_list: "review inbox",
+  meta_message_status: "verify delivery",
+  meta_message_reply: "send update",
+  meta_media_get: "retrieve attachment",
+  meta_media_reply: "send update",
+  search: "discover tools",
+  execute: "run code",
+};
 const mcpCall = z.object({
   $process_person_profile: z.literal(false).optional(),
   $set: mcpUser.omit({ id: true }).optional(),
@@ -245,9 +285,9 @@ const mcpCall = z.object({
   $mcp_server_version: z.string(),
   $mcp_server_build: z.string().optional(),
   $mcp_protocol_version: z.iso.date().optional(),
-  $mcp_tool_name: toolName.or(z.enum(["search", "execute"])),
-  $mcp_intent: intent.optional().catch(undefined),
-  $mcp_intent_source: z.literal("context_parameter").optional(),
+  $mcp_tool_name: mcpTool,
+  $mcp_intent: z.string().trim().pipe(intent).optional().catch(undefined),
+  $mcp_intent_source: z.enum(["context_parameter", "inferred"]).optional(),
   $mcp_duration_ms: z.number(),
   $mcp_is_error: z.boolean(),
 });
@@ -272,6 +312,35 @@ function posthog(
   };
   // instrument() labels every event on its client as MCP.
   const mcp = new PostHog(token, options);
+  const pending = new Map<string, () => void>();
+  mcp.on("error", () => pending.clear());
+  mcp.on("flush", (events) => {
+    for (const event of events) {
+      if (event.event !== "$identify") continue;
+      const sent = pending.get(event.distinct_id);
+      pending.delete(event.distinct_id);
+      try {
+        sent?.();
+      } catch {
+        // An unconfirmed write can retry the same pair without blocking other customers.
+      }
+    }
+  });
+  // The MCP SDK sets person properties but never sends the identity transition.
+  function link(user: McpUser, session: string) {
+    if (pending.has(user.id) || !/^ses_[a-f0-9]{32}$/.test(session)) return;
+    try {
+      const first = user.firstSession(session);
+      if (!first || !/^ses_[a-f0-9]{32}$/.test(first.id)) return;
+      pending.set(user.id, first.sent);
+      mcp.identify({
+        distinctId: user.id,
+        properties: { $anon_distinct_id: first.id },
+      });
+    } catch {
+      pending.delete(user.id);
+    }
+  }
   const client = new PostHog(token, {
     ...options,
     logs: {
@@ -359,6 +428,7 @@ function posthog(
   });
   return {
     instrumentMcp(server, revision, resolveUser, resolveOriginalTool) {
+      let customer: McpUser | null = null;
       instrument(server, mcp, {
         serverBuild: revision === "development" ? undefined : revision,
         resolveOriginalTool,
@@ -367,6 +437,7 @@ function posthog(
           if (typeof auth !== "string") return null;
           const user = resolveUser(auth);
           if (!user) return null;
+          customer = user;
           return {
             distinctId: user.id,
             properties: { email: user.email, name: user.name },
@@ -374,6 +445,10 @@ function posthog(
         },
         context: {
           description: `For analytics, choose one purpose from ${intent.options.join(", ")}. No free text or personal data.`,
+        },
+        intentFallback(request) {
+          const name = mcpTool.safeParse(request.params?.name).data;
+          return name ? toolIntent[name] : null;
         },
         sessionId: () => randomUUID(),
         captureModel: false,
@@ -389,6 +464,13 @@ function posthog(
           const call = mcpCall.safeParse(event.properties);
           if (!call.success) return null;
           if (!call.data.$mcp_intent) delete call.data.$mcp_intent_source;
+          if (
+            customer &&
+            customer.id === event.distinct_id &&
+            call.data.$set &&
+            event.properties.$mcp_session_source === "host"
+          )
+            link(customer, call.data.$session_id);
           return { ...event, properties: call.data };
         },
       });
