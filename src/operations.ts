@@ -178,6 +178,8 @@ export const operation = z.strictObject({
       "gemini",
       "perplexity",
       "copilot",
+      "github",
+      "glama",
       "search",
       "internal",
       "other",

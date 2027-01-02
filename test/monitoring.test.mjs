@@ -267,6 +267,9 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
   await visit(path + "?utm_source=chatgpt.com", "", {
     cookie: "essoria_locale=en",
   });
+  await visit(path, "https://github.com/SENTINEL");
+  await visit(english, "https://glama.ai/mcp/SENTINEL?query=SENTINEL");
+  await visit(path, "https://glama.ai.example/SENTINEL");
   const visits = ops.filter((o) => o.event === "guide");
   assert.deepEqual(
     visits.map((o) => [o.guide, o.discovery, o.outcome]),
@@ -282,11 +285,14 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
       ["/en/guides/search-whatsapp-messages", "chatgpt", "ok"],
       [english, "search", "ok"],
       [english, "chatgpt", "ok"],
+      [path, "github", "ok"],
+      [english, "glama", "ok"],
+      [path, "other", "ok"],
     ],
   );
   assert.doesNotMatch(
     JSON.stringify(visits),
-    /SENTINEL|example|https:|utm_source|private|essoria_locale/,
+    /SENTINEL|example|https:|utm_source|private|essoria_locale|github\.com|glama\.ai/,
   );
 });
 

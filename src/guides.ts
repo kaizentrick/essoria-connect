@@ -22,6 +22,10 @@ function discovery(req: Request, ref: URL | null, internal: boolean) {
       return "perplexity";
     case "copilot.microsoft.com":
       return "copilot";
+    case "github.com":
+      return "github";
+    case "glama.ai":
+      return "glama";
     case "google.com":
     case "google.com.mx":
     case "bing.com":
