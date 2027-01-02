@@ -26,7 +26,9 @@ En **MCP Analytics → Activity** busca `$mcp_tool_call` de `essoria` o `essoria
 
 Con una clave o autorización OAuth vinculada a un cliente, `distinct_id` coincide con `customers.id` (el campo `user.id` de `/api/app/me`) en todas sus conexiones. El correo y el nombre se consultan en `person.properties.email` y `person.properties.name`. La clave global del operador y las conexiones sin cliente conservan un identificador de sesión sin crear un perfil. Las llamadas anónimas anteriores no se reasignan.
 
-Tras reiniciar el servicio, abre una sesión nueva y llama a `whatsapp_health_get` con `{"context":"verify integration"}` y permiso de lectura. Comprueba `$mcp_intent` y `$mcp_intent_source=context_parameter`. Solo se conservan las finalidades de la lista de `context`. Si el agente la omite o envía texto libre, la llamada se registra sin intención.
+El [SDK MCP](https://posthog.com/docs/mcp-analytics/identifying-users) actualiza el perfil con `$set`. Para que PostHog marque `persons.is_identified=1`, Essoria envía también `$identify` con el mismo ID de cliente y la primera sesión generada por el servidor como `$anon_distinct_id`. La tabla `mcp_identifications` conserva esa sesión para reintentos y la borra al confirmar el envío. Se conserva la fila del cliente para evitar vincular sesiones adicionales. Comprueba que la llamada y las posteriores comparten un único `person_id`. Dos identificadores pueden apuntar al mismo perfil.
+
+Con permiso de lectura, llama a `whatsapp_health_get` con `{"context":"troubleshoot connection"}`. Deben aparecer esa categoría y `$mcp_intent_source=context_parameter`. Omite `context` o déjalo en blanco. Deben aparecer `$mcp_intent=verify integration` y `$mcp_intent_source=inferred`. La [intención de respaldo](https://posthog.com/docs/mcp-analytics/intent) se deduce exclusivamente del nombre de la herramienta. Se descarta el texto libre que no coincide con la lista permitida.
 
 ### Interrupciones de WhatsApp por QR
 

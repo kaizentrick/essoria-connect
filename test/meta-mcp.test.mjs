@@ -224,7 +224,7 @@ function denied(r) {
     /private-.*-grant|Pedido en|"15551234567"|"7021003210566001"|"9033003820566101"|¿A qué hora/,
   );
 }
-test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep tool data private", async (t) => {
+async function analyticsFixture(t, respond) {
   const dir = mkdtempSync(join(tmpdir(), "essoria-mcp-analytics-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const events = [];
@@ -243,15 +243,19 @@ test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep
         const data = JSON.parse((b[0] === 31 ? gunzipSync(b) : b).toString());
         events.push(...(data.batch ?? []));
         logs.push(...(data.resourceLogs ?? []));
-        return Response.json({ results: {} });
+        return respond?.(data.batch ?? []) ?? Response.json({ results: {} });
       },
     },
   );
   const f = await fixture(t, {}, undefined, diagnostics);
+  return { f, logs, events, revision };
+}
+test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep tool data private", async (t) => {
+  const { f, logs, events, revision } = await analyticsFixture(t);
   const { account, user } = await me(f);
   const { token } = f.service.access.issue(account.id, ["read"]);
   const client = agent(f, token);
-  const context = "verify integration";
+  const context = "troubleshoot connection";
   const health = (await client.list()).find(
     (t) => t.name === "whatsapp_health_get",
   );
@@ -259,6 +263,7 @@ test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep
   assert.deepEqual(Object.keys(health.inputSchema.properties), ["context"]);
   assert(health.inputSchema.properties.context.description.includes(context));
   assert.equal((await client.read(health.name, { context })).status, "ok");
+  assert.equal((await client.read(health.name, { context: "" })).status, "ok");
   await agent(f, token, true).read("whatsapp_account_list", {
     context: "SENTINEL",
   });
@@ -270,7 +275,9 @@ test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep
   denied(await client.call("SENTINEL"));
   await f.connect();
   const oauth = await (await authorize(f)).token();
-  await agent(f, oauth.access_token, true).read("meta_channel_list");
+  await agent(f, oauth.access_token, true).read("meta_channel_list", {
+    context: "   ",
+  });
   const second = await me(f, await f.register(other));
   const key = f.service.access.issue(second.account.id, ["read"]);
   await agent(f, key.token).read(health.name);
@@ -295,14 +302,42 @@ test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep
         context,
         "context_parameter",
       ],
+      ["essoria", health.name, "2025-03-26", "verify integration", "inferred"],
       ["essoria", "whatsapp_account_list", "2026-07-28", undefined, undefined],
-      ["essoria-codemode", "search", "2025-03-26", undefined, undefined],
-      ["essoria", "meta_channel_list", "2026-07-28", undefined, undefined],
-      ["essoria", health.name, "2025-03-26", undefined, undefined],
-      ["essoria", health.name, "2025-03-26", undefined, undefined],
+      [
+        "essoria-codemode",
+        "search",
+        "2025-03-26",
+        "discover tools",
+        "inferred",
+      ],
+      [
+        "essoria",
+        "meta_channel_list",
+        "2026-07-28",
+        "manage accounts",
+        "inferred",
+      ],
+      ["essoria", health.name, "2025-03-26", "verify integration", "inferred"],
+      ["essoria", health.name, "2025-03-26", "verify integration", "inferred"],
     ],
   );
-  const customers = [user, user, user, user, second.user, null];
+  const customers = [user, user, user, user, user, second.user, null];
+  const links = events.filter((e) => e.event === "$identify");
+  assert.deepEqual(
+    links.map((e) => e.distinct_id),
+    [user.id, second.user.id],
+  );
+  for (const link of links) {
+    const first = calls.find((e) => e.distinct_id === link.distinct_id);
+    assert.equal(link.properties.$anon_distinct_id, first.session_id);
+    assert.match(link.properties.$anon_distinct_id, /^ses_[a-f0-9]{32}$/);
+    assert.deepEqual(link.properties.$set, {});
+  }
+  assert.notEqual(
+    links[0].properties.$anon_distinct_id,
+    links[1].properties.$anon_distinct_id,
+  );
   for (const [i, e] of calls.entries()) {
     assert.equal(e.properties.$lib, "posthog-node-mcp");
     assert.equal(e.properties.$mcp_server_build, revision);
@@ -336,7 +371,7 @@ test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep
     assert(!payload.includes(value));
   const otherEvents = JSON.stringify([
     logs,
-    events.filter((e) => e.event !== "$mcp_tool_call"),
+    events.filter((e) => !["$mcp_tool_call", "$identify"].includes(e.event)),
   ]);
   for (const value of [
     user.id,
@@ -350,6 +385,42 @@ test("MCP v1, v2 and Code Mode identify only the authenticated customer and keep
     payload,
     /SENTINEL|\$mcp_(parameters|response|client|error_message)/,
   );
+});
+
+test("a failed MCP identification retries the original session and stops after delivery", async (t) => {
+  const attempts = [];
+  const { f } = await analyticsFixture(t, (batch) => {
+    const links = batch.filter((e) => e.event === "$identify");
+    if (!links.length) return;
+    attempts.push(...links);
+    if (attempts.length === 1) return new Response(null, { status: 503 });
+  });
+  const { account, user } = await me(f);
+  const { token } = f.service.access.issue(account.id, ["read"]);
+  const client = agent(f, token, true);
+  const session = () =>
+    f.service.store.db
+      .prepare("SELECT session FROM mcp_identifications WHERE user_id=?")
+      .get(user.id)?.session;
+  const burst = async () => {
+    const results = await Promise.all(
+      Array.from({ length: 3 }, () => client.read("whatsapp_health_get")),
+    );
+    assert(results.every((r) => r.status === "ok"));
+  };
+  await burst();
+  await t.waitFor(() => assert.equal(attempts.length, 1), { timeout: 5000 });
+  assert.equal(session(), attempts[0].properties.$anon_distinct_id);
+  await burst();
+  await t.waitFor(() => assert.equal(session(), null), { timeout: 5000 });
+  await burst();
+  await f.service.close();
+  assert.equal(attempts.length, 2);
+  assert.equal(
+    attempts[0].properties.$anon_distinct_id,
+    attempts[1].properties.$anon_distinct_id,
+  );
+  assert(attempts.every((e) => e.distinct_id === user.id));
 });
 
 test("OAuth without QR exposes all three official inboxes via both MCP transports and replies to the original thread only", async (t) => {

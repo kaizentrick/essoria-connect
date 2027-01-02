@@ -90,6 +90,7 @@ export class Portal {
   CREATE INDEX IF NOT EXISTS company_by_owner ON company_numbers(customer);
   CREATE INDEX IF NOT EXISTS customer_by_created ON customers(created);
   CREATE TABLE IF NOT EXISTS web_sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,expires INTEGER);
+  CREATE TABLE IF NOT EXISTS mcp_identifications(user_id TEXT PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE,session TEXT UNIQUE);
   CREATE INDEX IF NOT EXISTS browser_expiry ON web_sessions(expires);
   CREATE TABLE IF NOT EXISTS billing_events(id TEXT PRIMARY KEY,processed INTEGER);
   CREATE TABLE IF NOT EXISTS billing_holds(id TEXT PRIMARY KEY,user_id TEXT REFERENCES customers(id) ON DELETE CASCADE,subscription TEXT,reason TEXT,created INTEGER);
@@ -1176,7 +1177,35 @@ export class Portal {
           .prepare("SELECT id,email,name FROM customers WHERE id=?")
           .get(p.customerId)
       : p.accountId && this.customerForAccount(p.accountId);
-    return mcpUser.safeParse(user).data ?? null;
+    const customer = mcpUser.safeParse(user).data;
+    if (!customer) return null;
+    return {
+      ...customer,
+      firstSession: (session: string) =>
+        this.firstMcpSession(customer.id, session),
+    };
+  }
+  // Keep the same server-issued session across retries. NULL means the link was sent.
+  private firstMcpSession(user: string, session: string) {
+    const { db } = this.store;
+    const row = db
+      .prepare("SELECT session FROM mcp_identifications WHERE user_id=?")
+      .get(user);
+    if (row?.session === null) return null;
+    if (!row)
+      db.prepare(
+        "INSERT INTO mcp_identifications(user_id,session) VALUES(?,?)",
+      ).run(user, session);
+    const id = row ? String(row.session) : session;
+    return {
+      id,
+      sent: () => {
+        if (db.isOpen)
+          db.prepare(
+            "UPDATE mcp_identifications SET session=NULL WHERE user_id=? AND session=?",
+          ).run(user, id);
+      },
+    };
   }
   resolveAgent(principal: Principal) {
     const current = this.access.resolve(principal);

@@ -178,7 +178,10 @@ export const mcpUser = z.object({
   email: z.email().max(200),
   name: z.string().min(1).max(80),
 });
-type ResolveMcpUser = (authorization: string) => z.infer<typeof mcpUser> | null;
+export type McpUser = z.infer<typeof mcpUser> & {
+  firstSession: (session: string) => { id: string; sent: () => void } | null;
+};
+type ResolveMcpUser = (authorization: string) => McpUser | null;
 type ResolveTool = (name: string) => { inputSchema: unknown } | undefined;
 export type Destination = {
   write: (entry: Report) => void;
