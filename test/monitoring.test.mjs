@@ -247,6 +247,20 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
   await visit(path + "?utm_source=chatgpt.com", "");
   await visit(path + "?utm_source=chatgpt.com&utm_source=SENTINEL", "");
   await visit(path, "https://www.google.com.mx/search?q=SENTINEL");
+  const english = "/en/guides/whatsapp-chatgpt";
+  // An English preference redirects a Spanish URL before rendering a document.
+  await visit(path + "?utm_source=SENTINEL", "https://claude.ai/SENTINEL", {
+    cookie: "essoria_locale=en; ignored=SENTINEL",
+  });
+  await visit("/registro", origin + english + "?private=SENTINEL", {
+    cookie: "essoria_locale=en",
+  });
+  await visit(
+    "/en/guides/search-whatsapp-messages",
+    "https://chatgpt.com/c/SENTINEL",
+  );
+  await visit("/en/guides/SENTINEL", origin);
+  await visit(english, origin, { purpose: "prefetch" });
   const visits = ops.filter((o) => o.event === "guide");
   assert.deepEqual(
     visits.map((o) => [o.guide, o.discovery, o.outcome]),
@@ -257,11 +271,14 @@ test("guide discovery counts navigations without retaining URLs or visitor data"
       [path, "chatgpt", "ok"],
       [path, "unknown", "ok"],
       [path, "search", "ok"],
+      [path, "claude", "ok"],
+      [path, "internal", "requested"],
+      ["/guias/buscar-mensajes-whatsapp", "chatgpt", "ok"],
     ],
   );
   assert.doesNotMatch(
     JSON.stringify(visits),
-    /SENTINEL|example|https:|utm_source|private/,
+    /SENTINEL|example|https:|utm_source|private|essoria_locale/,
   );
 });
 

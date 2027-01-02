@@ -15,12 +15,15 @@ import type { Portal } from "./portal.js";
 import { hash } from "./store.js";
 import {
   GoogleLogin,
+  languagePreference,
+  documentLocale,
   cookie,
   opaque,
   safeDestination,
   secureCookie,
   loginStateTTL,
 } from "./identity.js";
+import { customerLocale, locale, type Locale } from "./locale.js";
 import { Outbox, actions, type Action } from "./mail.js";
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200));
@@ -74,6 +77,7 @@ export async function checkPassword(value: string, user: any) {
 type Link = {
   email: string;
   purpose: Action;
+  locale?: Locale;
   user?: string;
   salt?: string;
   to: string;
@@ -108,6 +112,11 @@ export class Accounts {
       origin,
       options.mailer,
       options.diagnostics?.failure,
+      (to) =>
+        locale(
+          db.prepare("SELECT locale FROM customers WHERE email=?").get(to)
+            ?.locale,
+        ),
     );
     db.exec(`CREATE TABLE IF NOT EXISTS google_identity(
       subject TEXT PRIMARY KEY,customer TEXT NOT NULL UNIQUE REFERENCES customers(id) ON DELETE CASCADE,created INTEGER NOT NULL);
@@ -201,6 +210,7 @@ export class Accounts {
         if (u || purpose === "register") {
           const link: Link = {
             purpose,
+            locale: languagePreference(req),
             email: v.email,
             to: safeDestination(v.to),
             ref: purpose === "register" ? v.ref : undefined,
@@ -218,6 +228,8 @@ export class Accounts {
                 ? "invitation"
                 : 0
               : trialDays(link.ref),
+            undefined,
+            link.locale,
           );
         }
       });
@@ -268,7 +280,16 @@ export class Accounts {
           return "/entrar?cambio=1";
         }
         if (v.purpose === "register")
-          this.create(link.email, v.name, salt, digest, res, link.ref, "email");
+          this.create(
+            link.email,
+            v.name,
+            salt,
+            digest,
+            res,
+            link.ref,
+            "email",
+            link.locale,
+          );
         else this.enter(link.user!, link.email, res);
         return link.to;
       });
@@ -472,6 +493,7 @@ export class Accounts {
     res: Response,
     referral?: string,
     verified?: "email" | { subject: string },
+    language?: Locale,
   ) {
     const { store, options } = this.portal,
       { db } = store;
@@ -499,7 +521,7 @@ export class Accounts {
       days = options.messagePricing ? 0 : trialDays(referral),
       now = Date.now();
     db.prepare(
-      "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version,referral) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO customers(id,email,name,password,salt,account,created,trial_until,terms_version,referral,locale) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
     ).run(
       id,
       email,
@@ -511,6 +533,7 @@ export class Accounts {
       days ? now + days * 86400000 : 0,
       options.messagePricing ? "2026-12-31" : "2026-12-30",
       referral ?? null,
+      languagePreference(res.req) ?? locale(language),
     );
     const granted =
       verified &&
@@ -541,6 +564,12 @@ export class Accounts {
   }
   private enter(id: string, email: string, res: Response) {
     this.portal.newSession(id, res);
+    const { db } = this.portal.store;
+    const preferred = languagePreference(res.req);
+    if (preferred)
+      db.prepare("UPDATE customers SET locale=? WHERE id=?").run(preferred, id);
+    else if (customerLocale(db, id) === "en")
+      documentLocale(res.req, res, "en");
     this.outbox.enqueue(email, "access");
     this.portal.options.diagnostics?.track({
       event: "account",

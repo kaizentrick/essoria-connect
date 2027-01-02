@@ -1,3 +1,4 @@
+import type { Locale } from "./locale.js";
 import { hash } from "./store.js";
 import {
   socialMedia,
@@ -65,6 +66,7 @@ export function verifiedThread(value: unknown, self: string) {
   return {
     conversation: row.data.id,
     peer: peer.id,
+    anonymous: !peer.name?.trim() && !peer.username?.trim(),
     label: (peer.name?.trim() || peer.username?.trim() || "Contacto").slice(
       0,
       128,
@@ -92,6 +94,11 @@ export function verifiedMessage(value: unknown, self: string, peer: string) {
     at,
     outgoing,
     attachments,
+    placeholder: !text
+      ? attachments.length
+        ? ("media" as const)
+        : ("history" as const)
+      : undefined,
     text:
       text?.slice(0, 6000) ||
       (attachments.length
@@ -216,6 +223,7 @@ export class MetaHistory {
     resolve: () => Context,
     cursor?: string,
     historyThread?: string,
+    lang: Locale = "es",
   ) {
     const ctx = resolve(),
       channel = ctx.channel;
@@ -275,7 +283,7 @@ export class MetaHistory {
               conversation: entry.conversation,
               peer: entry.peer,
             }),
-            label: entry.label,
+            label: lang === "en" && entry.anonymous ? "Contact" : entry.label,
             updatedAt: entry.stamp || null,
             thread,
             until,
@@ -309,7 +317,12 @@ export class MetaHistory {
                 (mid ?? hash(at + ":" + text)),
             ),
             at,
-            text,
+            text:
+              lang === "en" && row.placeholder
+                ? attachments.length
+                  ? mediaLabel(attachments[0]!.kind, lang)
+                  : "No text available."
+                : text,
             outgoing,
             ...(attachments.length && {
               messageId: this.add(ctx, {

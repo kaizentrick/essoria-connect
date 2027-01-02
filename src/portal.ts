@@ -1,3 +1,4 @@
+import { addLocaleColumn } from "./locale.js";
 import { mcpUser, unexpected, type Diagnostics } from "./diagnostics.js";
 import { GraphError } from "./meta-graph.js";
 import { Connections } from "./connections.js";
@@ -9,7 +10,13 @@ import { Wake, wakeSettings } from "./wake.js";
 import { createHmac, randomUUID } from "node:crypto";
 import type { StatementSync } from "node:sqlite";
 import { Accounts, checkPassword } from "./accounts.js";
-import { opaque, type IdentityOptions } from "./identity.js";
+import {
+  documentLocale,
+  languagePreference,
+  opaque,
+  requestLocale,
+  type IdentityOptions,
+} from "./identity.js";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import type { Store } from "./store.js";
@@ -117,6 +124,8 @@ export class Portal {
       );
     store.transaction(() => {
       const fields = store.db.prepare("PRAGMA table_info(customers)").all();
+      addLocaleColumn(store.db, "customers");
+      addLocaleColumn(store.db, "billing_attempts");
       if (!fields.some((c) => c.name === "referral"))
         store.db.exec("ALTER TABLE customers ADD COLUMN referral TEXT");
       for (const field of ["paid_from", "billing_quantity", "cancel_at"])
@@ -408,11 +417,17 @@ export class Portal {
         if (pending) return void res.json({ id: pending.id });
       }
       const id = randomUUID();
-      store.db
-        .prepare(
-          "INSERT INTO support_requests(id,email,message,created) VALUES(?,?,?,?)",
-        )
-        .run(id, email, message, Date.now());
+      store.transaction(() => {
+        store.db
+          .prepare(
+            "INSERT INTO support_requests(id,email,message,created) VALUES(?,?,?,?)",
+          )
+          .run(id, email, message, Date.now());
+        if (requestLocale(req) === "en")
+          store.db
+            .prepare("INSERT INTO support_locales(id,locale) VALUES(?,'en')")
+            .run(id);
+      });
       track?.({
         event: "support",
         source: "web",
@@ -510,6 +525,18 @@ export class Portal {
         channel: "qr",
       });
       res.json({ deleted: true, unlink });
+    });
+    route("post", "/api/app/locale", (req, res) => {
+      const u = this.user(req);
+      const { locale } = z
+        .strictObject({ locale: z.enum(["es", "en"]) })
+        .parse(req.body);
+      this.count("locale:" + u.id, 30, 60000);
+      store.db
+        .prepare("UPDATE customers SET locale=? WHERE id=?")
+        .run(locale, u.id);
+      documentLocale(req, res, locale);
+      res.json({ locale });
     });
     route("post", "/api/app/alerts", (req, res) => {
       const u = this.user(req);
@@ -716,7 +743,14 @@ export class Portal {
             cents: z.int().positive(),
           })
           .parse(req.body);
-        res.json({ url: await this.billing.topUp(u, messages, cents) });
+        res.json({
+          url: await this.billing.topUp(
+            u,
+            messages,
+            cents,
+            languagePreference(req),
+          ),
+        });
         return;
       }
       const { quantity, quote } = z
@@ -726,7 +760,14 @@ export class Portal {
         })
         .strict()
         .parse(req.body);
-      res.json({ url: await this.billing.checkout(u, quantity, quote) });
+      res.json({
+        url: await this.billing.checkout(
+          u,
+          quantity,
+          quote,
+          languagePreference(req),
+        ),
+      });
     });
     route("post", "/api/app/billing/portal", async (req, res) => {
       const u = this.user(req);
@@ -745,7 +786,13 @@ export class Portal {
         )
         .parse(req.body);
       res.json({
-        url: await this.billing.customerPortal(u, quantity, cancel, quote),
+        url: await this.billing.customerPortal(
+          u,
+          quantity,
+          cancel,
+          quote,
+          languagePreference(req),
+        ),
       });
     });
     route("post", "/api/app/billing/refresh", async (req, res) => {

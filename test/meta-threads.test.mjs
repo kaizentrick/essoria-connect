@@ -223,3 +223,41 @@ test("long Meta threads retain hidden history, unread and page boundaries", (t) 
   );
   assert.equal(unread().items[0].id, "newest");
 });
+
+test("only generated Meta placeholders are displayed in the chosen language", (t) => {
+  const { store } = fixture(t);
+  store.db.exec(
+    "CREATE TABLE customers(id TEXT PRIMARY KEY); INSERT INTO customers VALUES('c')",
+  );
+  const inbox = new MetaInbox(store);
+  store.put("meta-route", "", "r", { customer: "c", since: 0 });
+  const stamp = Date.now();
+  const original = { peer: "a", label: "Contacto", text: "Foto" };
+  for (const [key, content] of [
+    ["literal", original],
+    [
+      "automatic",
+      {
+        ...original,
+        anonymous: true,
+        placeholder: "media",
+        attachments: [{ kind: "image" }],
+      },
+    ],
+  ]) {
+    assert.ok(inbox.saveHistory("c", "r", key, stamp, content, false));
+  }
+  const [thread] = inbox.threads("c", "r", 0, 2, false, true, "en").items;
+  const list = (lang) =>
+    inbox
+      .conversation("c", "r", thread.thread, 0, 10, true, true, lang)
+      .items.map(({ label, text }) => [label, text]);
+  assert.deepEqual(list("en"), [
+    ["Contacto", "Foto"],
+    ["Contact", "Photo"],
+  ]);
+  assert.deepEqual(list("es"), [
+    ["Contacto", "Foto"],
+    ["Contacto", "Foto"],
+  ]);
+});

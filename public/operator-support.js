@@ -1,15 +1,17 @@
+import { tr, protectDrafts } from "./language.js?v=1";
+import { uiMessage } from "./errors.js?v=1";
 const el = (id) => document.getElementById(id);
 const states = {
-  open: "Nueva",
-  in_progress: "En revisión",
-  resolved: "Resuelta",
+  open: tr("Nueva", "New"),
+  in_progress: tr("En revisión", "Under review"),
+  resolved: tr("Resuelta", "Resolved"),
 };
 const delivery = {
-  accepted: "Correo aceptado por el servidor",
-  sending: "Envío en curso",
-  unknown: "Envío sin confirmar",
+  accepted: tr("Correo aceptado por el servidor", "Email accepted by server"),
+  sending: tr("Envío en curso", "Sending"),
+  unknown: tr("Envío sin confirmar", "Send unconfirmed"),
 };
-const date = new Intl.DateTimeFormat("es-MX", {
+const date = new Intl.DateTimeFormat(tr("es-MX", "en-US"), {
   dateStyle: "medium",
   timeStyle: "short",
   hourCycle: "h23",
@@ -25,6 +27,7 @@ export function createSupportInbox(getHeaders, unauthorized) {
     next = el("next-support"),
     dialog = el("support-confirm"),
     drafts = new Map();
+  protectDrafts(() => drafts.size > 0);
   let request,
     cursor,
     pages = [null];
@@ -37,7 +40,16 @@ export function createSupportInbox(getHeaders, unauthorized) {
   el("support-edit").onclick = dialog.oncancel = closePreview;
 
   function ticket(item, canReply) {
-    const { id, email, message, created, updated, replies } = item;
+    const { id, email, created, updated, replies } = item;
+    // The contact endpoint reserves this exact string for the built-in request.
+    const message =
+      item.message ===
+      "Acceso temprano a Meta. Quiero probar Instagram, Messenger o WhatsApp Business en Essoria."
+        ? tr(
+            item.message,
+            "Early access to Meta. I’d like to try Instagram, Messenger or WhatsApp Business in Essoria.",
+          )
+        : item.message;
     const row = el("support-ticket").content.firstElementChild.cloneNode(true);
     const find = (selector) => row.querySelector(selector);
     row.dataset.status = item.status;
@@ -47,7 +59,7 @@ export function createSupportInbox(getHeaders, unauthorized) {
     find("time").textContent = date.format(created);
     find("time").dateTime = new Date(created).toISOString();
     find(".user-badge").textContent = states[item.status];
-    find(".ticket-actions small").textContent = "Folio " + id;
+    find(".ticket-actions small").textContent = tr("Folio ", "Ticket ") + id;
     find(".ticket-message").textContent = message;
     const resolved = item.status === "resolved";
     for (const button of row.querySelectorAll("[data-status]")) {
@@ -69,11 +81,20 @@ export function createSupportInbox(getHeaders, unauthorized) {
     const last = replies.at(-1)?.state;
     const warning =
       last === "unknown"
-        ? "No se confirmó el envío. Verifica el correo antes de responder por otra vía."
+        ? tr(
+            "No se confirmó el envío. Verifica el correo antes de responder por otra vía.",
+            "Send unconfirmed. Check the email before replying another way.",
+          )
         : last === "sending"
-          ? "Actualiza la bandeja para comprobar el envío."
+          ? tr(
+              "Actualiza la bandeja para comprobar el envío.",
+              "Refresh the inbox to check the send status.",
+            )
           : !canReply && !resolved
-            ? "El envío por correo no está disponible."
+            ? tr(
+                "El envío por correo no está disponible.",
+                "Email is unavailable.",
+              )
             : "";
     if (warning) {
       find(".ticket-warning").hidden = false;
@@ -95,7 +116,7 @@ export function createSupportInbox(getHeaders, unauthorized) {
       event.preventDefault();
       const text = input.value.trim();
       if (!text) {
-        input.setCustomValidity("Escribe una respuesta.");
+        input.setCustomValidity(tr("Escribe una respuesta.", "Write a reply."));
         return input.reportValidity();
       }
       el("support-to").textContent = email;
@@ -113,7 +134,10 @@ export function createSupportInbox(getHeaders, unauthorized) {
     const total = open + in_progress;
     badge.hidden = false;
     badge.textContent = total > 99 ? "99+" : total;
-    badge.title = total === 1 ? "1 pendiente" : total + " pendientes";
+    badge.title =
+      total === 1
+        ? tr("1 pendiente", "1 pending")
+        : total + tr(" pendientes", " pending");
     const totals = { all: total + resolved, open, in_progress, resolved };
     for (const option of filter.options) {
       option.label = option.textContent + " (" + totals[option.value] + ")";
@@ -154,8 +178,8 @@ export function createSupportInbox(getHeaders, unauthorized) {
       reset();
     } else {
       status.textContent = change?.text
-        ? "Enviando respuesta…"
-        : "Actualizando solicitudes…";
+        ? tr("Enviando respuesta…", "Sending reply…")
+        : tr("Actualizando solicitudes…", "Updating requests…");
       for (const control of [filter, refresh, previous, next])
         control.disabled = true;
       rows.inert = true;
@@ -177,16 +201,24 @@ export function createSupportInbox(getHeaders, unauthorized) {
         if (signal.aborted) return;
         if (response?.ok && result?.ok === true) {
           if (reply) drafts.delete(change.id);
-          feedback = reply ? delivery.accepted + "." : "Estado actualizado.";
+          feedback = reply
+            ? delivery.accepted + "."
+            : tr("Estado actualizado.", "Status updated.");
         } else if (
           [400, 404, 409, 503].includes(response?.status) &&
           result?.error
         ) {
-          feedback = result.error;
+          feedback = uiMessage(result.error);
         } else {
           feedback = reply
-            ? "No se confirmó el envío. Revisa el historial antes de volver a responder."
-            : "No se confirmó el cambio de estado.";
+            ? tr(
+                "No se confirmó el envío. Revisa el historial antes de volver a responder.",
+                "Send unconfirmed. Check the history before replying again.",
+              )
+            : tr(
+                "No se confirmó el cambio de estado.",
+                "Status change unconfirmed.",
+              );
         }
       }
       const query = new URLSearchParams(
@@ -219,23 +251,36 @@ export function createSupportInbox(getHeaders, unauthorized) {
         }),
       );
       el("support-pages").hidden = pages.length === 1 && !cursor;
-      el("support-page").textContent = "Página " + pages.length;
+      el("support-page").textContent = tr("Página ", "Page ") + pages.length;
       status.textContent =
         feedback ||
         (data.requests.length
-          ? "Más recientes primero"
+          ? tr("Más recientes primero", "Most recent first")
           : filter.value === "all"
-            ? "Las solicitudes del formulario de contacto aparecerán aquí."
+            ? tr(
+                "Las solicitudes del formulario de contacto aparecerán aquí.",
+                "Contact form requests will appear here.",
+              )
             : filter.value === "meta"
-              ? "Todavía no hay solicitudes de acceso temprano a Meta."
-              : "No hay solicitudes con este estado.");
+              ? tr(
+                  "Todavía no hay solicitudes de acceso temprano a Meta.",
+                  "No early Meta access requests yet.",
+                )
+              : tr(
+                  "No hay solicitudes con este estado.",
+                  "No requests with this status.",
+                ));
     } catch {
       if (signal.aborted) return;
       reset();
       badge.hidden = true;
       if (!summary)
         status.textContent = (
-          feedback + " No se pudo consultar la bandeja. Pulsa Actualizar."
+          feedback +
+          tr(
+            " No se pudo consultar la bandeja. Pulsa Actualizar.",
+            " Couldn’t load the inbox. Select Refresh.",
+          )
         ).trim();
     } finally {
       if (!signal.aborted && !summary) {

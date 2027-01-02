@@ -1,61 +1,84 @@
+import { tr } from "./language.js?v=1";
 const byId = (id) => document.getElementById(id);
-const format = (n) => n.toLocaleString("es-MX");
-const date = (value, time = false) =>
+const format = (n) => n.toLocaleString(tr("es-MX", "en-US"));
+const date = (value, time = false, timeZone) =>
   value
-    ? new Date(value).toLocaleString("es-MX", {
+    ? new Date(value).toLocaleString(tr("es-MX", "en-US"), {
+        timeZone,
         day: "numeric",
         month: "short",
         year: "numeric",
         ...(time && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
       })
-    : "Sin fecha";
+    : tr("Sin fecha", "No date");
 function renderBackup(receipt) {
   const node = byId("backup-status");
   node.hidden = !receipt;
   node.textContent = "";
   if (!receipt) return;
   const reasons = {
-    budget: "Se detuvo la carga para proteger el margen gratuito de R2.",
-    storage: "Falta espacio en el servidor.",
-    local: "No se pudo verificar la copia del servidor.",
-    access: "No se pudo consultar el depósito de R2.",
-    upload: "No se confirmó la carga a R2.",
-    verify: "No se pudo verificar la copia de R2.",
-    late: "Han pasado más de 26 horas sin una copia verificada.",
+    budget: tr(
+      "Se detuvo la carga para proteger el margen gratuito de R2.",
+      "Upload stopped to stay within the free R2 allowance.",
+    ),
+    storage: tr(
+      "Falta espacio en el servidor.",
+      "Low disk space on the server.",
+    ),
+    local: tr(
+      "No se pudo verificar la copia del servidor.",
+      "Couldn’t verify the server backup.",
+    ),
+    access: tr(
+      "No se pudo consultar el depósito de R2.",
+      "Couldn’t check the R2 bucket.",
+    ),
+    upload: tr("No se confirmó la carga a R2.", "Upload to R2 unconfirmed."),
+    verify: tr(
+      "No se pudo verificar la copia de R2.",
+      "Couldn’t verify the R2 backup.",
+    ),
+    late: tr(
+      "Han pasado más de 26 horas sin una copia verificada.",
+      "Over 26 hours since the last verified backup.",
+    ),
   };
   node.dataset.warning = String(receipt.state !== "ok");
   node.textContent =
     receipt.state === "ok"
-      ? "Respaldo en R2 verificado el " +
+      ? tr("Respaldo en R2 verificado el ", "R2 backup verified on ") +
         date(receipt.at, true) +
         " · " +
         format(Math.round(receipt.size / 1e6)) +
         " MB · " +
         format(Math.ceil(receipt.used / 1e7) / 100) +
-        " de 8 GB en uso"
-      : "Revisa el respaldo diario. " +
+        tr(" de 8 GB en uso", " of 8 GB in use")
+      : tr("Revisa el respaldo diario. ", "Check the daily backup. ") +
         (reasons[receipt.state] ||
-          "No se pudo confirmar el estado del servicio.");
+          tr(
+            "No se pudo confirmar el estado del servicio.",
+            "Couldn’t confirm service status.",
+          ));
 }
 const subscriptionStates = {
-  active: "Activa",
-  trialing: "En prueba",
-  past_due: "Pago pendiente",
-  unpaid: "Pago pendiente",
-  awaiting_payment: "Pago pendiente",
-  incomplete: "Pago incompleto",
-  incomplete_expired: "Pago vencido",
-  canceled: "Cancelada",
-  paused: "Pausada",
-  disputed: "Pago en revisión",
-  refunded: "Reembolsada",
-  fraud_warning: "Pago en revisión",
+  active: tr("Activa", "Active"),
+  trialing: tr("En prueba", "On trial"),
+  past_due: tr("Pago pendiente", "Payment pending"),
+  unpaid: tr("Pago pendiente", "Payment pending"),
+  awaiting_payment: tr("Pago pendiente", "Payment pending"),
+  incomplete: tr("Pago incompleto", "Payment incomplete"),
+  incomplete_expired: tr("Pago vencido", "Payment overdue"),
+  canceled: tr("Cancelada", "Canceled"),
+  paused: tr("Pausada", "Paused"),
+  disputed: tr("Pago en revisión", "Payment under review"),
+  refunded: tr("Reembolsada", "Refunded"),
+  fraud_warning: tr("Pago en revisión", "Payment under review"),
 };
 const officialStates = {
-  pending: "Registro pendiente",
-  expired: "Acceso vencido",
-  connected: "Vinculado",
-  unconfirmed: "Por confirmar",
+  pending: tr("Registro pendiente", "Registration pending"),
+  expired: tr("Acceso vencido", "Access expired"),
+  connected: tr("Vinculado", "Linked"),
+  unconfirmed: tr("Por confirmar", "Unconfirmed"),
 };
 function el(type, className, text) {
   const node = document.createElement(type);
@@ -74,15 +97,18 @@ function access({ billing: b }) {
   return b.paid || b.balance?.cycle === "paid" ? "paid" : "trial";
 }
 function billingLabel({ billing: b }) {
-  if (b.ownerAccess) return "Propietario";
-  if (b.balance) return b.balance.renews ? "Gratis" : "Prepago";
+  if (b.ownerAccess) return tr("Propietario", "Owner");
+  if (b.balance)
+    return b.balance.renews ? tr("Gratis", "Free") : tr("Prepago", "Prepaid");
   if (b.state === "beta" || b.state === "trialing")
-    return b.accessActive ? "En prueba" : "Prueba vencida";
+    return b.accessActive
+      ? tr("En prueba", "On trial")
+      : tr("Prueba vencida", "Trial ended");
   if (b.state === "active") {
-    if (!b.accessActive) return "Sin acceso activo";
-    if (b.cancelAt) return "Fin programado";
+    if (!b.accessActive) return tr("Sin acceso activo", "No active access");
+    if (b.cancelAt) return tr("Fin programado", "Scheduled end");
   }
-  return subscriptionStates[b.state] || "Por confirmar";
+  return subscriptionStates[b.state] || tr("Por confirmar", "Unconfirmed");
 }
 function trialEnd(user) {
   return user.billing.state === "trialing"
@@ -92,20 +118,26 @@ function trialEnd(user) {
 function period(user) {
   const b = user.billing;
   if (b.balance?.graceEnds)
-    return "Pasa a gratis el " + date(b.balance.graceEnds);
+    return (
+      tr("Pasa a gratis el ", "Switches to free on ") +
+      date(b.balance.graceEnds)
+    );
   if (b.balance)
     return b.balance.renews
-      ? "Renueva el " + date(b.balance.renews)
-      : "Sin vencimiento";
-  if (b.ownerAccess) return "Sin vencimiento";
-  if (b.paid && b.cancelAt) return "Fin el " + date(b.cancelAt);
-  if (b.paid) return "Hasta el " + date(b.paidUntil);
-  if (access(user) === "trial") return "Hasta el " + date(trialEnd(user));
-  return "Acceso inactivo";
+      ? tr("Renueva el ", "Renews on ") + date(b.balance.renews, false, "UTC")
+      : tr("Sin vencimiento", "No expiration");
+  if (b.ownerAccess) return tr("Sin vencimiento", "No expiration");
+  if (b.paid && b.cancelAt) return tr("Fin el ", "Ends on ") + date(b.cancelAt);
+  if (b.paid) return tr("Hasta el ", "Until ") + date(b.paidUntil);
+  if (access(user) === "trial")
+    return tr("Hasta el ", "Until ") + date(trialEnd(user));
+  return tr("Acceso inactivo", "Inactive access");
 }
 function links(user) {
   return [
-    ...user.numbers.filter((n) => n.linked).map((n) => n.phone || "Vinculado"),
+    ...user.numbers
+      .filter((n) => n.linked)
+      .map((n) => n.phone || tr("Vinculado", "Linked")),
     ...user.officialPhones
       .filter((n) => n.state === "connected")
       .map((n) => n.name),
@@ -114,74 +146,121 @@ function links(user) {
 function quota(u) {
   return (
     format(u.requests) +
-    (u.monthlyLimit > 0 ? " de " + format(u.monthlyLimit) : "")
+    (u.monthlyLimit > 0 ? tr(" de ", " of ") + format(u.monthlyLimit) : "")
   );
 }
 function usageLines({ billing: b, usage: u }) {
   if (b.balance)
     return [
-      format(b.balance.remaining) + " disponibles",
-      format(b.balance.used) + " enviados",
+      format(b.balance.remaining) + tr(" disponibles", " available"),
+      format(b.balance.used) + tr(" enviados", " sent"),
     ];
   const meter = quota(u);
-  if (u.cycle === "month") return [meter + " por QR", "Este mes · UTC"];
-  return [format(b.qrUsed) + " por QR", meter + " oficiales"];
+  if (u.cycle === "month")
+    return [
+      meter + tr(" por QR", " via QR"),
+      tr("Este mes · UTC", "This month · UTC"),
+    ];
+  return [
+    format(b.qrUsed) + tr(" por QR", " via QR"),
+    meter + tr(" oficiales", " on official channels"),
+  ];
 }
 function userDetails(user, states) {
   const b = user.billing,
     u = user.usage;
   const body = el("div", "user-detail");
   const account = el("dl", "user-facts");
-  account.append(field("Fecha de registro", date(user.created, true)));
-  if (user.referral) account.append(field("Enlace de registro", user.referral));
+  account.append(
+    field(tr("Fecha de registro", "Sign-up date"), date(user.created, true)),
+  );
+  if (user.referral)
+    account.append(
+      field(tr("Enlace de registro", "Sign-up link"), user.referral),
+    );
   account.append(
     field(
-      "Acceso",
-      b.ownerAccess ? "Permanente" : b.accessActive ? "Activo" : "Inactivo",
+      tr("Acceso", "Access"),
+      b.ownerAccess
+        ? tr("Permanente", "Permanent")
+        : b.accessActive
+          ? tr("Activo", "Active")
+          : tr("Inactivo", "Inactive"),
     ),
   );
-  const subscription = [b.plan, b.monthlyPrice && b.monthlyPrice + " al mes"]
+  const subscription = [
+    b.plan,
+    b.monthlyPrice && b.monthlyPrice + tr(" al mes", " per month"),
+  ]
     .filter(Boolean)
     .join(" · ");
   account.append(
     b.balance
       ? field("Plan", billingLabel(user))
-      : field("Suscripción", subscription || "Sin suscripción"),
+      : field(
+          tr("Suscripción", "Subscription"),
+          subscription || tr("Sin suscripción", "No subscription"),
+        ),
   );
   if (u.cycle === "subscription") {
-    account.append(field("Inicio del ciclo", date(b.paidFrom, true)));
+    account.append(
+      field(tr("Inicio del ciclo", "Cycle start"), date(b.paidFrom, true)),
+    );
     if (b.paidUntil)
-      account.append(field("Período cubierto hasta", date(b.paidUntil, true)));
+      account.append(
+        field(
+          tr("Período cubierto hasta", "Period covered through"),
+          date(b.paidUntil, true),
+        ),
+      );
     if (b.cancelAt)
-      account.append(field("Cancelación programada", date(b.cancelAt, true)));
+      account.append(
+        field(
+          tr("Cancelación programada", "Cancellation scheduled"),
+          date(b.cancelAt, true),
+        ),
+      );
     if (b.quantity)
-      account.append(field("Instancias contratadas", format(b.quantity)));
+      account.append(
+        field(
+          tr("Instancias contratadas", "Subscribed instances"),
+          format(b.quantity),
+        ),
+      );
   } else if (b.trial || b.state === "trialing") {
-    account.append(field("Fin de la prueba", date(trialEnd(user), true)));
+    account.append(
+      field(tr("Fin de la prueba", "Trial ends"), date(trialEnd(user), true)),
+    );
   }
   if (b.balance) {
     account.append(
-      field("Envíos disponibles", format(b.balance.remaining)),
-      field("Envíos aceptados", format(b.balance.used)),
+      field(
+        tr("Envíos disponibles", "Sends available"),
+        format(b.balance.remaining),
+      ),
+      field(tr("Envíos aceptados", "Accepted sends"), format(b.balance.used)),
     );
   } else if (u.cycle === "month") {
     account.append(
       field(
-        "Solicitudes por QR del mes UTC",
-        format(u.requests) + " · Sin límite",
+        tr("Solicitudes por QR del mes UTC", "Monthly QR requests (UTC)"),
+        format(u.requests) + tr(" · Sin límite", " · Unlimited"),
       ),
     );
   } else {
     account.append(
       field(
-        "Solicitudes por QR",
-        format(b.qrUsed) + (b.accessActive ? " · Sin tope mensual" : ""),
+        tr("Solicitudes por QR", "QR requests"),
+        format(b.qrUsed) +
+          (b.accessActive
+            ? tr(" · Sin tope mensual", " · No monthly limit")
+            : ""),
       ),
-      field("Respuestas oficiales", quota(u)),
+      field(tr("Respuestas oficiales", "Official channel replies"), quota(u)),
     );
   }
   const numbers = el("div", "user-numbers");
-  numbers.append(el("h3", "", "Números de WhatsApp"));
+  numbers.append(el("h3", "", tr("Números de WhatsApp", "WhatsApp numbers")));
   function line(name, description, state, badge) {
     const row = el("div", "user-line");
     const number = el("div");
@@ -193,12 +272,20 @@ function userDetails(user, states) {
   }
   user.numbers.forEach((n, i) => {
     const label =
-      n.label || (n.primary ? "Instancia principal" : "Instancia " + (i + 1));
+      n.label ||
+      (n.primary
+        ? tr("Instancia principal", "Primary instance")
+        : tr("Instancia ", "Instance ") + (i + 1));
     line(
-      n.phone || (n.linked ? "Número no disponible" : "Sin número vinculado"),
-      label + (n.primary && n.label ? " · Principal" : "") + " · QR",
+      n.phone ||
+        (n.linked
+          ? tr("Número no disponible", "Number unavailable")
+          : tr("Sin número vinculado", "No number linked")),
+      label +
+        (n.primary && n.label ? tr(" · Principal", " · Primary") : "") +
+        " · QR",
       n.state,
-      states[n.state] || "Por confirmar",
+      states[n.state] || tr("Por confirmar", "Unconfirmed"),
     );
   });
   for (const n of user.officialPhones)
@@ -209,7 +296,16 @@ function userDetails(user, states) {
       officialStates[n.state],
     );
   if (!user.numbers.length && !user.officialPhones.length)
-    numbers.append(el("p", "", "Sin instancias ni números vinculados."));
+    numbers.append(
+      el(
+        "p",
+        "",
+        tr(
+          "Sin instancias ni números vinculados.",
+          "No instances or linked numbers.",
+        ),
+      ),
+    );
   body.append(account, numbers);
   return body;
 }
@@ -217,7 +313,7 @@ function userRow(user, states) {
   const row = el("details", "user-row");
   const summary = el("summary", "directory-columns");
   const person = el("span", "user-identity");
-  const name = user.name || "Sin nombre";
+  const name = user.name || tr("Sin nombre", "No name");
   const initials = name
     .trim()
     .split(/\s+/)
@@ -232,7 +328,7 @@ function userRow(user, states) {
   person.append(avatar, identity);
   const registration = el("span", "user-registration");
   registration.append(
-    el("span", "column-label", "Registro "),
+    el("span", "column-label", tr("Registro ", "Signed up ")),
     date(user.created),
   );
   const plan = el("span", "user-subscription");
@@ -242,7 +338,7 @@ function userRow(user, states) {
   const used = el("span", "user-usage");
   const [first, second] = usageLines(user);
   used.append(
-    el("span", "column-label", "Consumo "),
+    el("span", "column-label", tr("Consumo ", "Usage ")),
     el("strong", "", first),
     el("small", "", second),
   );
@@ -250,10 +346,12 @@ function userRow(user, states) {
   const linked = links(user);
   phones.append(
     el("span", "column-label", "WhatsApp "),
-    el("strong", "", linked[0] || "Sin vincular"),
+    el("strong", "", linked[0] || tr("Sin vincular", "Not linked")),
   );
   if (linked.length > 1)
-    phones.append(el("small", "", "+ " + format(linked.length - 1) + " más"));
+    phones.append(
+      el("small", "", "+ " + format(linked.length - 1) + tr(" más", " more")),
+    );
   summary.append(person, registration, plan, used, phones);
   row.append(summary, userDetails(user, states));
   return row;
@@ -326,15 +424,22 @@ export function createUserDirectory(states, unauthorized) {
     byId("user-pages").hidden = pages < 2;
     byId("previous-users").disabled = page === 0;
     byId("next-users").disabled = page + 1 >= pages;
-    byId("page-count").textContent = page + 1 + " de " + pages;
+    byId("page-count").textContent = page + 1 + tr(" de ", " of ") + pages;
     const result = !users.length
-      ? "Todavía no hay usuarios registrados."
+      ? tr("Todavía no hay usuarios registrados.", "No registered users yet.")
       : !found.length
-        ? "No hay usuarios que coincidan con la búsqueda."
+        ? tr(
+            "No hay usuarios que coincidan con la búsqueda.",
+            "No users match your search.",
+          )
         : query || filter.value !== "all"
-          ? format(found.length) + " de " + format(users.length) + " usuarios"
-          : "Registros más recientes primero";
-    status.textContent = result + " · Actualizado a las " + updated;
+          ? format(found.length) +
+            tr(" de ", " of ") +
+            format(users.length) +
+            tr(" usuarios", " users")
+          : tr("Registros más recientes primero", "Most recent sign-ups first");
+    status.textContent =
+      result + tr(" · Actualizado a las ", " · Updated at ") + updated;
   }
   function reset() {
     renderBackup();
@@ -375,7 +480,7 @@ export function createUserDirectory(states, unauthorized) {
     request = controller;
     const { signal } = controller;
     search.disabled = filter.disabled = refresh.disabled = true;
-    status.textContent = "Consultando usuarios…";
+    status.textContent = tr("Consultando usuarios…", "Loading users…");
     try {
       const data = [];
       let next = null,
@@ -414,7 +519,9 @@ export function createUserDirectory(states, unauthorized) {
         next = batch.next;
       } while (next);
       users = data;
-      updated = new Date().toLocaleTimeString("es-MX", { hourCycle: "h23" });
+      updated = new Date().toLocaleTimeString(tr("es-MX", "en-US"), {
+        hourCycle: "h23",
+      });
       byId("registered-count").textContent = format(users.length);
       byId("trial-count").textContent = format(
         users.filter((u) => access(u) === "trial").length,
@@ -429,25 +536,29 @@ export function createUserDirectory(states, unauthorized) {
       if (capacity) {
         const { used, devices, available, limit, diskReady } = capacity;
         byId("qr-free").textContent = !diskReady
-          ? "Espacio de almacenamiento bajo"
+          ? tr("Espacio de almacenamiento bajo", "Low storage space")
           : available === 1
-            ? "Una plaza QR libre"
-            : format(available) + " plazas QR libres";
+            ? tr("Una plaza QR libre", "One QR slot available")
+            : format(available) +
+              tr(" plazas QR libres", " QR slots available");
         byId("qr-detail").textContent =
           format(used) +
-          " de " +
+          tr(" de ", " of ") +
           format(limit) +
-          " ocupadas · " +
+          tr(" ocupadas · ", " in use · ") +
           format(devices) +
-          " en uso o vinculación · " +
+          tr(" en uso o vinculación · ", " active or linking · ") +
           format(used - devices) +
-          " apartadas para planes y pagos";
+          tr(
+            " apartadas para planes y pagos",
+            " reserved for plans and payments",
+          );
         const meter = byId("qr-load");
         meter.max = limit;
         meter.value = used;
         meter.setAttribute(
           "aria-valuetext",
-          format(used) + " de " + format(limit),
+          format(used) + tr(" de ", " of ") + format(limit),
         );
         byId("qr-availability").dataset.low = String(available <= limit * 0.2);
         byId("qr-availability").hidden = false;
@@ -456,8 +567,10 @@ export function createUserDirectory(states, unauthorized) {
     } catch {
       if (!signal.aborted) {
         reset();
-        status.textContent =
-          "No se pudieron consultar los usuarios. Pulsa Actualizar para reintentar.";
+        status.textContent = tr(
+          "No se pudieron consultar los usuarios. Pulsa Actualizar para reintentar.",
+          "Couldn’t load users. Select Refresh to try again.",
+        );
       }
     } finally {
       if (request === controller) {

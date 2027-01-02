@@ -1,3 +1,4 @@
+import { addLocaleColumn } from "./locale.js";
 import { createHmac } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { monthlyFree, welcomeCredits } from "./plan.js";
@@ -44,6 +45,7 @@ export class Credits {
         whatsapp TEXT, messenger TEXT, instagram TEXT);
       CREATE INDEX IF NOT EXISTS message_deadline ON message_grace(ends) WHERE converted=0;
     `);
+    addLocaleColumn(this.db, "message_orders");
   }
 
   grace(user: string) {

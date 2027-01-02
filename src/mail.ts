@@ -1,3 +1,4 @@
+import { locale, pagePath, translator, type Locale } from "./locale.js";
 import type { Track } from "./operations.js";
 import type { Failure } from "./diagnostics.js";
 import nodemailer from "nodemailer";
@@ -23,6 +24,7 @@ type Template =
 type Letter = {
   to: string;
   template: Template;
+  locale?: Locale;
   token?: string;
   trialDays?: number;
   invitation?: boolean;
@@ -156,14 +158,106 @@ const copy: Record<Template, Copy> = {
     "/app/cuenta",
   ],
 };
+const remainingNotice = (remaining: 100 | 50) =>
+  [
+    `You have ${remaining} sends left in Essoria`,
+    `${remaining} sends left`,
+    "Once your balance runs out, you have 15 days to top up. After that, you’ll return to the free plan with one account per channel.",
+    "Check balance and top up",
+  ] as const;
+const english: Record<Template, readonly [string, string, string, string]> = {
+  balance100: remainingNotice(100),
+  balance50: remainingNotice(50),
+  balanceEmpty: [
+    "Your Essoria balance has run out",
+    "You have 15 days to top up",
+    "Your accounts are still connected. You can read and receive messages. Top up to start sending again.",
+    "Top up or choose accounts",
+  ],
+  balanceReminder: [
+    "Your Essoria account will switch to the free plan",
+    "Keep your accounts connected",
+    "You can still top up to start sending again and keep all your accounts connected.",
+    "Top up or choose accounts",
+  ],
+  register: [
+    "Confirm your email to create your Essoria account",
+    "Confirm your email",
+    "Choose a name and password to activate your account.",
+    "Continue signing up",
+  ],
+  login: [
+    "Your Essoria sign-in link",
+    "Sign in to your workspace",
+    "You asked to sign in without a password. Open the link and confirm in your browser.",
+    "Sign in",
+  ],
+  reset: [
+    "Create a new password for Essoria",
+    "Reset your password",
+    "Choose a new password. Saving it will sign you out of all open sessions.",
+    "Reset password",
+  ],
+  welcome: [
+    "Welcome to Essoria",
+    "Your workspace is ready",
+    "Link your first number in Instances, then choose what each agent can access.",
+    "Open my workspace",
+  ],
+  access: [
+    "New sign-in to Essoria",
+    "Someone signed in to your account",
+    "If this was you, you can ignore this email. Otherwise, change your password and review your connections.",
+    "Review security",
+  ],
+  changed: [
+    "Your Essoria password has changed",
+    "Password updated",
+    "We signed you out of your other sessions. If you didn’t make this change, reset your password and review your connections.",
+    "Recover access",
+  ],
+  linked: [
+    "You linked Google to Essoria",
+    "Google account linked",
+    "You can now sign in to Essoria with Google. If you didn’t do this, review your sign-in methods.",
+    "Review account",
+  ],
+  unlinked: [
+    "You unlinked Google from Essoria",
+    "Google account unlinked",
+    "You can still sign in with your email. If you didn’t make this change, review your sign-in methods.",
+    "Review account",
+  ],
+  relinkQR: [
+    "Link WhatsApp to Essoria again",
+    "A WhatsApp session ended",
+    "This instance can no longer send or receive messages. In Instances, open the alert and link the same number again from Linked devices in WhatsApp. Then check your agents’ access.",
+    "Open instances",
+  ],
+  relinkMeta: [
+    "Renew Meta access in Essoria",
+    "A Meta channel needs your attention",
+    "Meta stopped authorizing one of your connections. Open Connections, reconnect the affected account and check your agents’ permissions.",
+    "Open connections",
+  ],
+};
 const htmlEsc = (s: string) =>
   s
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
-export function supportReply(id: string, to: string, text: string): Message {
-  const subject = "Soporte de Essoria · Folio " + id;
+export function supportReply(
+  id: string,
+  to: string,
+  text: string,
+  lang: Locale = "es",
+): Message {
+  const subject =
+    translator(lang)(
+      "Soporte de Essoria · Folio ",
+      "Essoria Support · Ticket ",
+    ) + id;
   return {
     to,
     subject,
@@ -173,49 +267,77 @@ export function supportReply(id: string, to: string, text: string): Message {
 }
 export function renderLetter(origin: string, letter: Letter): Message {
   const { template, to, token, issued } = letter;
-  const [subject, heading, body, label, path] = copy[template];
-  const detail = letter.deadline
-    ? body +
-      " Si no recargas antes del " +
-      new Date(letter.deadline).toLocaleString("es-MX", {
-        dateStyle: "long",
-        timeStyle: "medium",
-        timeZone: "UTC",
-      }) +
-      " UTC, pasarás al plan gratis. Elige una cuenta por canal. Se desconectarán las demás sin borrar tu historial. Los 50 envíos gratis empezarán el mes siguiente."
-    : template === "register" || template === "welcome"
-      ? body +
-        (letter.invitation
-          ? template === "welcome"
-            ? ` Recibiste ${welcomeAmount} créditos sin caducidad. Cada mensaje enviado usa un crédito. Leer y recibir mensajes es gratis.`
-            : ` Tu invitación incluye ${welcomeAmount} créditos sin caducidad para cuentas nuevas. Se puede usar una sola vez.`
-          : letter.trialDays === 0
-            ? ` El plan gratis incluye ${monthlyFree} envíos cada mes, compartidos entre tus canales. No necesitas tarjeta.`
-            : ` Tienes ${letter.trialDays ?? plan.trialDays} días de prueba sin tarjeta.`)
-      : body;
-  const url = origin + path + (token ? "#" + token : "");
-  const help = origin + "/contacto";
+  const lang = locale(letter.locale);
+  const tr = translator(lang);
+  const region = tr("es-MX", "en-US");
+  const [subject, heading, body, label] =
+    lang === "en" ? english[template] : copy[template];
+  const path = copy[template][4];
+  let detail = body;
+  if (letter.deadline) {
+    const deadline = new Date(letter.deadline).toLocaleString(region, {
+      dateStyle: "long",
+      timeStyle: "medium",
+      timeZone: "UTC",
+    });
+    detail += tr(
+      ` Si no recargas antes del ${deadline} UTC, pasarás al plan gratis. Elige una cuenta por canal. Se desconectarán las demás sin borrar tu historial. Los ${monthlyFree} envíos gratis empezarán el mes siguiente.`,
+      ` If you don’t top up by ${deadline} UTC, you’ll switch to the free plan. Choose one account per channel. We’ll disconnect the others and keep your saved history. Your ${monthlyFree} free sends start next month.`,
+    );
+  } else if (template === "register" || template === "welcome") {
+    const days = letter.trialDays ?? plan.trialDays;
+    detail += letter.invitation
+      ? template === "welcome"
+        ? tr(
+            ` Recibiste ${welcomeAmount} créditos sin caducidad. Cada mensaje enviado usa un crédito. Leer y recibir mensajes es gratis.`,
+            ` You received ${welcomeAmount} credits that never expire. Each message you send uses one credit. Reading and receiving messages is free.`,
+          )
+        : tr(
+            ` Tu invitación incluye ${welcomeAmount} créditos sin caducidad para cuentas nuevas. Se puede usar una sola vez.`,
+            ` Your invitation gives you ${welcomeAmount} credits that never expire. You can redeem it once when you verify a new account.`,
+          )
+      : days === 0
+        ? tr(
+            ` El plan gratis incluye ${monthlyFree} envíos cada mes, compartidos entre tus canales. No necesitas tarjeta.`,
+            ` The free plan includes ${monthlyFree} sends per month across all your channels. No card required.`,
+          )
+        : tr(
+            ` Tienes ${days} días de prueba sin tarjeta.`,
+            ` Try Essoria free for ${days} days. No card required.`,
+          );
+  }
+  const target =
+    lang === "en" && path.startsWith("/app/")
+      ? path.replace(/#|$/, (hash) => "?lang=en" + hash)
+      : pagePath(path, lang);
+  const url = origin + target + (token ? "#" + token : "");
+  const help = origin + pagePath("/contacto", lang);
   const timestamp =
-    new Intl.DateTimeFormat("es-MX", {
+    new Intl.DateTimeFormat(region, {
       dateStyle: "medium",
       timeStyle: "short",
       timeZone: "UTC",
     }).format(issued) + " UTC";
   const note = token
-    ? "Este enlace solo se puede usar una vez y vence en 15 minutos. Si no lo pediste, ignora este correo y no compartas el enlace."
-    : "Aviso de tu cuenta · " + timestamp;
-  const fallback = token
-    ? "Si el botón no funciona, copia la dirección completa en tu navegador."
-    : "";
+    ? tr(
+        "Este enlace solo se puede usar una vez y vence en 15 minutos. Si no lo pediste, ignora este correo y no compartas el enlace.",
+        "This link works once and expires in 15 minutes. If you didn’t request it, ignore this email and don’t share the link.",
+      )
+    : tr("Aviso de tu cuenta · ", "Account notification · ") + timestamp;
+  const fallback = tr(
+    "Si el botón no funciona, copia la dirección completa en tu navegador.",
+    "If the button doesn’t work, copy the full address into your browser.",
+  );
+  const helpLabel = tr("Ayuda", "Help");
   const text = [
     heading,
     detail,
     label + "\n" + url,
     note,
-    "Ayuda · " + help,
+    helpLabel + " · " + help,
     "Essoria · KaizenTrick",
   ].join("\n\n");
-  const html = `<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width"><meta charset="utf-8"><title>${subject}</title></head>
+  const html = `<!doctype html><html lang="${lang}"><head><meta name="viewport" content="width=device-width"><meta charset="utf-8"><title>${subject}</title></head>
   <body style="background:#f5f6f7;margin:0;padding:28px 12px;color:#131619;font-family:Arial,Helvetica,sans-serif">
     <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" style="background:white;border:1px solid #e1e6e6;max-width:524px;border-radius:20px"><tr><td style="padding:32px 28px">
     <img alt="Essoria" width="121" src="${htmlEsc(origin)}/assets/brand/essoria/v2/essoria-light.png" style="display:block;width:121px;max-width:100%;height:auto">
@@ -224,7 +346,7 @@ export function renderLetter(origin: string, letter: Letter): Message {
     <a href="${htmlEsc(url)}" style="display:inline-block;color:white;background:#121717;padding:15px 20px;border-radius:12px;font-weight:600;text-decoration:none;font-size:15px">${label} &nbsp;→</a>
     <p style="font-size:14px;color:#525b61;line-height:1.55;margin:24px 0">${note}</p>
     ${token ? `<p style="font-size:12px;color:#525b61;line-height:1.55">${fallback}<br><a style="word-break:break-all;color:#235755" href="${htmlEsc(url)}">${htmlEsc(url)}</a></p>` : ""}
-    <p style="font-size:13px;border-top:1px solid #e5e7ea;padding-top:21px;margin:0;color:#616970">Essoria · KaizenTrick &nbsp; · &nbsp; <a style="color:#333b40" href="${htmlEsc(help)}">Ayuda</a></p>
+    <p style="font-size:13px;border-top:1px solid #e5e7ea;padding-top:21px;margin:0;color:#616970">Essoria · KaizenTrick &nbsp; · &nbsp; <a style="color:#333b40" href="${htmlEsc(help)}">${helpLabel}</a></p>
     </td></tr></table></body></html>`;
   return { to, subject, text, html };
 }
@@ -240,6 +362,7 @@ export class Outbox {
     readonly origin: string,
     private send?: Mailer,
     private failure?: Failure,
+    private languageFor?: (to: string) => Locale,
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS mail_outbox(
       id TEXT PRIMARY KEY, template TEXT NOT NULL, created INTEGER NOT NULL,
@@ -296,6 +419,7 @@ export class Outbox {
     token?: string,
     offer?: number | "invitation",
     deadline?: number,
+    language?: Locale,
   ) {
     if (!this.send) return;
     const id = randomUUID(),
@@ -307,6 +431,7 @@ export class Outbox {
       {
         to,
         template,
+        locale: language ?? this.languageFor?.(to) ?? "es",
         token,
         issued,
         trialDays: typeof offer === "number" ? offer : undefined,

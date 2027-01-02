@@ -17,6 +17,7 @@ import { Service } from "../dist/service.js";
 import { portalOptions } from "../dist/portal.js";
 import { Credits } from "../dist/credits.js";
 import { Diagnostics } from "../dist/diagnostics.js";
+import { customerLocale } from "../dist/locale.js";
 import { fakeDriver } from "./helpers.mjs";
 
 const origin = "https://essoria.example",
@@ -1183,4 +1184,204 @@ test("only confirmed relinking requires an opt-in alert, never brief cuts, pause
     active: [],
     recent: [],
   });
+});
+
+test("English documents and language switches keep only valid public attribution", async (t) => {
+  const networks = ["linktree", "instagram", "linkedin", "facebook", "tiktok"];
+  const f = await fixture(t, {
+    messagePricing: true,
+    trialPartners: [
+      ...invitation.trialPartners,
+      "kaizentrick",
+      ...networks.map((n) => "essoria-" + n),
+    ],
+  });
+  const en = "essoria_locale=en";
+  for (const url of [
+    "/en",
+    "/en/",
+    "/en/product/",
+    "/en/guides",
+    "/en/sign-up",
+    "/en/sign-in",
+    "/en/forgot-password",
+    "/en/reset-password",
+    "/en/access",
+    "/en/confirm",
+    "/en/google-sign-up",
+  ]) {
+    const r = await f.get(url);
+    assert.equal(r.status, 200, url);
+    assert.equal(session(r, "essoria_locale"), en);
+    const html = await r.text();
+    assert.match(html, /<html lang="en">/);
+    assert.ok(html.includes('data-language="es"'));
+  }
+  assert.equal(
+    (await f.get("/producto?via=instagram", en)).headers.get("location"),
+    "/en/product?via=instagram",
+  );
+  assert.equal((await f.get("/producto/")).status, 200);
+  const es = await f.get("/?lang=es", en);
+  assert.equal(es.headers.get("content-language"), "es");
+  assert.equal(session(es, "essoria_locale"), "essoria_locale=es");
+  assert.equal(
+    (await f.get("/", "essoria_locale=english")).headers.get(
+      "content-language",
+    ),
+    "es",
+  );
+  const home = await (await f.get("/en/")).text();
+  assert.match(home, /50 free sends/);
+  assert.doesNotMatch(
+    home,
+    /href="[^"]*(?:meta-access|acceso-meta)"|1,000 free credits/,
+  );
+  for (const via of networks) {
+    const linktree = await (await f.get("/en/linktree?via=" + via)).text();
+    const ref = "essoria-" + via;
+    assert.ok(
+      linktree.includes('href="/linktree?via=' + via + '&amp;lang=es"'),
+    );
+    assert.ok(linktree.includes('href="/en/sign-up?ref=' + ref + '"'));
+    assert.ok(linktree.includes('href="/en/agents?via=' + via + '"'));
+    const reading = await (await f.get("/en/agents?via=" + via)).text();
+    assert.ok(reading.includes('href="/en/guides?ref=' + ref + '"'));
+    const login = await (await f.get("/en/sign-in?ref=" + ref)).text();
+    assert.ok(login.includes('href="/en/sign-up?ref=' + ref + '"'));
+    assert.ok(login.includes('data-ref="' + ref + '"'));
+    const signup = await (await f.get("/en/sign-up?ref=" + ref)).text();
+    assert.ok(signup.includes('name="ref" value="' + ref + '"'));
+    assert.ok(signup.includes('href="/registro?ref=' + ref + '&amp;lang=es"'));
+  }
+  for (const [via, ref] of Object.entries({
+    directo: "essoria-invitacion",
+    facebook: "essoria-grupos",
+    messenger: "essoria-messenger",
+  })) {
+    const invite = await f.get("/en/invitation?via=" + via);
+    assert.equal(invite.headers.get("x-robots-tag"), "noindex");
+    const html = await invite.text();
+    assert.ok(html.includes('href="/invitacion?via=' + via + '&amp;lang=es"'));
+    assert.ok(html.includes('name="ref" value="' + ref + '"'));
+    assert.match(html, /1,000<\/span> free credits/);
+    assert.match(html, /No expiration/);
+    assert.doesNotMatch(html, /50 free sends|30 days free/);
+  }
+  for (const via of [
+    "?ref=essoria-grupos",
+    "?via=facebook&via=messenger",
+    "?via=other",
+    "?via=instagram&ref=kaizentrick",
+  ]) {
+    const r = await f.get("/en/invitation" + via);
+    assert.equal(r.headers.get("location"), "/en/sign-up");
+  }
+  const closed = await fixture(t, { signupOpen: false, messagePricing: true });
+  assert.match(
+    await (await closed.get("/en/sign-up")).text(),
+    /Request access/,
+  );
+  assert.equal(
+    (await closed.get("/en/invitation")).headers.get("location"),
+    "/en/request-access",
+  );
+});
+
+test("English signup requires verification, applies one balance and isolates language by customer", async (t) => {
+  const f = await fixture(t, invitation),
+    en = "essoria_locale=en";
+  const ref = "essoria-messenger";
+  const sent = await f.post(
+    "email/request",
+    { purpose: "register", email, ref },
+    en,
+  );
+  assert.equal(sent.status, 202);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM customers").get().n, 0);
+  const initial = f.mail.at(-1);
+  assert.match(initial.text, /1,000 credits that never expire/);
+  const token = initial.text.match(/\/en\/confirm#([\w-]{43})/)[1];
+  const data = {
+    purpose: "register",
+    name: "Mi Taller",
+    acceptedTerms: true,
+    password,
+    token,
+  };
+  const s = session(await f.post("email/consume", data));
+  assert.ok(s);
+  assert.equal((await f.post("email/consume", data)).status, 400);
+  assert.match(f.mail.at(-1).subject, /Welcome to Essoria/);
+  assert.match(f.mail.at(-1).text, /1,000 credits that never expire/);
+  assert.match(f.mail.at(-1).text, /\/app\/conexiones\?lang=en/);
+  const me = async (cookie) =>
+    await (await f.get("/api/app/me", cookie)).json();
+  const first = await me(s);
+  assert.equal(first.user.name, "Mi Taller");
+  assert.equal(customerLocale(f.db, first.user.id), "en");
+  assert.equal(customerLocale(f.db, "missing"), "es");
+  assert.equal(first.billing.balance.remaining, 1000);
+  assert.equal(first.billing.balance.renews, null);
+  const pref = (addr) =>
+    f.db.prepare("SELECT locale FROM customers WHERE email=?").get(addr).locale;
+  assert.equal(pref(email), "en");
+  const other = "second@example.test";
+  const another = await f.joinUser(other);
+  assert.equal(pref(other), "es");
+  assert.equal((await me(another)).billing.balance.remaining, 50);
+  const signin = await f.post("login", { email, password });
+  assert.equal(session(signin, "essoria_locale"), en);
+  assert.match(f.mail.at(-1).html, /<html lang="en">/);
+  assert.equal((await f.post("locale", { locale: "en" })).status, 401);
+  for (const body of [
+    { locale: "fr" },
+    { locale: "en", customer: first.user.id },
+    { lang: "es" },
+  ])
+    assert.equal((await f.post("locale", body, another)).status, 400);
+  assert.equal((await f.post("locale", { locale: "en" }, another)).status, 200);
+  assert.equal(pref(other), "en");
+  assert.equal((await f.post("locale", { locale: "es" }, s)).status, 200);
+  assert.equal(pref(email), "es");
+  assert.equal(customerLocale(f.db, first.user.id), "es");
+  assert.equal(customerLocale(f.db, (await me(another)).user.id), "en");
+  assert.equal(pref(other), "en");
+  assert.deepEqual((await me(s)).billing.balance, first.billing.balance);
+  assert.equal(
+    f.db.prepare("SELECT COUNT(*) n FROM message_orders").get().n,
+    0,
+  );
+});
+
+test("finishing a Google invitation uses the chosen language without exposing the referral to Google", async (t) => {
+  const f = await fixture(t, invitation);
+  const choice = "essoria_locale=en";
+  const start = await f.start({ ref: "essoria-grupos" }, choice);
+  assert.doesNotMatch(start.url.href, /essoria-grupos|essoria_locale/);
+  const enrollment =
+    session(await start.finish(), "essoria_enroll") + "; " + choice;
+  assert.equal(f.mail.length, 0);
+  const created = await f.post(
+    "google/complete",
+    { name: form.name, acceptedTerms: true },
+    enrollment,
+  );
+  assert.equal(created.status, 201);
+  const cookie = session(created);
+  const { user, billing } = await (await f.get("/api/app/me", cookie)).json();
+  assert.equal(billing.balance.remaining, 1000);
+  assert.equal(customerLocale(f.db, user.id), "en");
+  assert.match(f.mail.at(-1).text, /1,000 credits that never expire/);
+  const foreign = await fetch(f.base + "/api/app/locale", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      cookie,
+      Origin: "https://other.example.test",
+    },
+    body: JSON.stringify({ locale: "es" }),
+  });
+  assert.equal(foreign.status, 403);
+  assert.equal(customerLocale(f.db, user.id), "en");
 });

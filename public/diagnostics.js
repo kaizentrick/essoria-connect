@@ -16,13 +16,13 @@
       "/oauth/consent": "consent",
       "/oauth/choose": "consent",
     }[path] ||
-    (/^\/(entrar|registro|acceso|confirmar|recuperar|restablecer|alta-google)$/.test(
+    (/^\/(entrar|registro|acceso|confirmar|recuperar|restablecer|alta-google|en\/(?:sign-in|sign-up|access|confirm|forgot-password|reset-password|google-sign-up))$/.test(
       path,
     )
       ? "access"
       : "website");
   const allowed =
-    /^\/(?:assets\/((?:essoria|home|product|messages|consent|theme|operator-users|operator-support)\.(?:css|js)|(?:workspace|whatsapp-signup|diagnostics)\.js)|(admin\.(?:css|js)))$/;
+    /^\/(?:assets\/((?:essoria|home|product|messages|consent|theme|operator-users|operator-support)\.(?:css|js)|(?:workspace|whatsapp-signup|language|errors|diagnostics)\.js)|(admin\.(?:css|js)))$/;
   function fileOf(source) {
     if (typeof source !== "string" || !source) return;
     try {

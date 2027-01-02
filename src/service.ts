@@ -2,7 +2,7 @@ import { MediaLimitError } from "./media.js";
 import { monitoring } from "./monitoring.js";
 import { unexpected, type Diagnostics } from "./diagnostics.js";
 import { metaOptions } from "./meta-graph.js";
-import { cookie, identityOptions, opaque } from "./identity.js";
+import { cookie, documentLocale, identityOptions, opaque } from "./identity.js";
 import { z } from "zod";
 import { eventCapabilities, eventExtension, eventMethods } from "./events.js";
 import {
@@ -28,7 +28,7 @@ import { adminHtml, adminCss, adminJs } from "./admin.js";
 import { Portal, portalOptions, type PortalOptions } from "./portal.js";
 import { Support } from "./support.js";
 import { guideNavigation } from "./guides.js";
-import { siteRouter } from "./website.js";
+import { missingPage, siteRouter } from "./website.js";
 import { codeModeServer } from "./codemode.js";
 
 const backupReceipt = z.discriminatedUnion("state", [
@@ -239,7 +239,9 @@ export class Service {
       });
       if (req.path !== "/dashboard")
         return void res.redirect(308, "/dashboard");
-      res.type("html").send(adminHtml(this.diagnostics.enabled));
+      res
+        .type("html")
+        .send(adminHtml(this.diagnostics.enabled, documentLocale(req, res)));
     });
     this.app.get("/admin.js", (_req, res) => res.type("js").send(adminJs));
     this.app.get("/admin.css", (_req, res) => res.type("css").send(adminCss));
@@ -283,9 +285,22 @@ export class Service {
     this.app.use(this.portal.router);
     if (this.diagnostics.enabled)
       this.app.get(
-        ["/guias", "/guias/:slug", "/registro", "/solicitar-acceso"],
-        (req, _res, next) => {
-          guideNavigation(req, config.publicUrl, this.diagnostics.track);
+        [
+          "/guias",
+          "/guias/:slug",
+          "/registro",
+          "/solicitar-acceso",
+          "/en/guides",
+          "/en/guides/:slug",
+          "/en/sign-up",
+          "/en/request-access",
+        ],
+        (req, res, next) => {
+          // A language redirect and its destination are one document visit.
+          res.once("finish", () => {
+            if (res.statusCode === 200)
+              guideNavigation(req, config.publicUrl, this.diagnostics.track);
+          });
           next();
         },
       );
@@ -671,7 +686,25 @@ export class Service {
         ),
       );
     });
-    this.app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+    this.app.use((req, res) => {
+      if (
+        req.method === "GET" &&
+        req.get("accept")?.includes("text/html") &&
+        !/^\/(?:api|assets|auth|oauth|mcp|\.well-known)(?:\/|$)/i.test(req.path)
+      ) {
+        const lang = documentLocale(
+          req,
+          res,
+          /^\/en\//i.test(req.path) && !req.query.lang ? "en" : undefined,
+        );
+        return res
+          .status(404)
+          .set("X-Robots-Tag", "noindex")
+          .type("html")
+          .send(missingPage(lang));
+      }
+      return res.status(404).json({ error: "Not found" });
+    });
     this.app.use((error: any, req: Request, res: Response, _next: any) => {
       if (!error?.status || error.status >= 500)
         this.diagnostics.request(req, error, unexpected(error) ?? "Error");

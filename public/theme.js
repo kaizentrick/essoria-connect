@@ -14,7 +14,14 @@
     const theme = dark ? "dark" : "light";
     root.dataset.theme = theme;
     root.dataset.appearance = preference;
-    const label = dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+    const label =
+      root.lang === "en"
+        ? dark
+          ? "Switch to light mode"
+          : "Switch to dark mode"
+        : dark
+          ? "Cambiar a modo claro"
+          : "Cambiar a modo oscuro";
     for (const button of document.querySelectorAll("[data-theme-toggle]")) {
       button.setAttribute("aria-label", label);
       button.title = label;
@@ -57,7 +64,67 @@
   }
   apply();
   system.addEventListener("change", apply);
-  document.addEventListener("DOMContentLoaded", apply);
+  document.addEventListener("DOMContentLoaded", () => {
+    apply();
+    const link = document.querySelector("[data-language]");
+    if (!link) return;
+    const path = document.body.dataset.route;
+    const params = new URLSearchParams(location.search);
+    if (params.has("lang") && (path || location.pathname === "/dashboard")) {
+      params.delete("lang");
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + (params.size ? "?" + params : "") + location.hash,
+      );
+    }
+    if (path || location.pathname === "/dashboard") {
+      const override = new URL(link.href).searchParams.get("lang");
+      if (override) params.set("lang", override);
+      link.search = params.toString();
+      // Auth fragments belong only to the one-time link handler.
+      if (!["/confirmar", "/restablecer", "/acceso"].includes(path)) {
+        link.hash = location.hash;
+        window.addEventListener("hashchange", () => {
+          link.hash = location.hash;
+        });
+      }
+    }
+    link.addEventListener("click", async (event) => {
+      if (
+        !document.dispatchEvent(
+          new Event("essoria:language", { cancelable: true }),
+        )
+      ) {
+        event.preventDefault();
+        return;
+      }
+      const next = link.dataset.language;
+      if (path?.startsWith("/app")) {
+        event.preventDefault();
+        try {
+          const result = await fetch("/api/app/locale", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ locale: next }),
+          });
+          if (!result.ok && result.status !== 401) throw new Error();
+        } catch {
+          document.getElementById("app-notice").textContent =
+            root.lang === "en"
+              ? "Couldn’t save your language. Please try again."
+              : "No se pudo guardar el idioma. Vuelve a intentarlo.";
+          return;
+        }
+      }
+      document.cookie =
+        "essoria_locale=" +
+        next +
+        "; Path=/; Max-Age=31536000; SameSite=Lax" +
+        (location.protocol === "https:" ? "; Secure" : "");
+      if (path?.startsWith("/app")) location.reload();
+    });
+  });
   window.addEventListener("pageshow", () => {
     try {
       preference = value(localStorage.getItem(key));

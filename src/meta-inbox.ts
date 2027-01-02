@@ -1,3 +1,4 @@
+import type { Locale } from "./locale.js";
 import {
   cloudMedia,
   mediaLabel,
@@ -34,6 +35,10 @@ type Binding = {
   generation?: string;
 };
 type Body = {
+  // A caption or a contact name can be identical to a fallback. Only localize
+  // placeholders we generated, never historical text with unknown provenance.
+  placeholder?: "media" | "empty" | "history";
+  anonymous?: boolean;
   peer: string;
   label: string;
   text: string;
@@ -42,18 +47,50 @@ type Body = {
   fingerprint?: string;
 };
 export type CatalogEntry = {
+  anonymous?: boolean;
   peer: string;
   label: string;
   conversation: string;
   stamp: number;
 };
-const content = (raw: unknown, attachments: Attachment[]) =>
-  attachments.length
-    ? {
-        text: clean(raw, 6000) || mediaLabel(attachments[0]!.kind),
-        attachments,
-      }
-    : { text: textOrNotice(raw) };
+const content = (
+  raw: unknown,
+  attachments: Attachment[],
+): Pick<Body, "text" | "attachments" | "placeholder"> => {
+  const text = clean(raw, 6000);
+  if (attachments.length)
+    return {
+      text: text || mediaLabel(attachments[0]!.kind),
+      attachments,
+      ...(!text && { placeholder: "media" }),
+    };
+  return text
+    ? { text }
+    : {
+        text: "Mensaje sin texto. Ábrelo en la aplicación de origen.",
+        placeholder: "empty",
+      };
+};
+function displayLabel(
+  contact: Pick<Body, "label" | "anonymous"> | undefined,
+  lang: Locale,
+) {
+  if (!contact) return lang === "en" ? "Contact" : "Contacto";
+  return lang === "en" && contact.anonymous
+    ? contact.label.replace(/^Contacto/, "Contact")
+    : contact.label;
+}
+function displayText(body: Body | undefined, lang: Locale) {
+  if (!body) return lang === "en" ? "Message expired" : "Mensaje caducado";
+  if (lang === "en") {
+    if (body.placeholder === "media" && body.attachments?.[0])
+      return mediaLabel(body.attachments[0].kind, lang);
+    if (body.placeholder === "empty")
+      return "No text. Open the original app to view this message.";
+    if (body.placeholder === "history") return "No text available.";
+  }
+  return body.text;
+}
 type Row = Record<string, unknown>;
 const day = 86400000;
 const expiry = 30 * day;
@@ -90,8 +127,6 @@ const phoneOrUser = (v: unknown) =>
 const items = (v: any): any[] => (Array.isArray(v) ? v : []);
 const clean = (v: unknown, n: number) =>
   typeof v === "string" ? v.trim().slice(0, n) : "";
-const textOrNotice = (value: unknown) =>
-  clean(value, 6000) || "Mensaje sin texto. Ábrelo en la aplicación de origen.";
 const unavailable = () => new Error("Conversación no disponible.");
 export function matches(expected: Buffer, supplied: Buffer) {
   return (
@@ -609,6 +644,7 @@ export class MetaInbox {
                   {
                     peer,
                     label: "Contacto · " + peer.slice(-4),
+                    anonymous: true,
                     ...content(text, cloudMedia(msg)),
                   },
                   outgoing,
@@ -667,6 +703,7 @@ export class MetaInbox {
               Number(msg.timestamp) * 1000,
               {
                 peer,
+                anonymous: !clean(contact?.profile?.name, 90),
                 label:
                   clean(contact?.profile?.name, 90) ||
                   "Contacto · " + peer.slice(-4),
@@ -735,7 +772,7 @@ export class MetaInbox {
       }
     }
   }
-  private show(row: Row, browser = false) {
+  private show(row: Row, browser = false, lang: Locale = "es") {
     const body = this.store.get<Body>(
       "meta-body",
       String(row.route),
@@ -750,8 +787,8 @@ export class MetaInbox {
           historyId: hash(String(row.route) + ":sync:" + body.remoteId),
         }),
       at: Number(row.stamp),
-      label: body?.label ?? "Contacto",
-      text: body?.text ?? "Mensaje caducado",
+      label: displayLabel(body, lang),
+      text: displayText(body, lang),
       ...(body?.attachments?.length && {
         attachments: body.attachments.map(summarizeAttachment),
       }),
@@ -766,6 +803,7 @@ export class MetaInbox {
     limit = 50,
     unreadOnly = false,
     history = false,
+    lang: Locale = "es",
   ) {
     const routes = Array.isArray(route) ? route : [route];
     for (const key of routes) this.requireRoute(customer, key);
@@ -954,12 +992,12 @@ export class MetaInbox {
           ? this.directory(customer, key, String(row.thread))
           : undefined;
         return {
-          ...this.show(row),
-          ...(data && { label: data.label, history: true }),
+          ...this.show(row, false, lang),
+          ...(data && { label: displayLabel(data, lang), history: true }),
           ...(!row.id && {
             id: null,
             historyOnly: true,
-            text: "Historial de Meta",
+            text: lang === "en" ? "Meta history" : "Historial de Meta",
           }),
           route: key,
           unread: Number(row.unread),
@@ -992,6 +1030,7 @@ export class MetaInbox {
     limit = 100,
     history = false,
     browser = false,
+    lang: Locale = "es",
   ) {
     this.requireRoute(customer, route);
     const rows = this.store.db
@@ -1011,7 +1050,7 @@ export class MetaInbox {
       more: rows.length > limit,
       items: rows
         .slice(0, limit)
-        .map((r) => this.show(r, browser))
+        .map((r) => this.show(r, browser, lang))
         .reverse(),
     };
   }
@@ -1260,6 +1299,8 @@ export class MetaInbox {
     const output: Body = {
       peer: inbound.peer,
       label: inbound.label,
+      anonymous: inbound.anonymous,
+      ...(!text && file && { placeholder: "media" }),
       text: text || (file ? mediaLabel(file.kind) : ""),
       fingerprint,
       ...(file && {

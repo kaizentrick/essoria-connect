@@ -36,3 +36,7 @@ See public/platforms/marks/LICENSE.txt and https://github.com/lobehub/lobe-icons
 
 Google sign-in uses Google's approved Android + Web Light PNG (4x).
 https://developers.google.com/identity/branding-guidelines
+
+The English demo voice note in public/art/pedido-en.mp3 was synthesized locally
+with Piper and the en_US-ljspeech-high model using fictional dialogue.
+https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/ljspeech/high/MODEL_CARD

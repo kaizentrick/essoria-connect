@@ -1,6 +1,8 @@
 import { createHmac } from "node:crypto";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { requestLocale } from "./identity.js";
+import type { Locale } from "./locale.js";
 import type { Portal } from "./portal.js";
 import type { StoredMessage } from "./store.js";
 import { ConnectionError } from "./connections.js";
@@ -52,15 +54,20 @@ const problem = (status: number, message: string) =>
   Object.assign(new InboxProblem(message), { status });
 const missing = () =>
   problem(404, "Conversación no disponible. Actualiza la bandeja.");
-function detail(m: StoredMessage) {
+function detail(m: StoredMessage, lang: Locale) {
   const { viewOnce, attachment } = qrAttachment(m);
-  if (viewOnce) return { text: "Mensaje de una sola vista" };
+  if (viewOnce)
+    return {
+      text: lang === "en" ? "View-once message" : "Mensaje de una sola vista",
+    };
   return {
     text:
       (typeof m.text === "string" && m.text) ||
       (attachment
-        ? mediaLabel(attachment.kind)
-        : "Abre WhatsApp para ver este mensaje."),
+        ? mediaLabel(attachment.kind, lang)
+        : lang === "en"
+          ? "Open WhatsApp to view this message."
+          : "Abre WhatsApp para ver este mensaje."),
     ...(attachment && { attachments: [attachment] }),
   };
 }
@@ -151,6 +158,7 @@ export function qrInbox(portal: Portal, route: Route) {
     return { account, owner: user.id, key, chat };
   }
   route("get", "/api/app/qr/threads", (req, res) => {
+    const lang = requestLocale(req);
     const user = portal.user(req);
     const { route, offset, q } = threads.parse(req.query);
     const { account, key, owner } = access(user, route, true);
@@ -164,7 +172,13 @@ export function qrInbox(portal: Portal, route: Route) {
         : c.jid.endsWith("@lid") && findPhone.get(route, c.jid)?.alias;
       const fallback = phone
         ? "+" + String(phone).split("@")[0]
-        : (c.kind === "group" ? "Grupo" : "Contacto") +
+        : (c.kind === "group"
+            ? lang === "en"
+              ? "Group"
+              : "Grupo"
+            : lang === "en"
+              ? "Contact"
+              : "Contacto") +
           " · " +
           thread.slice(-5);
       return {
@@ -174,7 +188,7 @@ export function qrInbox(portal: Portal, route: Route) {
             ? c.name.trim().slice(0, 150)
             : "") || fallback,
         at: m.timestamp * 1000,
-        text: detail(m).text.slice(0, 120),
+        text: detail(m, lang).text.slice(0, 120),
         outgoing: m.fromMe,
         unread: c.unread,
         kind: c.kind,
@@ -189,6 +203,7 @@ export function qrInbox(portal: Portal, route: Route) {
     });
   });
   route("get", "/api/app/qr/messages", (req, res) => {
+    const lang = requestLocale(req);
     const user = portal.user(req);
     const { route, thread, offset } = messages.parse(req.query);
     const { account, key, owner, chat } = access(user, route, true);
@@ -203,7 +218,7 @@ export function qrInbox(portal: Portal, route: Route) {
         at: m.timestamp * 1000,
         outgoing: m.fromMe,
         status: m.fromMe ? (status[m.status] ?? "sending") : "received",
-        ...detail(m),
+        ...detail(m, lang),
       }));
     res.json({
       items,

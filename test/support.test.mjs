@@ -449,3 +449,25 @@ test("closing the HTTP server waits for support SMTP handoff before closing stor
   await f.restart();
   assert.equal((await f.latest()).replies[0].state, "accepted");
 });
+
+test("support uses the ticket language for the subject and preserves authored text", async (t) => {
+  const mail = [];
+  const f = await inbox(t, async (m) => {
+    mail.push(m);
+  });
+  await f.request(
+    "/api/app/contact",
+    { email, message, consent: true },
+    { Cookie: "essoria_locale=en" },
+  );
+  await f.restart();
+  const ticket = await f.latest();
+  assert.equal(ticket.message, message);
+  const { id, updated } = ticket,
+    text = "Tu cuenta está lista. <listo>";
+  assert.equal((await f.operator("/reply", { id, updated, text })).status, 200);
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].subject, "Essoria Support · Ticket " + id);
+  assert.ok(mail[0].text.includes(text));
+  assert.match(mail[0].html, /Tu cuenta está lista. &lt;listo&gt;/);
+});
