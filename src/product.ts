@@ -1,4 +1,4 @@
-import { brand, icon, startLink, type Availability } from "./home.js";
+import { brand, clients, icon, startLink, type Availability } from "./home.js";
 
 import type { Translate } from "./locale.js";
 
@@ -81,7 +81,7 @@ export function productDemo(tr: Translate) {
       sources: ["ana", "julia", "leo"],
       reply: `<p>${tr("Dos personas ya confirmaron la hora.", "Two people have confirmed a pickup time.")}</p>
       <ul><li><strong>Ana Ruiz</strong> ${tr("pasa el jueves a las 5&nbsp;p.&nbsp;m. por 12 tazas de cerámica.", "is picking up 12 ceramic mugs on Thursday at 5&nbsp;pm.")}</li>
-      <li><strong>Julia Vidal</strong> ${tr("pasa el viernes a las 6&nbsp;p.&nbsp;m. por 4 tazas azules.", "is picking up 4 blue mugs on Friday at 6&nbsp;pm.")}</li></ul>
+      <li><strong>Julia Vidal</strong> ${tr("pasa el viernes a las 6&nbsp;p.&nbsp;m. por 4 tazas azules.", "is picking up 4 blue mugs on Friday at six.")}</li></ul>
       <p>${tr("Falta acordar la hora con", "You still need to set a time with")} <strong>Leo</strong>${tr(". Preguntó si puede pasar mañana.", ". He asked if he could come by tomorrow.")}</p>`,
     },
     {
@@ -113,7 +113,7 @@ export function productDemo(tr: Translate) {
         "What did Julia ask for in her voice note?",
       ),
       sources: ["julia"],
-      reply: `<p>${tr("Quiere que le apartes", "She’d like you to set aside")} <strong>${tr("cuatro tazas azules", "four blue mugs")}</strong>${tr(". Pasa por ellas el", ". She’ll pick them up on")} <strong>${tr("viernes a las 6&nbsp;p.&nbsp;m.", "Friday at 6&nbsp;pm")}</strong></p>
+      reply: `<p>${tr("Quiere que le apartes", "She’d like you to set aside")} <strong>${tr("cuatro tazas azules", "four blue mugs")}</strong>${tr(". Pasa por ellas el", ". She’ll pick them up on")} <strong>${tr("viernes a las 6&nbsp;p.&nbsp;m.", "Friday at six")}</strong></p>
       <div class="chat-attachment">${whatsapp} ${tr("Nota de voz de Julia · 0:06", "Julia’s voice note · 0:06")}</div>`,
     },
     {
@@ -226,9 +226,9 @@ export function productDemo(tr: Translate) {
           12, 18, 10, 6, 2, 2,
         ]
       : [
-          11, 23, 11, 2, 14, 18, 22, 19, 14, 5, 24, 16, 17, 19, 21, 14, 14, 11,
-          16, 17, 3, 16, 11, 16, 14, 18, 15, 11, 20, 25, 19, 16, 23, 17, 4, 19,
-          2, 18, 19, 14, 26, 2,
+          2, 20, 26, 12, 5, 3, 13, 11, 13, 12, 11, 14, 13, 10, 12, 13, 5, 11, 9,
+          4, 2, 11, 17, 10, 10, 14, 13, 6, 18, 13, 12, 7, 12, 5, 6, 2, 2, 14,
+          12, 5, 7, 2,
         ];
   const voiceNote = `<audio controls preload="metadata" src="/assets/art/${recording}" aria-label="${tr("Nota de voz de Julia, ejemplo de seis segundos", "Julia’s six-second sample voice note")}" aria-describedby="transcript"></audio>
 <button type="button" class="voice-note" aria-label="${tr("Escuchar la nota de voz de Julia", "Play Julia’s voice note")}" hidden>
@@ -259,7 +259,7 @@ export function productDemo(tr: Translate) {
         </div>
         <div class="phone-chat" id="audios">
           <p class="chat-question">${tr("¿Y qué dice el audio de Julia?", "What does Julia’s voice note say?")}</p>
-          <p>${tr("Te pide", "She’d like")} <strong>${tr("cuatro tazas azules", "four blue mugs")}</strong>${tr(". Pasa el viernes a las 6 de la tarde.", ". She’ll pick them up on Friday at 6 pm.")}</p>
+          <p>${tr("Te pide", "She’d like")} <strong>${tr("cuatro tazas azules", "four blue mugs")}</strong>${tr(". Pasa el viernes a las 6 de la tarde.", ". She’ll pick them up on Friday at six.")}</p>
           ${voiceNote}
           <details><summary>${tr("Transcripción", "Transcript")} ${icon("down")}</summary><p id="transcript">${voice}</p></details>
         </div>
@@ -292,12 +292,13 @@ export function productDemo(tr: Translate) {
 
   function product(state: Availability) {
     return `<section class="product-intro wrap" aria-labelledby="product-title">
-    <h1 id="product-title">${tr("Tu", "Your")} <span>WhatsApp</span> ${tr("en ChatGPT y Claude.", "in ChatGPT and Claude.")}</h1>
-    <p class="lead">${tr("Conecta Essoria y pregunta por tus mensajes, fotos y audios desde la computadora o el celular.", "Connect Essoria and ask about your messages, photos and voice notes on your computer or phone.")}</p>
+    <h1 id="product-title">${tr("Usa", "Use")} <span>WhatsApp</span> ${tr("con tu agente de IA.", "with your AI agent.")}</h1>
+    <p class="lead">${tr("Pídele que busque un pedido, resuma un audio o mande un mensaje con tu permiso.", "Ask it to find an order, summarize a voice note or send a message with your permission.")}</p>
     <div id="demo">${chatPreview}</div>
     <div class="product-actions">${startLink(state)}<a href="#como-funciona">${tr("Cómo funciona", "How it works")} ${icon("down")}</a></div>
   </section>
   ${attachments}
+  ${clients(tr)}
   <section id="como-funciona" class="setup" aria-labelledby="product-setup">
     <div class="wrap section setup-grid">
       <div class="setup-copy">

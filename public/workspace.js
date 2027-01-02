@@ -805,7 +805,9 @@ function messageBilling(b) {
       )
       .join("")}</div>
     <small>${renews ? tr("Al recargar pasas a prepago y dejas de recibir los 50 envíos mensuales.", "Topping up switches you to prepaid. You’ll stop receiving the 50 free monthly sends.") : tr("Sin cargos mensuales.", "No monthly charges.")}</small>`
-        : `<p>${escape(uiMessage(b.reason) || tr("El acceso está en revisión.", "Your access is under review."))}</p>`
+        : b.accessActive && remaining > 0
+          ? ""
+          : `<p>${escape(uiMessage(b.reason) || tr("El acceso está en revisión.", "Your access is under review."))}</p>`
     }
     <div role="status" class="billing-feedback" id="payment-feedback"></div>
     <details class="wallet-help">

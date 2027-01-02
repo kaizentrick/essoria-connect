@@ -233,13 +233,13 @@ function publicPages(state: Availability) {
     },
     "/producto": {
       title: tr(
-        "Cómo usar WhatsApp en ChatGPT y Claude",
-        "Using WhatsApp in ChatGPT and Claude",
+        "Cómo usar WhatsApp con tu agente de IA",
+        "How to use WhatsApp with your AI agent",
       ),
-      updated: "2026-12-30",
+      updated: "2027-01-02",
       description: tr(
-        "Mira cómo ChatGPT consulta tus mensajes de WhatsApp y prueba una conversación de ejemplo en Claude con fotos y notas de voz.",
-        "See how ChatGPT searches your WhatsApp messages and try a sample chat in Claude with photos and voice notes.",
+        "Usa WhatsApp con Muse, Grok, ChatGPT, Claude, Codex, Cursor o Gemini CLI. Prueba la demo con mensajes, fotos y notas de voz.",
+        "Use WhatsApp with Muse, Grok, ChatGPT, Claude, Codex, Cursor or Gemini CLI. Try the demo with messages, photos and voice notes.",
       ),
       body: product,
     },
@@ -548,7 +548,7 @@ function shell(
     <link rel="preload" href="/assets/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
     ${
       app
-        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.8"><script src="/assets/workspace.js?v=6.0" type="module"></script>'
+        ? '<link rel="stylesheet" href="/assets/essoria.css?v=4.8"><script src="/assets/workspace.js?v=6.1" type="module"></script>'
         : `<link rel="stylesheet" href="/assets/home.css?v=5.4"><script src="/assets/home.js?v=5.0" type="module"></script>`
     }
     ${showChats ? '<link rel="stylesheet" href="/assets/product.css?v=3.0"><script type="module" src="/assets/product.js?v=2.1"></script>' : ""}

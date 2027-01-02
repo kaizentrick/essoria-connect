@@ -1,6 +1,6 @@
 # Essoria
 
-Conecta tu agente de IA con WhatsApp por QR y con tus bandejas autorizadas de Messenger, Instagram profesional y WhatsApp Business Platform. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web pública responsive en español, panel privado, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
+Conecta tu agente de IA con WhatsApp por QR y con tus bandejas autorizadas de Messenger, Instagram profesional y WhatsApp Business Platform. Vinculación mediante QR, teléfono disponible, cuentas separadas y MCP estándar. Web y panel privado en español e inglés, identidad vectorial y composiciones HyperFrames editables para móvil y escritorio.
 
 El transporte procede del [prototipo WhatsApp MCP](https://github.com/kaizentrick/whatsapp-mcp); **no depende de Evolution API**.
 
@@ -22,7 +22,7 @@ WhatsApp QR usa Baileys y un dispositivo vinculado. **No es la API oficial de Me
 
 La portada se genera en `src/home.ts` y las páginas en `src/website.ts`. El CSS y el movimiento de la web pública se cargan por separado del panel. Los archivos de marca están en `public/brand/essoria/v2`. Los originales se conservan en la carpeta superior.
 
-En `/guias` se explican las conexiones con ChatGPT, Claude y Codex, la búsqueda de mensajes, el precio de varias líneas y los límites del QR frente a la API oficial. El índice y cada artículo se sirven en HTML y aparecen en el sitemap.
+En `/guias` y `/en/guides` se explican las conexiones con ChatGPT, Claude y Codex, la búsqueda de mensajes, el precio de varias líneas y los límites del QR frente a la API oficial. El índice y cada artículo se sirven en HTML y aparecen en el sitemap.
 
 Con el registro cerrado, la llamada a la acción abre `/solicitar-acceso`. Reutiliza el formulario de contacto, requiere consentimiento y guarda la solicitud para revisión en **Soporte** de `/dashboard`. Esta acción no crea cuentas ni envía correos automáticos. Con el registro abierto, la llamada dirige al alta con la oferta vigente. Los cobros dependen por separado de la configuración descrita en [Facturación](docs/billing.md).
 

@@ -206,7 +206,7 @@ const agents = [
   ["gemini", "gemini", "Gemini CLI"],
   ["cursor", "marks/cursor", "Cursor"],
 ];
-const clients = (
+export const clients = (
   tr: Translate,
 ) => `<section class="clients wrap" aria-labelledby="clients-title">
   <h2 id="clients-title">${tr("Conecta las herramientas que ya usas", "Connect the tools you already use")}</h2>

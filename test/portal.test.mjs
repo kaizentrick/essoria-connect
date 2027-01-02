@@ -751,6 +751,24 @@ test("the phone frame is served and the audio is only playable on demand on Prod
   const { get } = await portalFixture(t);
   const page = await get("/producto");
   const html = await page.text();
+  for (const [page, label] of [
+    [html, "Conectar"],
+    [await (await get("/en/product")).text(), "Connect"],
+  ]) {
+    for (const agent of [
+      "Muse",
+      "Grok",
+      "ChatGPT",
+      "Claude",
+      "Codex",
+      "Cursor",
+      "Gemini CLI",
+    ])
+      assert.ok(
+        page.includes('aria-label="' + label + " " + agent + '"'),
+        agent,
+      );
+  }
   const player = html.match(/<audio[^>]+>/)?.[0];
   assert.match(player, /controls/);
   assert.match(player, /preload="metadata"/);
