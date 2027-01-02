@@ -1,3 +1,4 @@
+import { setupCopy } from "./setup-mail.js";
 import { art, icon, welcomeOffer, type Availability } from "./home.js";
 import {
   isTrialPartner,
@@ -124,6 +125,7 @@ export function signInBody(mode: LoginPage, state: Availability) {
         ${email ? `<label for="email">${tr("Correo", "Email")}</label><input id="email" name="email" placeholder="${tr("tu@empresa.com", "you@company.com")}" type="email" autocomplete="email" required maxlength="200">` : ""}
         ${needsPassword ? `<label for="password">${login ? tr("Contraseña", "Password") : tr("Nueva contraseña", "New password")}</label><input id="password" name="password" type="password" autocomplete="${login ? "current-password" : "new-password"}" required minlength="8" maxlength="200"${login ? "" : ' aria-describedby="password-help"'}>${login ? (state.mail ? `<a class="forgot-password" href="/recuperar">${tr("¿Olvidaste tu contraseña?", "Forgot your password?")}</a>` : "") : `<p id="password-help">${tr("Usa al menos 8 caracteres.", "Use at least 8 characters.")}</p>`}` : ""}
         ${enroll ? terms : ""}
+        ${enroll && state.setupHelp ? `<label class="check-row"><input type="checkbox" name="skipSetupHelp" value="yes"><span>${tr(setupCopy.es.skip, setupCopy.en.skip)}</span></label>` : ""}
         <button class="button primary" type="submit" disabled>${action}${icon("next")}</button>
         ${login && state.mail ? `<button type="button" id="email-signin" disabled>${tr("Recibir un enlace de acceso", "Email me a sign-in link")}</button>` : ""}
       </div>

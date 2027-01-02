@@ -134,6 +134,7 @@ async function fixture(t, options = {}) {
     db,
     mail,
     service,
+    req,
     post,
     get,
     request,
@@ -1384,4 +1385,310 @@ test("finishing a Google invitation uses the chosen language without exposing th
   });
   assert.equal(foreign.status, 403);
   assert.equal(customerLocale(f.db, user.id), "en");
+});
+
+test("setup help is opt-out only at verified registration, with no enrollment on requests, sign-in or unverified accounts", async (t) => {
+  const count = (f) =>
+    f.db.prepare("SELECT COUNT(*) AS n FROM setup_mail").get().n;
+  const off = await fixture(t);
+  await off.joinUser("disabled@correo.local");
+  assert.equal(count(off), 0);
+  assert.doesNotMatch(
+    await (await off.get("/confirmar")).text(),
+    /skipSetupHelp/,
+  );
+  const local = await fixture(t, { mailer: undefined, setupHelp: true });
+  assert.equal(
+    (await local.post("register", { ...form, email: "local@correo.local" }))
+      .status,
+    201,
+  );
+  assert.equal(count(local), 0);
+  const f = await fixture(t, { setupHelp: true, messagePricing: true });
+  for (const path of ["/confirmar", "/alta-google"])
+    assert.match(
+      await (await f.get(path)).text(),
+      /name="skipSetupHelp" value="yes"/,
+    );
+  assert.match(await (await f.get("/privacidad")).text(), /24 y 72 horas/);
+  const token = await f.request("register", "skip@correo.local");
+  assert.equal(count(f), 0);
+  assert.equal(
+    (
+      await f.post("email/consume", {
+        purpose: "register",
+        token,
+        name: form.name,
+        acceptedTerms: true,
+        password,
+        skipSetupHelp: "yes",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(count(f), 0);
+  for (const skip of [true, false]) {
+    f.setClaims({
+      email: skip ? "skipgoogle@correo.local" : "google@correo.local",
+      hd: "correo.local",
+      sub: skip ? "1002" : "1003",
+    });
+    const pending = session(await (await f.start()).finish(), "essoria_enroll");
+    assert.equal(count(f), 0);
+    const profile = {
+      name: form.name,
+      acceptedTerms: true,
+      ...(skip && { skipSetupHelp: "yes" }),
+    };
+    assert.equal(
+      (await f.post("google/complete", profile, pending)).status,
+      201,
+    );
+    assert.equal(count(f), skip ? 0 : 2);
+    assert.ok(session(await (await f.start()).finish()));
+    assert.equal(count(f), skip ? 0 : 2);
+  }
+  assert.ok(await f.joinUser("email@correo.local"));
+  assert.equal(count(f), 4);
+  const rows = f.db
+    .prepare(
+      `SELECT c.email,m.template,m.due-c.created delay
+    FROM setup_mail s JOIN customers c ON c.id=s.user_id JOIN mail_outbox m ON m.id=s.job ORDER BY c.email,m.due`,
+    )
+    .all();
+  assert.deepEqual(
+    rows.map((r) => [r.email, r.template, r.delay]),
+    ["email", "google"].flatMap((id) =>
+      [24, 72].map((h) => [id + "@correo.local", "setup" + h, h * 3_600_000]),
+    ),
+  );
+});
+
+test("a scanner cannot opt out, explicit stop is scoped and idempotent, and account security still works", async (t) => {
+  const f = await fixture(t, { setupHelp: true, messagePricing: true });
+  const address = "chosen@correo.local";
+  const cookie = await f.joinUser(address);
+  const { store, portal } = f.service;
+  const box = portal.accounts.outbox;
+  const created = f.db.prepare("SELECT created FROM customers").get().created;
+  t.mock.timers.enable({ apis: ["Date"], now: created + 86_400_000 });
+  store.acquireLease("day1");
+  await box.drain();
+  const first = f.mail.at(-1);
+  assert.match(first.subject, /conectar WhatsApp/);
+  const url = new URL(first.text.split("\n").at(-1)),
+    token = url.hash.slice(1);
+  assert.equal(url.origin, origin);
+  const page = await f.get(url.pathname + url.search);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(page.headers.get("set-cookie"), null);
+  assert.doesNotMatch(await page.text(), /diagnostics.js|@correo.local/);
+  const stop = "setup-help/stop";
+  assert.equal((await f.post(stop, { token: "short" })).status, 400);
+  assert.equal(
+    (
+      await fetch(f.base + "/api/app/" + stop, {
+        method: "POST",
+        headers: {
+          origin: "https://other.example",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ token }),
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await f.post(stop, { token: "X".repeat(43) })).status, 204);
+  assert.equal(
+    (await f.post("email/consume", { purpose: "login", token })).status,
+    400,
+  );
+  assert.ok(portal.operatorUsers().users[0].setupJob);
+  const login = await f.request("login", address);
+  assert.equal((await f.post(stop, { token: login })).status, 204);
+  assert.ok(portal.operatorUsers().users[0].setupJob);
+  assert.equal((await f.post("alerts", { email: true }, cookie)).status, 200);
+  for (let i = 0; i < 2; i++)
+    assert.equal((await f.post(stop, { token })).status, 204);
+  assert.equal(portal.operatorUsers().users[0].setupJob, undefined);
+  assert.equal(
+    (await (await f.get("/api/app/alerts", cookie)).json()).email,
+    true,
+  );
+  assert.equal(
+    (await f.post("email/consume", { purpose: "login", token: login })).status,
+    200,
+  );
+  assert.match(f.mail.at(-1).subject, /inicio de sesión/);
+  const reset = await f.request("reset", address);
+  assert.equal(
+    (
+      await f.post("email/consume", {
+        purpose: "reset",
+        token: reset,
+        password,
+      })
+    ).status,
+    200,
+  );
+  assert.match(f.mail.at(-1).subject, /contraseña/);
+  assert.doesNotMatch(f.mail.at(-1).html, /ayuda-whatsapp/);
+  t.mock.timers.tick(48 * 3_600_000);
+  store.acquireLease("day3");
+  await box.drain();
+  assert.equal(
+    f.mail.filter((m) => m.text.includes("ayuda-whatsapp/baja")).length,
+    1,
+  );
+  assert.equal(
+    f.db.prepare("SELECT state FROM mail_outbox WHERE template='setup72'").get()
+      .state,
+    "cancelled",
+  );
+});
+
+test("support and direct operator suppression are isolated by verified registration and do not send mail", async (t) => {
+  const f = await fixture(t, { setupHelp: true });
+  const first = await f.joinUser("one@correo.local");
+  await f.joinUser("two@correo.local");
+  const { portal, config } = f.service;
+  const jobs = () =>
+    Object.fromEntries(
+      portal.operatorUsers().users.map((u) => [u.email, u.setupJob]),
+    );
+  const job = jobs()["one@correo.local"];
+  assert.ok(job);
+  const me = await (await f.get("/api/app/me", first)).text();
+  assert.doesNotMatch(me, /setupJob|stop_hash/);
+  const before = f.mail.length;
+  const path = "/api/operator/users/stop-setup";
+  assert.equal((await f.req(path, { job }, first)).status, 401);
+  const op = (body) =>
+    fetch(f.base + path, {
+      method: "POST",
+      headers: {
+        origin,
+        authorization: "Bearer " + config.adminToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await op({ job, email: "two@correo.local" })).status, 400);
+  assert.equal((await op({ job })).status, 204);
+  assert.equal(jobs()["one@correo.local"], undefined);
+  assert.ok(jobs()["two@correo.local"]);
+  assert.equal(
+    (
+      await f.post("contact", {
+        email: "TWO@correo.local",
+        message: "No aparece el código para vincular",
+        consent: true,
+      })
+    ).status,
+    201,
+  );
+  assert.equal(jobs()["two@correo.local"], undefined);
+  assert.equal(f.mail.length, before);
+  assert.equal(
+    f.db
+      .prepare("SELECT COUNT(*) n FROM mail_outbox WHERE state='cancelled'")
+      .get().n,
+    4,
+  );
+});
+
+test("verified signup in English keeps language through setup, links, changes and opt-out", async (t) => {
+  const f = await fixture(t, {
+    setupHelp: true,
+    messagePricing: true,
+    trialPartners: ["essoria-messenger"],
+  });
+  const initial = await f.get("/en/sign-up");
+  const en = session(initial, "essoria_locale");
+  assert.equal(en, "essoria_locale=en");
+  for (const path of ["/en/confirm", "/en/google-sign-up"]) {
+    const body = await (await f.get(path)).text();
+    assert.match(body, /name="skipSetupHelp" value="yes"/);
+    assert.match(body, /rather not get the two emails/);
+    assert.doesNotMatch(body, /Prefiero no recibir/);
+  }
+  assert.match(await (await f.get("/en/privacy")).text(), /24 and 72 hours/);
+  const request = await f.post(
+    "email/request",
+    {
+      purpose: "register",
+      email: "join@correo.local",
+      ref: "essoria-messenger",
+    },
+    en,
+  );
+  assert.equal(request.status, 202);
+  const verification = f.mail.at(-1);
+  assert.match(verification.html, /<html lang="en">/);
+  const token = verification.text.match(/#([\w-]{43})/)[1];
+  const login = await f.post("email/consume", {
+    purpose: "register",
+    token,
+    name: "Shop",
+    password,
+    acceptedTerms: true,
+  });
+  assert.equal(login.status, 200);
+  const { store, portal } = f.service;
+  const user = f.db
+    .prepare("SELECT created,locale,referral FROM customers")
+    .get();
+  assert.equal(user.locale, "en");
+  assert.equal(user.referral, "essoria-messenger");
+  assert.match(f.mail.at(-1).html, /<html lang="en">/);
+  const hour = 3600000;
+  t.mock.timers.enable({ apis: ["Date"], now: user.created + 24 * hour });
+  store.acquireLease("en-24");
+  const box = portal.accounts.outbox;
+  await box.drain();
+  const first = f.mail.at(-1);
+  assert.match(first.subject, /connect WhatsApp/);
+  assert.match(first.text, /\/app\/conexiones\?lang=en\n/);
+  const link = new URL(
+    first.text.split("\n").find((l) => l.startsWith(origin + "/app/")),
+  );
+  assert.match(
+    await (await f.get(link.pathname + link.search)).text(),
+    /<html lang="en"/,
+  );
+  const stop = new URL(first.text.split("\n").at(-1));
+  assert.equal(stop.search, "?lang=en");
+  assert.match(
+    await (await f.get(stop.pathname + stop.search)).text(),
+    /Stop these emails/,
+  );
+  const updated = await f.post("locale", { locale: "es" }, session(login));
+  assert.equal(updated.status, 200);
+  assert.equal(f.db.prepare("SELECT locale FROM customers").get().locale, "es");
+  t.mock.timers.tick(48 * hour);
+  store.acquireLease("es-72");
+  await box.drain();
+  const second = f.mail.at(-1);
+  assert.match(second.html, /<html lang="es">/);
+  assert.match(second.text, /Pedir ayuda\n.*\/contacto\n/);
+  assert.equal(
+    f.mail.filter((m) => m.text.includes("ayuda-whatsapp/baja")).length,
+    2,
+  );
+});
+test("English Google registration can decline setup mail independently of security notices", async (t) => {
+  const f = await fixture(t, { setupHelp: true, messagePricing: true });
+  f.setClaims({ email: "en@correo.local", hd: "correo.local", sub: "3017" });
+  const pending = session(await (await f.start()).finish(), "essoria_enroll");
+  assert.ok(pending);
+  const res = await f.post(
+    "google/complete",
+    { name: "Team", acceptedTerms: true, skipSetupHelp: "yes" },
+    pending + "; essoria_locale=en",
+  );
+  assert.equal(res.status, 201);
+  assert.equal(f.db.prepare("SELECT locale FROM customers").get().locale, "en");
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM setup_mail").get().n, 0);
+  assert.match(f.mail.at(-1).html, /<html lang="en">/);
 });

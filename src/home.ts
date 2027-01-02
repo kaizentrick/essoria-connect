@@ -22,6 +22,7 @@ export type Availability = {
   paidPlan: boolean;
   google?: boolean;
   mail?: boolean;
+  setupHelp?: boolean;
   diagnostics?: boolean;
   qrAvailable?: () => boolean;
 };

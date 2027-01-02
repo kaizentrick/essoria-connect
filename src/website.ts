@@ -1,3 +1,4 @@
+import { setupStopPage } from "./setup-mail.js";
 import {
   translator,
   pagePath,
@@ -206,7 +207,7 @@ const guideList = (tr: Translate) =>
 function publicPages(state: Availability) {
   const tr = translator(state.locale);
   const { privacy, deletion, metaAgentAccess, metaHistoryAccess } =
-    privacyPages(tr);
+    privacyPages(tr, state.setupHelp);
   const { chatPreview, product } = productDemo(tr);
   const pages: Record<
     string,
@@ -687,6 +688,16 @@ export function siteRouter(
       },
     }),
   );
+  router.get("/ayuda-whatsapp/baja", (req, res) => {
+    res
+      .set({
+        "Cache-Control": "no-store, no-transform",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex",
+      })
+      .type("html")
+      .send(setupStopPage(req.query.lang === "en" ? "en" : "es"));
+  });
   router.get("/acceso-meta", (_req, res) => res.redirect(302, "/app/canales"));
   router.get("/invitacion", (req, res) => {
     res.set({

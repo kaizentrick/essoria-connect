@@ -44,6 +44,8 @@ export type PortalOptions = IdentityOptions & {
   meta?: MetaConfig;
   diagnostics?: Diagnostics;
   signupOpen: boolean;
+  setupHelp?: boolean;
+  setupExclude?: string[];
   trialPartners?: string[];
   commercialReady: boolean;
   messagePricing?: boolean;
@@ -59,6 +61,10 @@ export type PortalOptions = IdentityOptions & {
 };
 export const portalOptions = (env = process.env): PortalOptions => ({
   signupOpen: env.ESSORIA_SIGNUP_OPEN === "true",
+  setupHelp: env.ESSORIA_SETUP_HELP === "true",
+  setupExclude: env.ESSORIA_SETUP_EXCLUDE?.split(",").map((s) =>
+    s.trim().toLowerCase(),
+  ),
   trialPartners: env.ESSORIA_TRIAL_PARTNERS?.split(",").map((s) => s.trim()),
   commercialReady: env.ESSORIA_COMMERCIAL_READY === "true",
   messagePricing: env.ESSORIA_MESSAGE_PRICING === "true",
@@ -819,6 +825,7 @@ export class Portal {
           .get(u.id, u.salt)
       )
         throw new Error("Vuelve a entrar para confirmar la eliminación.");
+      this.accounts.outbox.setup?.cancel(u.id);
       await this.billing.cancelForDeletion(u);
       try {
         await this.meta.unsubscribeAccount(u.id);
@@ -1093,6 +1100,7 @@ export class Portal {
         email: u.email,
         created: u.created,
         referral: u.referral,
+        setupJob: this.accounts.outbox.setup?.pending(String(u.id)),
         trialUntil: u.trial_until,
         billing: {
           ...billing,

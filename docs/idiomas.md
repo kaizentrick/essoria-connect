@@ -30,7 +30,7 @@ Las 21 parejas públicas tienen canonical propio y enlaces recíprocos `es`, `en
 
 ## Contrato de idioma y datos
 
-- `locale(value)` devuelve `en` solo para el valor exacto `en`. `customerLocale(db, customerId)` consulta la cuenta por ID y devuelve `es` si no existe. Para integrar después un consumidor con la firma `setupLanguage(customerId)`, el adaptador es `id => customerLocale(store.db, id)`. Los nuevos recordatorios de 24 y 72 horas quedan en la rama de activación.
+- `locale(value)` devuelve `en` solo para el valor exacto `en`. `customerLocale(db, customerId)` consulta la cuenta por ID y devuelve `es` si no existe. Los avisos de 24 y 72 horas leen el idioma vigente al revisar la cuenta antes de cada envío. Se controlan con `ESSORIA_SETUP_HELP` y quedan desactivados de inicio.
 - La preferencia de la cuenta se guarda al crearla, al entrar con preferencia explícita y al cambiar de idioma desde el espacio autenticado. `POST /api/app/locale` requiere sesión y origen válido. Solo acepta `{"locale":"es"}` o `{"locale":"en"}` para la cuenta de la sesión. Sin cookie se recupera el idioma guardado al entrar.
 - `Letter.locale` es opcional para leer colas anteriores. `Outbox.enqueue` conserva sus primeros cinco argumentos y permite un sexto para elegir el idioma antes de que exista la cuenta. El idioma queda fijado al encolar.
 - La inicialización añade `locale` con valor inicial `es` a `customers`, `message_orders` y `billing_attempts`. Cada intento conserva su idioma al reintentar una operación incierta. `support_locales` identifica los tickets en inglés y se elimina con la solicitud.
